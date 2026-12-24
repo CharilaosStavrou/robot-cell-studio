@@ -17,6 +17,29 @@ export interface Item {
   turn: number
   /** Width, depth and height. */
   size: Vec3
+  /** Parts only: kilograms, and what it is made to look like. */
+  weight?: number
+  make?: Make
+}
+
+/** Ready-made parts. A part with another size or weight than its preset counts as custom. */
+export type Make = 'carton' | 'metal' | 'crate'
+export const presets: Record<Make, { label: string; size: Vec3; weight: number }> = {
+  carton: { label: 'Small carton', size: [0.2, 0.08, 0.12], weight: 0.5 },
+  /** Solid steel of this size weighs 4.5 kg at 7850 kg per cubic metre. */
+  metal: { label: 'Metal part', size: [0.12, 0.08, 0.06], weight: 4.5 },
+  crate: { label: 'Full crate', size: [0.4, 0.3, 0.22], weight: 12 },
+}
+export const makes = Object.keys(presets) as Make[]
+export const WEIGHT_RANGE = [0.01, 1000] as const
+
+export const weightOf = (part: Pick<Item, 'weight'>) => part.weight ?? presets.carton.weight
+/** The preset a part still agrees with, or null when it was changed. */
+export function presetOf(part: Pick<Item, 'size' | 'weight' | 'make'>): Make | null {
+  const make = part.make ?? 'carton'
+  const { size, weight } = presets[make]
+  const same = Math.abs(weightOf(part) - weight) < 1e-6 && size.every((v, k) => Math.abs(v - part.size[k]) < 1e-6)
+  return same ? make : null
 }
 
 /** A solid block in the frame of its item: centre and half sizes. */
@@ -46,11 +69,11 @@ interface KindSpec {
 export const kinds: Record<Kind, KindSpec> = {
   table: { label: 'Table', hint: 'A bench for parts', size: [1.2, 0.7, 0.75], range: [[0.4, 0.4, 0.3], [3, 1.6, 1.3]], stacks: false },
   conveyor: { label: 'Conveyor', hint: 'A belt that brings parts', size: [2.4, 0.5, 0.75], range: [[0.8, 0.25, 0.4], [8, 1.2, 1.3]], stacks: false },
-  box: { label: 'Box', hint: 'A part to pick up', size: [0.2, 0.15, 0.12], range: [[0.03, 0.03, 0.02], [0.8, 0.8, 0.8]], stacks: true },
+  box: { label: 'Box', hint: 'A part to pick up', size: presets.carton.size, range: [[0.03, 0.03, 0.02], [0.8, 0.8, 0.8]], stacks: true },
   pallet: { label: 'Pallet', hint: 'Euro pallet, 1200 × 800 mm', size: [1.2, 0.8, 0.144], range: null, stacks: true },
   fence: { label: 'Fence', hint: 'A panel of wire mesh', size: [1.5, 0.05, 1.8], range: [[0.3, 0.05, 0.8], [6, 0.05, 2.4]], stacks: false },
   cnc: { label: 'CNC machine', short: 'CNC', hint: 'A generic shape, no real model', size: [1.9, 1.5, 2], range: [[1.4, 1, 1.7], [3.5, 2.6, 2.8]], stacks: false },
-  mir: { label: 'MiR250', hint: 'Mobile robot by MiR', size: [0.8, 0.58, 0.352], range: null, stacks: false },
+  mir: { label: 'MiR250', hint: 'Mobile robot by MiR', size: [0.8, 0.58, 0.303], range: null, stacks: false },
 }
 export const kindIds = Object.keys(kinds) as Kind[]
 
@@ -61,6 +84,11 @@ export function nextId(kind: Kind, items: readonly Item[]): string {
   let n = 1
   while (used.has(`${kind}-${n}`)) n++
   return `${kind}-${n}`
+}
+
+export function newItem(kind: Kind, items: readonly Item[], x: number, y: number): Item {
+  const item: Item = { id: nextId(kind, items), kind, x, y, z: 0, turn: 0, size: [...kinds[kind].size] }
+  return kind === 'box' ? { ...item, weight: presets.carton.weight, make: 'carton' } : item
 }
 
 /** Shared with the 3D drawing, so what you see is what gets checked. */

@@ -4,6 +4,7 @@ import { ROBOT } from './cell/check.ts'
 import { GRID, TURN_STEP } from './cell/place.ts'
 import { resumeCell, startHistory, useCell, watchHistory } from './state/cell.ts'
 import { useStudio } from './state/store.ts'
+import { watchSwing } from './state/swing.ts'
 import { Cells, openFile } from './ui/Cells.tsx'
 import { ControlPanel } from './ui/ControlPanel.tsx'
 import { Credits } from './ui/Credits.tsx'
@@ -12,6 +13,7 @@ import { Header } from './ui/Header.tsx'
 import { Palette } from './ui/Palette.tsx'
 import { Plan } from './ui/Plan.tsx'
 import { SpecCard } from './ui/SpecCard.tsx'
+import { Start, wantsStart } from './ui/Start.tsx'
 import { Status } from './ui/Status.tsx'
 
 // The page and its controls appear while the 3D engine is still downloading.
@@ -38,6 +40,8 @@ function Main() {
     const asked = new URLSearchParams(location.search).get('robot')
     const first = useStudio.getState().robotId
     resumeCell()
+    if (!asked && wantsStart()) useStudio.getState().set({ dialog: 'start' })
+    const stopSwings = watchSwing()
     const s = useStudio.getState()
     const other = asked === first && s.robotId !== first
     let stop = () => {}
@@ -50,6 +54,7 @@ function Main() {
     return () => {
       live = false
       stop()
+      stopSwings()
     }
   }, [])
   useShortcuts()
@@ -81,6 +86,7 @@ function Main() {
           <Gallery />
         </Suspense>
       )}
+      {dialog === 'start' && <Start />}
       {dialog === 'credits' && <Credits />}
       {dialog === 'cells' && <Cells />}
     </div>
@@ -105,6 +111,7 @@ function useShortcuts() {
         if (key === 'd' && item) return done(), cell.duplicate(item.id)
         return
       }
+      if (key === 'escape' && cell.picking) return cell.set({ picking: null })
       if (e.altKey || !it || !id) return
       if (key === 'escape') return cell.set({ selected: null })
       if ((key === 'delete' || key === 'backspace') && item) return done(), cell.remove(id)

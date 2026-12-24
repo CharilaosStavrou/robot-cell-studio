@@ -3,14 +3,17 @@ import { clamp } from '../kinematics/math.ts'
 import { models, robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
 import type { ArmState, Place } from './check.ts'
-import { kindIds, kinds, nextId, wrapTurn } from './items.ts'
-import type { Item, Kind } from './items.ts'
-import { FLOOR } from './place.ts'
+import type { Task } from './fit.ts'
+import { WEIGHT_RANGE, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
+import type { Item, Kind, Make } from './items.ts'
+import { FLOOR, settleLoose } from './place.ts'
 
 export interface Cell {
   name: string
   robot: ArmState & Place
   items: Item[]
+  /** The question last asked in "Which robot fits?". */
+  task?: Task | null
 }
 
 const FORMAT = 'robot-cell-studio'
@@ -18,7 +21,7 @@ const VERSION = 1
 const MAX_ITEMS = 300
 export const MAX_FILE = 2_000_000
 
-/** Lengths are metres and `turn` is degrees; joint angles are radians. */
+/** Lengths are metres, weights kilograms and `turn` is degrees; joint angles are radians. */
 export const writeCell = (cell: Cell) => JSON.stringify({ format: FORMAT, version: VERSION, ...cell }, null, 2)
 
 export type ReadResult = { ok: true; cell: Cell } | { ok: false; message: string }
@@ -79,7 +82,22 @@ function readItem(v: unknown, n: number, before: Item[]): Item {
           numberIn(s, range[0][k], range[1][k], `${what}: ${['width', 'depth', 'height'][k]}`),
         ) as Item['size'])
       : [...size],
+    // Files from before parts had a weight count as a small carton.
+    ...(kind === 'box' && {
+      weight: v.weight === undefined ? presets.carton.weight : numberIn(v.weight, ...WEIGHT_RANGE, `${what}: weight`),
+      make: makes.includes(v.make as Make) ? (v.make as Make) : 'carton',
+    }),
   }
+}
+
+/** The task is only a convenience, so one that does not match the cell is left out. */
+function readTask(v: unknown, items: Item[]): Task | null {
+  if (!isFields(v)) return null
+  const part = items.find((i) => i.id === v.part && i.kind === 'box')
+  const to = items.find((i) => i.id === v.to && i !== part && surfaces(i).length > 0)
+  if (!part) return null
+  const at = (n: unknown) => (typeof n === 'number' && Math.abs(n) <= FLOOR ? n : 0)
+  return { part: part.id, to: to?.id ?? null, x: at(v.x), y: at(v.y) }
 }
 
 /** Reads a cell. It never throws: a bad file gives a message for the user instead. */
@@ -105,7 +123,8 @@ export function readCell(text: string): ReadResult {
       cell: {
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 60) : 'My cell',
         robot: readRobot(data.robot),
-        items,
+        items: settleLoose(items),
+        task: readTask(data.task, items),
       },
     }
   } catch (e) {

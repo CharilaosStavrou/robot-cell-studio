@@ -78,6 +78,18 @@ function settle(items: readonly Item[], loose: Set<string>): Item[] {
   return items.map((i) => done.find((d) => d.id === i.id)!)
 }
 
+/** Things that would hang in the air come down, for example when what they stand on is lower now. */
+export function settleLoose(items: readonly Item[]): Item[] {
+  let all = items as Item[]
+  for (const { id } of [...items].sort((a, b) => a.z - b.z)) {
+    const item = all.find((i) => i.id === id)!
+    if (item.z <= 0 || !kinds[item.kind].stacks || supportOf(item, all)) continue
+    const under = all.filter((o) => o.id !== id && o.z < item.z)
+    all = all.map((i) => (i.id === id ? { ...i, z: restHeight(i, under) } : i))
+  }
+  return all
+}
+
 export function removeItem(items: readonly Item[], id: string): Item[] {
   const riders = ridersOf(id, items)
   return settle(items.filter((i) => i.id !== id), riders)

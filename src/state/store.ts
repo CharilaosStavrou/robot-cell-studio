@@ -1,11 +1,12 @@
 import { create } from 'zustand'
 import { toolPose } from '../kinematics/fk.ts'
 import type { Pose } from '../kinematics/fk.ts'
-import { jointsAtLimit, solveAnyPosture, solveTarget } from '../kinematics/ik.ts'
+import { jointsAtLimit, solvePostures, solveTarget } from '../kinematics/ik.ts'
 import type { ReachStatus } from '../kinematics/ik.ts'
 import { aimDown, clamp } from '../kinematics/math.ts'
 import type { Quat, Vec3 } from '../kinematics/math.ts'
 import { STAND_HEIGHT } from '../cell/check.ts'
+import type { Swing } from '../cell/swing.ts'
 import { loadRobot, loadedRobot } from '../robots/load.ts'
 import { armModel, models, robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
@@ -13,7 +14,21 @@ import type { QualityChoice, QualityLevel } from './quality.ts'
 
 export { STAND_HEIGHT }
 
-export type Dialog = null | 'gallery' | 'credits' | 'cells'
+export type Dialog = null | 'start' | 'gallery' | 'credits' | 'cells'
+
+/** A change of posture. The arm never jumps into one: it stops, says so, and then moves there. */
+export type Change = {
+  /** The postures that get the tool to the target, the closest first. */
+  options: number[][]
+  /** What the target will count as once the arm is there. */
+  then: { status: ReachStatus; tilt: number }
+} & (
+  | { phase: 'waiting' }
+  /** `time` is how long it has been moving, in seconds. */
+  | { phase: 'moving'; swing: Swing; time: number }
+  /** There is no free way there; `why` names what is in it. */
+  | { phase: 'blocked'; why: string }
+)
 
 interface Studio {
   robotId: RobotId
@@ -30,7 +45,9 @@ interface Studio {
   status: ReachStatus
   gap: number
   tilt: number
-  /** True when the last move had to swing the arm into another posture. */
+  /** Set while the target can only be reached in another posture. See state/swing.ts. */
+  change: Change | null
+  /** True when the last move ended in another posture. */
   postureChanged: boolean
 
   /** Is the gripper on the arm, and are its fingers closed? */
@@ -80,6 +97,7 @@ const poseState = (id: RobotId, gripper: boolean, goal: number[]) => ({
   status: 'ok' as ReachStatus,
   gap: 0,
   tilt: 0,
+  change: null,
   postureChanged: false,
 })
 
@@ -158,14 +176,13 @@ export const useStudio = create<Studio>((set, get) => ({
       quat: quat ?? target.quat,
     }
     const r = solveTarget(model, goal, next, lockAngle)
-    set({
-      target: next,
-      goal: r.q,
-      status: r.status,
-      gap: r.gap,
-      tilt: r.tilt,
-      postureChanged: r.postureChanged,
-    })
+    if (r.postureChanged) {
+      // The arm stays where it is until the way to the new posture has been checked.
+      const then = { status: r.status, tilt: r.tilt }
+      set({ target: next, status: 'ok', gap: 0, tilt: 0, postureChanged: false, change: { phase: 'waiting', options: r.options, then } })
+      return
+    }
+    set({ target: next, goal: r.q, status: r.status, gap: r.gap, tilt: r.tilt, change: null, postureChanged: false })
   },
 
   setJoint(index, angle) {
@@ -195,9 +212,9 @@ export const useStudio = create<Studio>((set, get) => ({
   },
   straighten() {
     const { robotId, gripper, goal, target } = get()
-    const q = solveAnyPosture(armModel(robotId, gripper), goal, target)
-    if (q) set({ goal: q, status: 'ok', gap: 0, tilt: 0, postureChanged: true })
-    return q !== null
+    const options = solvePostures(armModel(robotId, gripper), goal, target)
+    if (options.length) set({ change: { phase: 'waiting', options, then: { status: 'ok', tilt: 0 } } })
+    return options.length > 0
   },
   resetView: () => set({ viewReset: get().viewReset + 1 }),
 }))

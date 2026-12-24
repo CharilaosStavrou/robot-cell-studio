@@ -11,13 +11,14 @@ interface Props {
   min?: number
   max?: number
   unit?: string
+  digits?: number
   className?: string
   onChange: (value: number) => void
 }
 
 /** A number that can be typed or stepped with the arrow keys. */
-export function NumberField({ label, name, value, step = 10, fine = 1, min = -1e6, max = 1e6, unit, className = '', onChange }: Props) {
-  const shown = String(Math.round(value * 10) / 10)
+export function NumberField({ label, name, value, step = 10, fine = 1, min = -1e6, max = 1e6, unit, digits = 1, className = '', onChange }: Props) {
+  const shown = String(Number(value.toFixed(digits)))
   const [draft, setDraft] = useState<string | null>(null)
   useEffect(() => setDraft(null), [shown])
   const put = (v: number) => onChange(Math.min(max, Math.max(min, v)))

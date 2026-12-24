@@ -1,21 +1,23 @@
 import type { ReactNode } from 'react'
 import { ROBOT } from '../cell/check.ts'
 import { distance, toDeg } from '../kinematics/math.ts'
+import { swingSeconds } from '../cell/swing.ts'
+import { armPhrases, upper } from '../cell/words.ts'
 import { catalog } from '../robots/catalog.ts'
-import { armModel, models } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import { armModel } from '../robots/models.ts'
 import { nameOf, useCell, useProblems } from '../state/cell.ts'
-import type { Problems } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
+import type { Change } from '../state/store.ts'
+import { stopSwing } from '../state/swing.ts'
 
 const mm = (m: number) => `${Math.max(1, Math.round(m * 1000))} mm`
-const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** Tells the user, in plain words, what is wrong or worth knowing right now. */
 export function Status() {
   return (
     <div className="status" role="status" aria-live="polite">
       <Toast />
+      <PickPrompt />
       <ArmMessage />
       <ProblemNotes />
     </div>
@@ -63,27 +65,53 @@ function Toast() {
   )
 }
 
-/** What a link is called, the gripper included. */
-export function linkName(robot: RobotId, link: number): string {
-  const { links } = models[robot]
-  if (link >= links.length) return 'gripper'
-  for (let i = link; i >= 0; i = links[i].parent) {
-    const { joint } = links[i]
-    if (joint !== null) return catalog[robot].parts[joint]
-  }
-  return 'base'
+/** Says what the next click does while a panel waits for it. */
+function PickPrompt() {
+  const picking = useCell((s) => s.picking)
+  const set = useCell((s) => s.set)
+  if (!picking) return null
+  return (
+    <div className="note note-small-action note-pick">
+      <span>{picking === 'part' ? 'Click the box to pick up' : 'Click where the part should go'}</span>
+      <button className="link" onClick={() => set({ picking: null })}>
+        Cancel
+      </button>
+    </div>
+  )
 }
 
-/** One sentence for each thing the arm runs into. */
-export function armSentences(robot: RobotId, { arm }: Pick<Problems, 'arm'>): string[] {
-  const part = (links: number[]) => upper(`the ${linkName(robot, links.at(-1)!)}`)
-  const out = arm.items.map(({ id, links }) => `${part(links)} runs into ${nameOf(id)}.`)
-  if (arm.stand.length) out.push(`${part(arm.stand)} runs into the robot stand.`)
-  if (arm.floor.length) out.push(`${part(arm.floor)} goes through the floor.`)
-  for (const [a, b] of arm.self.slice(0, 1)) {
-    out.push(`The arm passes through itself: the ${linkName(robot, b)} and the ${linkName(robot, a)}.`)
+/** The arm never jumps into another posture. This says what it does instead. */
+function ChangeMessage({ change }: { change: Change }) {
+  const { recall, target } = useStudio.getState()
+  if (change.phase === 'waiting') {
+    return (
+      <Note kind="warn" title="The arm stopped">
+        It can only go on in another posture. Let go, and it moves there slowly. Or drag back.
+      </Note>
+    )
   }
-  return out
+  if (change.phase === 'blocked') {
+    return (
+      <Note kind="bad" title="The arm stays here" action="Bring it back" onAction={recall} key={target.pos.join()}>
+        This point needs another posture, but on the way there {change.why}.
+      </Note>
+    )
+  }
+  const all = swingSeconds(change.swing)
+  return (
+    <div className="note note-warn note-moving">
+      <div>
+        <strong>Changing posture</strong>
+        <p>There was no way on in the old one. The way is free and takes {all.toFixed(1)} s at half the datasheet joint speed.</p>
+        <div className="progress">
+          <span style={{ transform: `scaleX(${change.time / all})` }} />
+        </div>
+      </div>
+      <button className="button" onClick={stopSwing}>
+        Stop
+      </button>
+    </div>
+  )
 }
 
 const andMore = (n: number) => (n > 0 ? ` And ${n} more.` : '')
@@ -96,7 +124,7 @@ function ProblemNotes() {
   const moving = useCell((s) => s.moving)
   const set = useCell((s) => s.set)
   if (!started) return null
-  const sentences = armSentences(robotId, found)
+  const sentences = armPhrases(robotId, found.arm, useCell.getState().items).map((p) => `${upper(p)}.`)
   // The pair that is being moved matters most.
   const pairs = [...found.overlaps].sort((a, b) => Number(b.includes(moving ?? '')) - Number(a.includes(moving ?? '')))
   return (
@@ -130,7 +158,9 @@ function ArmMessage() {
   const say = useCell((c) => c.say)
   const quiet = useCell((c) => c.moving !== null)
   const trouble = useProblems().bad.size > 0
+  const busy = useCell((c) => c.fitOpen || c.selected !== null)
   if (!s.started) return null
+  if (s.change) return <ChangeMessage change={s.change} />
   const name = catalog[s.robotId].name
   if (s.status === 'out-of-reach') {
     const { center, radius } = armModel(s.robotId, s.gripper).reach
@@ -174,6 +204,6 @@ function ArmMessage() {
       </div>
     )
   }
-  if (s.hint && !flat && !trouble) return <div className="note note-quiet">Drag the blue ball. The arm follows.</div>
+  if (s.hint && !flat && !trouble && !busy) return <div className="note note-quiet">Drag the blue ball. The arm follows.</div>
   return null
 }

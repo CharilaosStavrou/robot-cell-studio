@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { toDeg, toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
@@ -8,6 +8,7 @@ import { useCell } from '../state/cell.ts'
 import { limitedJoints, useStudio } from '../state/store.ts'
 import { Specs } from './SpecCard.tsx'
 import { Dock } from './Dock.tsx'
+import { FitPanel } from './FitPanel.tsx'
 import { Inspector } from './Inspector.tsx'
 import { NumberField } from './NumberField.tsx'
 import { Palette } from './Palette.tsx'
@@ -27,24 +28,34 @@ export function ControlPanel() {
   const selected = useCell((s) => s.selected)
   // The selected object takes over the panel. On a phone, a tab brings the rest back.
   const [covered, setCovered] = useState(false)
-  useEffect(() => setCovered(selected !== null), [selected])
+  const fitOpen = useCell((s) => s.fitOpen)
+  useEffect(() => {
+    setCovered(selected !== null)
+    if (selected !== null) useCell.getState().set({ fitOpen: false, picking: null })
+  }, [selected])
+  const shown = fitOpen ? 'fit' : covered ? 'item' : tab
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    panel.current?.scrollTo(0, 0)
+  }, [shown])
   return (
-    <aside className="panel" data-tab={covered ? 'item' : tab} aria-label="Controls" inert={!started}>
+    <aside ref={panel} className="panel" data-tab={shown} aria-label="Controls" inert={!started}>
       <div className="tabs" role="group" aria-label="Controls to show">
         {tabs.map((t) => (
           <button
             key={t.id}
-            aria-pressed={!covered && tab === t.id}
+            aria-pressed={shown === t.id}
             onClick={() => {
               setTab(t.id)
               setCovered(false)
+              useCell.getState().set({ fitOpen: false, picking: null })
             }}
           >
             {t.label}
           </button>
         ))}
       </div>
-      <Inspector />
+      {fitOpen ? <FitPanel /> : <Inspector />}
       <section className="section section-add">
         <Palette />
       </section>
@@ -62,6 +73,9 @@ function RobotSection() {
       <Dock />
       <Specs robot={robot} />
       <p className="blurb">{robot.blurb}</p>
+      <button className="button fit-open" onClick={() => useCell.getState().openFit()}>
+        Which robot fits?
+      </button>
     </section>
   )
 }

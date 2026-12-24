@@ -191,6 +191,8 @@ export interface TargetSolution {
   tilt: number
   /** True when no solution near the current pose existed and the arm had to swing round. */
   postureChanged: boolean
+  /** After a change of posture: every posture that does it, the closest first. */
+  options: number[][]
 }
 
 const SEEDS = 14
@@ -241,34 +243,34 @@ function walk(model: RobotModel, current: readonly number[], target: Pose): IkRe
 }
 
 /**
- * The success closest to the current pose, over all seeds. A new posture that starts on a
- * joint limit is soon a dead end again, so it costs extra.
+ * The successes over all seeds, the one closest to the current pose first. A new posture that
+ * starts on a joint limit is soon a dead end again, so it costs extra.
  */
-function closest(
+function successes(
   model: RobotModel,
   current: readonly number[],
   target: Pose,
   weight: number,
   done: (r: IkResult) => boolean,
-): IkResult | null {
-  let best: IkResult | null = null
-  let least = Infinity
-  for (const seed of [current, ...seedPoses(model, SEEDS)]) {
+  count = SEEDS,
+): IkResult[] {
+  const found: { r: IkResult; cost: number }[] = []
+  for (const seed of [current, ...seedPoses(model, count)]) {
     const r = solveLocal(model, seed, target, weight)
-    if (!done(r)) continue
+    if (!done(r) || found.some((f) => travel(f.r.q, r.q) < 0.05)) continue
     const swing = travel(r.q, current)
-    const cost = swing + (swing > POSTURE_CHANGE && jointsAtLimit(model, r.q).length > 0 ? 1 : 0)
-    if (cost < least) [best, least] = [r, cost]
+    found.push({ r, cost: swing + (swing > POSTURE_CHANGE && jointsAtLimit(model, r.q).length > 0 ? 1 : 0) })
   }
-  return best
+  return found.sort((a, b) => a.cost - b.cost).map((f) => f.r)
 }
 
-const report = (status: ReachStatus, r: IkResult, postureChanged = false): TargetSolution => ({
+const report = (status: ReachStatus, r: IkResult, options: IkResult[] = []): TargetSolution => ({
   status,
   q: r.q,
   gap: r.positionError,
   tilt: status === 'ok' ? 0 : r.rotationError,
-  postureChanged,
+  postureChanged: options.length > 0,
+  options: options.map((o) => o.q),
 })
 
 /**
@@ -292,23 +294,26 @@ export function solveTarget(
     // No way to get there in this posture. Take the closest one that works, and hold the
     // tool angle too unless that costs a much bigger swing than the tilt it saves.
     // Position alone is the easier question, so a "no" there settles it.
-    const loose = positionOk(near) ? near : closest(model, current, target, IGNORE_ANGLE, positionOk)
-    const exact = loose && closest(model, current, target, HOLD_ANGLE, poseOk)
-    if (exact && (lockAngle || travel(exact.q, current) < travel(loose.q, current) + 0.5 + loose.rotationError)) {
-      return report('ok', exact, travel(exact.q, current) > POSTURE_CHANGE)
+    const loose = positionOk(near) ? [near] : successes(model, current, target, IGNORE_ANGLE, positionOk)
+    const exact = loose.length ? successes(model, current, target, HOLD_ANGLE, poseOk) : []
+    const changed = (list: IkResult[]) => (travel(list[0].q, current) > POSTURE_CHANGE ? list : [])
+    if (
+      exact.length &&
+      (lockAngle || travel(exact[0].q, current) < travel(loose[0].q, current) + 0.5 + loose[0].rotationError)
+    ) {
+      return report('ok', exact[0], changed(exact))
     }
-    if (loose && lockAngle) return { ...report('angle-locked', loose), q: current.slice(), gap: 0 }
-    if (loose) return report('tilted', loose, travel(loose.q, current) > POSTURE_CHANGE)
+    if (loose.length && lockAngle) return { ...report('angle-locked', loose[0]), q: current.slice(), gap: 0 }
+    if (loose.length) return report('tilted', loose[0], changed(loose))
   }
   // Out of reach: stretch toward the target without changing posture.
   const box = STEP_JOINT * stepsTo(toolPoseFrom(model, linkPoses(model, current)), target)
   return report('out-of-reach', solveLocal(model, current, target, IGNORE_ANGLE, 60, box))
 }
 
-/** The pose that holds the wanted tool angle, in any posture. Null when there is none. */
-export function solveAnyPosture(model: RobotModel, current: readonly number[], target: Pose): number[] | null {
-  return closest(model, current, target, HOLD_ANGLE, poseOk)?.q ?? null
-}
+/** Every posture found that holds the wanted tool angle, the closest to the current pose first. */
+export const solvePostures = (model: RobotModel, current: readonly number[], target: Pose, seeds = SEEDS): number[][] =>
+  successes(model, current, target, HOLD_ANGLE, poseOk, seeds).map((r) => r.q)
 
 /** Joints that sit on one of their limits. */
 export const jointsAtLimit = (model: RobotModel, q: readonly number[], margin = 1e-3): number[] =>

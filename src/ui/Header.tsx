@@ -9,12 +9,19 @@ const ctrl = mac ? '⌘' : 'Ctrl+'
 
 export function Header() {
   const { showReach, set, resetView } = useStudio()
-  const { view, past, future, undo, redo, set: setCell } = useCell()
+  const { view, past, future, undo, redo, fitOpen, openFit, set: setCell } = useCell()
   // Changes still waiting for their undo step count too.
   return (
     <header className="header">
-      <h1>Robot Cell Studio</h1>
+      <h1>
+        <button onClick={() => set({ dialog: 'start' })} title="Start screen and examples">
+          Robot Cell Studio
+        </button>
+      </h1>
       <div className="header-tools">
+        <button className="chip chip-which" aria-pressed={fitOpen} onClick={() => (fitOpen ? setCell({ fitOpen: false, picking: null }) : openFit())}>
+          Which robot fits?
+        </button>
         <div className="chips-joined">
           <button className="chip" onClick={undo} disabled={past.length === 0} title={`Undo (${ctrl}Z)`}>
             Undo

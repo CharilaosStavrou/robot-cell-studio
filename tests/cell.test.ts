@@ -244,7 +244,7 @@ describe('a full cell', () => {
     buildFullCell()
     await arm().selectRobot('iiwa14')
     arm().setJoint(3, -1)
-    cell().move(ROBOT, -0.3, 0.2, 0.02)
+    cell().move(ROBOT, -0.3, 0.2, 0)
     cell().turn(ROBOT, 30)
     cell().rename('Pack line')
     const file = writeCell(currentCell())

@@ -1,10 +1,10 @@
 # Robot Cell Studio
 
-Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, and see what it can reach.
+Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, and see what it can reach and carry.
 
-![A cell with a UR5e, a conveyor, a table, a pallet and a CNC machine](docs/phase-2.png)
+![Which robot fits: a 4.5 kg steel part, a conveyor and a table, with every arm ranked](docs/which-robot-fits.png)
 
-**Status: phase 2 of 4.** This version has the scene, six robot arms, a gripper, a mobile robot and the cell editor. Task teaching and cycle-time estimates are not built yet.
+**Status: phase 2B, before phase 3 of 4.** This version has the scene, six robot arms, a gripper, a mobile robot, the cell editor and the payload check. Task teaching and cycle-time estimates are not built yet.
 
 Not affiliated with the robot manufacturers. This is not a safety assessment.
 
@@ -24,6 +24,9 @@ Not affiliated with the robot manufacturers. This is not a safety assessment.
   The app links the manufacturer document next to each set of values.
 - Drag the tool with a mouse or finger and the arm follows. Joint sliders show the limits.
 - Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine and a MiR250 into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
+- Every box has a weight, with three ready-made parts. A bar shows the load of gripper and part against the rated payload, and a part that cannot be picked says why.
+- "Which robot fits?" checks every arm for one part and one destination, ranks them with reasons, and swaps the arm in with one click.
+- A start screen with a ready-made example, where the UR5e fails on weight.
 - One button flies between 3D and a 2D plan with dimensions and reach circles.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
@@ -70,9 +73,22 @@ What the script changes: it removes triangles while staying within 0.15 mm, adds
 
 ## How the arm follows the tool
 
-The app solves the joint angles numerically (damped least squares with every step held inside the joint limits). It starts from the present pose and keeps that posture as long as the tool can stay on the path, tilting it a little if needed. Only when the present posture is at a dead end does it try 14 other starting poses, and then it takes the closest one and says so.
+The app solves the joint angles numerically (damped least squares with every step held inside the joint limits). It starts from the present pose and keeps that posture as long as the tool can stay on the path, tilting it a little if needed. Only when the present posture is at a dead end does it try 14 other starting poses.
 
-`tests/drag.test.ts` drags every arm along six paths of 1.1 m, out and back, in 9 mm steps, and prints the largest joint change between two steps. While the posture is kept, that is 20° at most. A change of posture happened on 3 of the 36 paths.
+The arm never jumps into another posture. It stops, says so, and waits until you let go. Then it takes the closest posture with a free way and moves there with all joints together, in a straight line in joint space, at no more than half the maximum joint speed in the datasheet. If no direct way is free, it tries to go through its start pose. If that is not free either, it stays where it is and names what is in the way. The way is checked in steps in which no point of the arm travels more than 20 mm, and the end pose must be free of collisions.
+
+`tests/drag.test.ts` drags every arm along six paths of 1.1 m, out and back, in 9 mm steps, and prints the largest joint change between two steps. While the posture is kept, that is 20° at most. `tests/swing.test.ts` repeats the drags through the state of the app and checks joint speeds and collisions in every frame of a posture change.
+
+## How the payload check works
+
+`checkPart` in `src/cell/load.ts` is the only place that decides whether an arm can pick a part. The bar, the marks in the scene and the ranking use it, and task teaching in phase 3 has to use it too.
+
+- Load = weight of the 2F-85 (0.925 kg) + weight of the part. Up to 80 % of the rated payload is green, up to 100 % amber, above that red.
+- The gripper has limits of its own: 5 kg, and 85 mm between the fingers.
+- For "Which robot fits?", every arm stands where yours does and grips the part from above, across a side that fits between the fingers. The solver starts from 40 poses per grip and prefers one without a collision.
+- Order: arms that fit with load to spare, arms above 80 %, arms that touch something, arms that fail. Within a group the smaller payload comes first, then the shorter reach. Among arms that fail, the nearest miss comes first.
+
+The metal part is a block of 120 × 80 × 60 mm in solid steel, which gives 4.5 kg. The weights of the carton and the crate are examples.
 
 ## How collisions are found
 
@@ -82,13 +98,15 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 
 ## Limits
 
-- This is not a safety assessment. The simplified shapes can miss a light touch, and only the pose you see is checked, not the way there.
+- This is not a safety assessment. The simplified shapes can miss a light touch. The way of a posture change is checked. When you drag the tool, only the pose you see is.
+- The payload check compares rated payload only. Centre of gravity, speed and acceleration also matter, so check the payload diagram of the manufacturer.
+- "Which robot fits?" checks the two end poses, not the way between them.
 - Except for points beyond the maximum distance, "out of reach" is a numerical result, not a proof.
 - The elbow of the UR5e and UR10e stops at ±180° here, although the datasheet allows ±360°. The source model and the ROS driver from Universal Robots use ±180°, because beyond that the elbow runs into the shoulder.
 - The UR5e source model rounds some link lengths, by up to 1 mm against the datasheet drawing.
 - The reach circles are computed from the model. The solid one is the farthest the tool can get. The dashed one is for a tool that points straight down at the height shown. Datasheet reach can be measured to another point.
-- The gripper is mounted without the adapter plate some robots need. Its weight is not taken off the payload.
-- The MiR250 model is 352 mm high, the datasheet says 300 mm. The app uses the model.
+- The gripper is mounted without the adapter plate some robots need. The weight of such a plate is not counted.
+- The MiR250 model is 303 mm high, the datasheet says 300 mm. The app uses the model. The 352 mm in earlier versions was wrong: the source file sets the top of both robots to the height of the MiR100.
 - Tables, conveyor, pallet, fence and CNC machine are generic shapes, not products.
 
 ## Lighting

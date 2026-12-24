@@ -1,3 +1,4 @@
+import { models } from './models.ts'
 import type { ModelId, RobotId } from './models.ts'
 
 /** A value read from an official document, or null when it could not be verified. */
@@ -18,6 +19,8 @@ export interface CatalogEntry extends PartEntry {
   id: RobotId
   blurb: string
   specs: { payload: Spec | null; reach: Spec | null; weight: Spec | null }
+  /** Highest speed of each joint in degrees per second, in joint order. */
+  speeds: { value: number[]; source: string }
   /** Shown under the figures when the source needs a word of explanation. */
   specNote?: string
   /** Plain-word names, in joint order. */
@@ -38,6 +41,8 @@ const UR10_SHEET =
 /** Mobile robotics brochure, page 8: table "LBR iiwa 14 R820". */
 const KUKA_BROCHURE =
   'https://www.kuka.com/-/media/kuka-corporate/countries/nordic/documents/amr---autonomous-mobile-robotics.pdf?rev=b6ea2923797c4df2b6c6c1a4d031f65c'
+/** Product page of the LBR iiwa 14 R820, "Speed with rated payload". */
+const KUKA_AXES = 'https://my.kuka.com/s/product/lbr-iiwa-14-r820/01t58000002hnktAAA?language=en_US'
 /** Product page, "General attributes": Robot Payload, Robot Reach, Mechanical weight. */
 const FANUC_PAGE = 'https://www.fanuc.eu/eu-en/product/robot/crx-5ia'
 
@@ -65,6 +70,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 850, unit: 'mm', source: UR_SHEET },
       weight: { value: 20.7, unit: 'kg', source: UR_SHEET },
     },
+    speeds: { value: [180, 180, 180, 180, 180, 180], source: UR_SHEET },
     joints: ['Base', 'Shoulder', 'Elbow', 'Wrist 1', 'Wrist 2', 'Wrist 3'],
     parts: UR_PARTS,
     jointNotes: UR_ELBOW,
@@ -87,6 +93,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 1300, unit: 'mm', source: UR10_SHEET },
       weight: { value: 33.3, unit: 'kg', source: UR10_SHEET },
     },
+    speeds: { value: [120, 120, 180, 180, 180, 180], source: UR10_SHEET },
     joints: ['Base', 'Shoulder', 'Elbow', 'Wrist 1', 'Wrist 2', 'Wrist 3'],
     parts: UR_PARTS,
     jointNotes: UR_ELBOW,
@@ -109,6 +116,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 820, unit: 'mm', source: KUKA_BROCHURE },
       weight: { value: 29.9, unit: 'kg', source: KUKA_BROCHURE },
     },
+    speeds: { value: [85, 85, 100, 75, 130, 135, 135], source: KUKA_AXES },
     joints: ['Base', 'Shoulder', 'Upper arm', 'Elbow', 'Forearm', 'Wrist', 'Flange'],
     parts: ['shoulder', 'lower upper arm', 'upper arm', 'elbow', 'forearm', 'wrist', 'flange'],
     license: {
@@ -130,6 +138,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 994, unit: 'mm', source: FANUC_PAGE },
       weight: { value: 25, unit: 'kg', source: FANUC_PAGE },
     },
+    speeds: { value: [150, 150, 180, 225, 225, 225], source: FANUC_PAGE },
     joints: ['Base', 'Shoulder', 'Elbow', 'Forearm', 'Wrist', 'Flange'],
     parts: ['shoulder', 'upper arm', 'elbow', 'forearm', 'wrist', 'flange'],
     license: {
@@ -151,6 +160,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 855, unit: 'mm', source: PANDA_SHEET },
       weight: { value: 18, unit: 'kg', source: PANDA_SHEET },
     },
+    speeds: { value: [150, 150, 150, 150, 180, 180, 180], source: PANDA_SHEET },
     specNote: "Franka's own 2018 data sheet, in a reseller's copy. It gives the weight as about 18 kg.",
     joints: ['Base', 'Shoulder', 'Upper arm', 'Elbow', 'Forearm', 'Wrist', 'Flange'],
     parts: ['shoulder', 'lower upper arm', 'upper arm', 'elbow', 'forearm', 'wrist', 'flange'],
@@ -175,6 +185,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 901, unit: 'mm', source: ABB_SHEET },
       weight: { value: 54, unit: 'kg', source: ABB_SHEET },
     },
+    speeds: { value: [288, 240, 300, 400, 405, 600], source: ABB_SHEET },
     joints: ['Base', 'Shoulder', 'Elbow', 'Forearm', 'Wrist', 'Flange'],
     parts: ['shoulder', 'upper arm', 'elbow', 'forearm', 'wrist', 'flange'],
     jointNotes: {
@@ -224,7 +235,19 @@ export const gripperSpecs: Record<'stroke' | 'payload' | 'weight', Spec> = {
   payload: { value: 5, unit: 'kg', source: ROBOTIQ_MANUAL },
   weight: { value: 0.925, unit: 'kg', source: ROBOTIQ_MANUAL },
 }
-export const mirSpecs: Record<'payload' | 'weight', Spec> = {
+export const mirSpecs: Record<'payload' | 'weight' | 'height', Spec> = {
+  height: { value: 300, unit: 'mm', source: MIR_PAGE },
   payload: { value: 250, unit: 'kg', source: MIR_PAGE },
   weight: { value: 94, unit: 'kg', source: MIR_PAGE },
+}
+
+/** What a link is called, the gripper included. */
+export function linkName(robot: RobotId, link: number): string {
+  const { links } = models[robot]
+  if (link >= links.length) return 'gripper'
+  for (let i = link; i >= 0; i = links[i].parent) {
+    const { joint } = links[i]
+    if (joint !== null) return catalog[robot].parts[joint]
+  }
+  return 'base'
 }

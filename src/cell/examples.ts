@@ -1,0 +1,38 @@
+/** Ready-made cells for the start screen. */
+import { models } from '../robots/models.ts'
+import type { Cell } from './file.ts'
+import { kinds, presets } from './items.ts'
+import type { Item } from './items.ts'
+
+export interface Example {
+  id: string
+  title: string
+  text: string
+  cell: Cell
+}
+
+const table: Item = { id: 'table-1', kind: 'table', x: 0.05, y: 0.72, z: 0, turn: 0, size: [...kinds.table.size] }
+const conveyor: Item = { id: 'conveyor-1', kind: 'conveyor', x: 0.65, y: -1.05, z: 0, turn: 90, size: [1.6, 0.5, 0.75] }
+
+export const examples: Example[] = [
+  {
+    id: 'heavy-part',
+    title: 'A part that is too heavy',
+    text: 'A steel block of 4.5 kg has to go from a conveyor to a table. With the gripper that is more than a UR5e may carry. Find an arm that can.',
+    cell: {
+      name: 'Heavy part',
+      robot: { model: 'ur5e', gripper: true, closed: false, joints: models.ur5e.ready.slice(), x: 0, y: 0, turn: 0 },
+      items: [
+        conveyor,
+        table,
+        { id: 'pallet-1', kind: 'pallet', x: 1.55, y: 0.75, z: 0, turn: 90, size: [...kinds.pallet.size] },
+        { id: 'fence-1', kind: 'fence', x: -0.85, y: 0.2, z: 0, turn: 90, size: [2.6, 0.05, 1.8] },
+        { id: 'box-1', kind: 'box', x: 0.62, y: -0.38, z: 0.75, turn: 90, size: [...presets.metal.size], weight: 4.5, make: 'metal' },
+        { id: 'box-2', kind: 'box', x: 0.62, y: -0.88, z: 0.75, turn: 90, size: [...presets.metal.size], weight: 4.5, make: 'metal' },
+        { id: 'box-3', kind: 'box', x: 0.62, y: -1.38, z: 0.75, turn: 90, size: [...presets.metal.size], weight: 4.5, make: 'metal' },
+        { id: 'box-4', kind: 'box', x: 1.45, y: 0.42, z: 0.144, turn: 0, size: [...presets.crate.size], weight: 12, make: 'crate' },
+      ],
+      task: { part: 'box-1', to: 'table-1', x: 0, y: -0.1 },
+    },
+  },
+]

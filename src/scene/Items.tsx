@@ -1,13 +1,16 @@
 import type { ThreeEvent } from '@react-three/fiber'
 import { useThree } from '@react-three/fiber'
-import { Line } from '@react-three/drei'
+import { Html, Line } from '@react-three/drei'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Group } from 'three'
 import { ROBOT, STAND_HEIGHT, STAND_RADIUS } from '../cell/check.ts'
+import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
+import { checkPart } from '../cell/load.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
+import { useStudio } from '../state/store.ts'
 import { startDrag, startTurn } from './drag.ts'
 import { shapes } from './ItemShapes.tsx'
 import { GUIDE_LAYER, colors } from './theme.ts'
@@ -21,6 +24,8 @@ export function Items() {
       {items.map((item) => (
         <Solid key={item.id} item={item} bad={bad.has(item.id)} />
       ))}
+      <Marks />
+      <Ghost />
       <Guides />
       <Selection />
     </>
@@ -45,6 +50,7 @@ export function Grab({ id, children }: { id: string; children: ReactNode }) {
         if (e.button !== 0 || flat()) return
         // The handle on the tool shows through everything, so it also comes first.
         if (e.intersections.some((i) => i.object.layers.isEnabled(GUIDE_LAYER))) return
+        if (useCell.getState().picking) return
         if (e.pointerType === 'touch' && useCell.getState().selected !== id) return
         e.stopPropagation()
         startDrag(id, e.nativeEvent, e.point.y)
@@ -52,7 +58,9 @@ export function Grab({ id, children }: { id: string; children: ReactNode }) {
       onClick={(e) => {
         if (flat() || e.delta > 6) return
         e.stopPropagation()
-        useCell.getState().set({ selected: id })
+        const { picking, pick, set } = useCell.getState()
+        if (picking) pick(id, [e.point.x, -e.point.z])
+        else set({ selected: id })
       }}
       onPointerOver={(e) => {
         e.stopPropagation()
@@ -77,11 +85,90 @@ const Solid = memo(function Solid({ item, bad }: { item: Item; bad: boolean }) {
   return (
     <group ref={ref} position={[item.x, item.z, -item.y]} rotation={[0, toRad(item.turn), 0]}>
       <Grab id={item.id}>
-        <Shape size={item.size} />
+        <Shape size={item.size} make={item.make} />
       </Grab>
     </group>
   )
 })
+
+/** A label over every part the arm cannot pick, with the reason. */
+function Marks() {
+  const robot = useStudio((s) => s.robotId)
+  const gripper = useStudio((s) => s.gripper)
+  const items = useCell((s) => s.items)
+  const flat = useCell((s) => s.view === '2d')
+  const main = useCell((s) => (s.fitOpen ? s.task?.part : s.selected))
+  if (flat || !gripper) return null
+  const marked = items.flatMap((item) => {
+    const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
+    return first ? [{ item, text: first.short }] : []
+  })
+  return marked.map(({ item, text }) => (
+    <Html key={item.id} position={[item.x, item.z + item.size[2] + 0.05, -item.y]} center zIndexRange={[1, 0]} pointerEvents="none">
+      <span className="mark" data-short={item.id !== main && marked.length > 4} data-main={item.id === main}>
+        <span>{text}</span>
+      </span>
+    </Html>
+  ))
+}
+
+/** Shows where the part goes while "Which robot fits?" is open. */
+function Ghost() {
+  const open = useCell((s) => s.fitOpen)
+  const task = useCell((s) => s.task)
+  const items = useCell((s) => s.items)
+  const [part, to] = [task?.part, task?.to].map((id) => items.find((i) => i.id === id))
+  if (!open || !task || !part) return null
+  const at = to && placedPart(part, to, task.x, task.y)
+  return (
+    <>
+      <Frame item={part} />
+      {at && <Frame item={at} filled />}
+      {at && (
+        <Line
+          layers={GUIDE_LAYER}
+          points={arc([part.x, part.z + part.size[2], -part.y], [at.x, at.z + at.size[2], -at.y])}
+          lineWidth={2}
+          dashed
+          dashSize={0.035}
+          gapSize={0.025}
+          depthTest={false}
+          {...LINE}
+        />
+      )}
+    </>
+  )
+}
+
+type P3 = [number, number, number]
+function arc(a: P3, b: P3): P3[] {
+  const lift = 0.12 + 0.2 * Math.hypot(b[0] - a[0], b[2] - a[2])
+  return Array.from({ length: 33 }, (_, i) => {
+    const t = i / 32
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + 4 * lift * t * (1 - t), a[2] + (b[2] - a[2]) * t]
+  })
+}
+
+/** The edges of a part, and its body as a tint when it is not really there. */
+function Frame({ item, filled = false }: { item: Item; filled?: boolean }) {
+  const [w, d, h] = item.size
+  const [x, y] = [w / 2 + 0.003, d / 2 + 0.003]
+  const ring = (at: number): P3[] => [[-x, at, -y], [x, at, -y], [x, at, y], [-x, at, y], [-x, at, -y]]
+  const posts = [[-x, -y], [x, -y], [x, y], [-x, y]].flatMap(([a, b]): P3[] => [[a, 0.002, b], [a, h + 0.003, b]])
+  return (
+    <group position={[item.x, item.z, -item.y]} rotation={[0, toRad(item.turn), 0]}>
+      <Line layers={GUIDE_LAYER} points={ring(h + 0.003)} lineWidth={1.8} {...LINE} />
+      <Line layers={GUIDE_LAYER} points={ring(0.002)} lineWidth={1.8} {...LINE} />
+      <Line layers={GUIDE_LAYER} segments points={posts} lineWidth={1.8} {...LINE} />
+      {filled && (
+        <mesh layers={GUIDE_LAYER} position={[0, h / 2, 0]}>
+          <boxGeometry args={[w, h, d]} />
+          <meshBasicMaterial color={colors.accent} transparent opacity={0.28} depthWrite={false} toneMapped={false} />
+        </mesh>
+      )}
+    </group>
+  )
+}
 
 const LINE = { color: colors.accent, transparent: true, toneMapped: false, depthWrite: false } as const
 

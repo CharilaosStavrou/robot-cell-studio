@@ -48,10 +48,12 @@ export function Robot() {
   }, [rig, hand, links, id, invalidate])
 
   useFrame((_, dt) => {
-    const { goal, closed } = useStudio.getState()
+    const { goal, closed, change } = useStudio.getState()
     if (!rig || motion.q.length !== goal.length) return
     const grip = [motion.grip]
     const gripGoal = [closed ? GRIPPER_CLOSED : 0]
+    // A change of posture brings its own timing, so the arm on screen follows it exactly.
+    if (change?.phase === 'moving') motion.q = goal.slice()
     if (reducedMotion()) {
       motion.q = goal.slice()
       grip[0] = gripGoal[0]

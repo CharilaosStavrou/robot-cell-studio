@@ -29,6 +29,10 @@ const m = {
   screen: paint('#14181c', 0.18, 0.1),
   green: new MeshStandardMaterial({ color: '#2f9e62', emissive: '#2f9e62', emissiveIntensity: 0.7, roughness: 0.4 }),
   rubber: paint('#1f2225', 0.75),
+  block: paint('#b4babf', 0.34, 0.75),
+  bore: paint('#3b4147', 0.5, 0.4),
+  crate: paint('#3d6480', 0.6),
+  crateDark: paint('#2f5069', 0.65),
 }
 
 type P3 = [number, number, number]
@@ -55,6 +59,7 @@ function Tube({ at, length, radius, mat, along = 'y' }: { at: P3; length: number
 
 interface Shape {
   size: Item['size']
+  make?: Item['make']
 }
 
 function Table({ size: [w, d, h] }: Shape) {
@@ -139,7 +144,53 @@ function Pallet({ size: [w, d, h] }: Shape) {
   )
 }
 
-function Box({ size: [w, d, h] }: Shape) {
+function Part(shape: Shape) {
+  const Look = shape.make === 'metal' ? Block : shape.make === 'crate' ? Crate : Carton
+  return <Look {...shape} />
+}
+
+/** A machined block with two bores. */
+function Block({ size: [w, d, h] }: Shape) {
+  const r = Math.min(w * 0.13, d * 0.24)
+  return (
+    <>
+      <Slab at={[0, h / 2, 0]} size={[w, h, d]} mat={m.block} r={0.004} />
+      {[-1, 1].map((s) => (
+        <group key={s}>
+          <Tube at={[s * w * 0.27, h + 0.0003, 0]} length={0.0012} radius={r} mat={m.roller} />
+          <Tube at={[s * w * 0.27, h + 0.0008, 0]} length={0.0012} radius={r * 0.72} mat={m.bore} />
+        </group>
+      ))}
+    </>
+  )
+}
+
+/** A closed plastic crate with ribs and hand holds. */
+function Crate({ size: [w, d, h] }: Shape) {
+  const rim = Math.min(0.03, h * 0.2)
+  const t = 0.006
+  const ribs = (length: number) => {
+    const n = Math.max(2, Math.round(length / 0.1))
+    return Array.from({ length: n - 1 }, (_, i) => -length / 2 + (length * (i + 1)) / n)
+  }
+  const tall = h - rim
+  return (
+    <>
+      <Slab at={[0, tall / 2, 0]} size={[w - 2 * t, tall, d - 2 * t]} mat={m.crate} r={0.006} />
+      <Slab at={[0, h - rim / 2, 0]} size={[w, rim, d]} mat={m.crateDark} r={0.006} />
+      {[-1, 1].map((s) => (
+        <group key={s}>
+          {ribs(w).map((x) => (
+            <Slab key={x} at={[x, tall / 2, s * (d / 2 - t / 2)]} size={[0.008, tall, t]} mat={m.crate} r={0.002} />
+          ))}
+          <Slab at={[s * (w / 2 - t + 0.0005), tall * 0.72, 0]} size={[0.004, Math.min(0.035, tall * 0.25), d * 0.38]} mat={m.dark} r={0.002} />
+        </group>
+      ))}
+    </>
+  )
+}
+
+function Carton({ size: [w, d, h] }: Shape) {
   const band = Math.min(0.05, d * 0.3)
   const drop = Math.min(0.05, h * 0.35)
   const e = 0.0006
@@ -258,7 +309,7 @@ export const shapes: Record<Kind, (p: Shape) => React.ReactNode> = {
   table: Table,
   conveyor: Conveyor,
   pallet: Pallet,
-  box: Box,
+  box: Part,
   fence: Fence,
   cnc: Machine,
   mir: MobileRobot,

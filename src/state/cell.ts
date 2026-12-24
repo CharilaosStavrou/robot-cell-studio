@@ -7,10 +7,13 @@ import { ROBOT, armHits, itemsOverlap, overlaps, overlapsRobot } from '../cell/c
 import type { ArmHits, Place } from '../cell/check.ts'
 import { readCell, writeCell } from '../cell/file.ts'
 import type { Cell } from '../cell/file.ts'
-import { itemName, kinds, nextId, surfaces, wrapTurn } from '../cell/items.ts'
+import { freeSpotOn, onSurface } from '../cell/fit.ts'
+import type { Task } from '../cell/fit.ts'
+import { newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
 import { freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
 import type { Guide } from '../cell/place.ts'
+import { nameIn } from '../cell/words.ts'
 import { useStudio } from './store.ts'
 
 const CELL_KEY = 'rcs-cell'
@@ -41,6 +44,11 @@ interface CellState {
   future: Cell[]
   /** A short message for the user; `n` makes every one new. */
   toast: { text: string; bad: boolean; n: number } | null
+  /** The part and destination for "Which robot fits?". */
+  task: Task | null
+  /** Is that panel open, and does it wait for a click in the view? */
+  fitOpen: boolean
+  picking: 'part' | 'spot' | null
 
   add: (kind: Kind) => void
   /** Puts a new item under the pointer and returns its id. */
@@ -48,6 +56,8 @@ interface CellState {
   move: (id: string, x: number, y: number, pull: number) => void
   turn: (id: string, turn: number) => void
   resize: (id: string, size: Item['size']) => void
+  /** Changes what a part is: its weight, looks and size. */
+  editPart: (id: string, patch: Pick<Item, 'weight'> & Partial<Pick<Item, 'make' | 'size'>>) => void
   duplicate: (id: string) => void
   remove: (id: string) => void
   commit: () => void
@@ -58,27 +68,35 @@ interface CellState {
   importText: (text: string) => boolean
   rename: (name: string) => void
   say: (text: string, bad?: boolean) => void
-  set: (patch: Partial<Pick<CellState, 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast'>>) => void
+  openFit: (part?: string) => void
+  setPart: (id: string) => void
+  /** Without a point, the free spot nearest the middle is used. The point is in the cell frame. */
+  setDestination: (id: string, point?: [number, number]) => void
+  /** Answers a click while the panel waits for one. */
+  pick: (id: string, point: [number, number]) => void
+  set: (patch: Partial<Pick<CellState, 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
 }
 
 const HOME: Place = { x: 0, y: 0, turn: 0 }
 
 /** Everything undo has to bring back. */
 function capture(): Cell {
-  const { name, items, place } = useCell.getState()
+  const { name, items, place, task } = useCell.getState()
   const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place } }
+  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task }
 }
+// The task is not part of an undo step: undo should not change the question.
 const key = ({ items, robot }: Cell) => JSON.stringify([items, robot])
 
-function restore({ name, items, robot }: Cell) {
-  const { selected } = useCell.getState()
+function restore({ name, items, robot, task: kept }: Cell) {
+  const { selected, task } = useCell.getState()
   const keep = selected === ROBOT || items.some((i) => i.id === selected)
   useCell.setState({
     name,
     items,
     place: { x: robot.x, y: robot.y, turn: robot.turn },
     selected: keep ? selected : null,
+    task: items.some((i) => i.id === task?.part) ? task : (kept ?? null),
     guides: [],
     moving: null,
   })
@@ -130,10 +148,13 @@ export const useCell = create<CellState>((set, get) => {
     past: [],
     future: [],
     toast: null,
+    task: null,
+    fitOpen: false,
+    picking: null,
 
     add(kind) {
       const { items, place, selected } = get()
-      const item: Item = { id: nextId(kind, items), kind, x: place.x + 0.75, y: place.y, z: 0, turn: 0, size: [...kinds[kind].size] }
+      const item = newItem(kind, items, place.x + 0.75, place.y)
       if (kind === 'fence') item.y = place.y - 1.2
       if (kind === 'box') {
         // A part belongs on something: the selected item, or the first one that can hold it.
@@ -148,7 +169,7 @@ export const useCell = create<CellState>((set, get) => {
     drop(kind, x, y) {
       get().commit()
       const { items } = get()
-      const item: Item = { id: nextId(kind, items), kind, x: onFloor(x), y: onFloor(y), z: 0, turn: 0, size: [...kinds[kind].size] }
+      const item = newItem(kind, items, onFloor(x), onFloor(y))
       item.z = restHeight(item, items)
       set({ items: [...items, item], selected: item.id })
       return item.id
@@ -173,6 +194,12 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     resize: (id, size) => set({ items: resizeItem(get().items, id, size) }),
+
+    editPart(id, { weight, make, size }) {
+      const { items } = get()
+      const sized = size ? resizeItem(items, id, size) : items
+      set({ items: sized.map((i) => (i.id === id ? { ...i, weight, make: make ?? i.make } : i)) })
+    },
 
     duplicate(id) {
       const { items } = get()
@@ -226,7 +253,7 @@ export const useCell = create<CellState>((set, get) => {
       committed = cell
       restore(cell)
       autosave(cell)
-      set({ selected: null })
+      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null })
       useStudio.getState().resetView()
     },
 
@@ -255,6 +282,45 @@ export const useCell = create<CellState>((set, get) => {
 
     say: (text, bad = false) => set({ toast: { text, bad, n: (get().toast?.n ?? 0) + 1 } }),
     set: (patch) => set(patch),
+
+    openFit(part) {
+      const { task, items, selected } = get()
+      const boxes = items.filter((i) => i.kind === 'box')
+      const known = boxes.some((b) => b.id === task?.part)
+      const first = part ?? boxes.find((b) => b.id === selected)?.id ?? (known ? task!.part : boxes[0]?.id)
+      set({ fitOpen: true, picking: null })
+      if (first) get().setPart(first)
+    },
+
+    setPart(id) {
+      const { task, items } = get()
+      // The destination stays, unless it is this part or gone.
+      const to = items.find((i) => i.id === task?.to && i.id !== id)
+      set({ task: to ? { ...task!, part: id } : { part: id, to: null, x: 0, y: 0 }, picking: to ? null : 'spot' })
+      autosave(capture())
+    },
+
+    setDestination(id, point) {
+      const { task, items } = get()
+      const [part, to] = [task?.part, id].map((i) => items.find((o) => o.id === i))
+      if (!part || !to || part === to || !surfaces(to).length) return
+      const [x, y] = point ? onSurface(part, to, ...toItem(to, ...point)) : freeSpotOn(part, to, items)
+      set({ task: { part: part.id, to: id, x, y }, picking: null })
+      autosave(capture())
+    },
+
+    pick(id, point) {
+      const { picking, items, say, setPart, setDestination, task } = get()
+      const item = items.find((i) => i.id === id)
+      if (picking === 'part') {
+        if (item?.kind === 'box') setPart(id)
+        else say('Click a box. Only boxes can be picked up.')
+      } else if (picking === 'spot') {
+        if (!item || !surfaces(item).length) say('Nothing can stand there. Click a table, a conveyor or a pallet.')
+        else if (id === task?.part) say('That is the part itself. Click where it should go.')
+        else setDestination(id, point)
+      }
+    },
   }
 })
 
@@ -299,7 +365,12 @@ export function resumeCell() {
 }
 function restoreFirst(cell: Cell) {
   const { robot } = cell
-  useCell.setState({ name: cell.name, items: cell.items, place: { x: robot.x, y: robot.y, turn: robot.turn } })
+  useCell.setState({
+    name: cell.name,
+    items: cell.items,
+    place: { x: robot.x, y: robot.y, turn: robot.turn },
+    task: cell.task ?? null,
+  })
   useStudio.setState({ robotId: robot.model })
   useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)
 }
@@ -379,8 +450,4 @@ export function useProblems(): Problems {
   useStudio((s) => s.gripper)
   return problems()
 }
-export const nameOf = (id: string) => {
-  if (id === ROBOT) return 'the robot stand'
-  const item = useCell.getState().items.find((i) => i.id === id)
-  return item ? itemName(item) : ''
-}
+export const nameOf = (id: string) => nameIn(useCell.getState().items, id)

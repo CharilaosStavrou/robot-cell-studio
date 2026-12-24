@@ -4,11 +4,13 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { ROBOT, STAND_RADIUS } from '../cell/check.ts'
 import { rectOf } from '../cell/place.ts'
 import { CNC, TABLE, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
+import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
+import { checkPart } from '../cell/load.ts'
 import { downReach, outline } from '../cell/reach.ts'
 import { armSolids } from '../collision/arm.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
-import { installViewport, startDrag, startTurn } from '../scene/drag.ts'
+import { installViewport, pointAt, startDrag, startTurn } from '../scene/drag.ts'
 import { MAX_SCALE, MIN_SCALE, bounds, pictureShift, usePlan } from '../scene/plan.ts'
 import { useCell, useProblems } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
@@ -123,13 +125,17 @@ function usePanAndZoom(ref: React.RefObject<SVGSVGElement | null>, active: boole
 function Drawing({ size }: { size: Px }) {
   const view = usePlan()
   const { scale } = view
-  const { items, place, selected, guides, moving } = useCell()
+  const { items, place, selected, guides, moving, fitOpen, task } = useCell()
+  const robot = useStudio((s) => s.robotId)
+  const gripper = useStudio((s) => s.gripper)
   const { bad, links } = useProblems()
   const reach = useStudio((s) => armModel(s.robotId, s.gripper).reach.radius)
   const [cx, cy] = middle(...size)
   const px = (x: number, y: number): Px => [cx + (x - view.x) * scale, cy - (y - view.y) * scale]
   const sorted = [...items].sort((a, b) => a.z - b.z)
   const chosen = items.find((i) => i.id === selected)
+  const [part, to] = [task?.part, task?.to].map((id) => (fitOpen ? items.find((i) => i.id === id) : undefined))
+  const goal = part && to && placedPart(part, to, task!.x, task!.y)
   const all = bounds(items, place, STAND_RADIUS)
   const [left, top] = px(all.x0, all.y1)
   const [right, bottom] = px(all.x1, all.y0)
@@ -181,10 +187,34 @@ function Drawing({ size }: { size: Px }) {
           <Dim a={[left, top]} b={[left, bottom]} side={48} text={mm(all.y1 - all.y0)} />
         </g>
       )}
+      {gripper &&
+        items.map((item) => {
+          const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
+          if (!first || item.id === selected) return null
+          const [x, y] = px(item.x, item.y)
+          return (
+            <text key={item.id} className="plan-mark" x={x} y={y - rectOf(item).half[1] * scale - 7}>
+              {first.short}
+            </text>
+          )
+        })}
+      {part && goal && (
+        <g className="plan-goal" pointerEvents="none">
+          <path d={`M${px(part.x, part.y).join(' ')}L${px(goal.x, goal.y).join(' ')}`} />
+          <Outline item={part} px={px} />
+          <Outline item={goal} px={px} />
+        </g>
+      )}
       {chosen && <Selected item={chosen} px={px} scale={scale} busy={moving !== null} />}
       {selected === ROBOT && <TurnKnob id={ROBOT} at={px(place.x, place.y)} turn={place.turn} radius={STAND_RADIUS * scale + 30} />}
     </>
   )
+}
+
+function Outline({ item, px }: { item: Item; px: (x: number, y: number) => Px }) {
+  const [w, d] = [item.size[0] / 2, item.size[1] / 2]
+  const corners = [[-w, -d], [w, -d], [w, d], [-w, d]].map(([x, y]) => px(...toCell(item, x, y)).join())
+  return <polygon points={corners.join(' ')} />
 }
 
 const topOf = (item: Item) => {
@@ -194,7 +224,13 @@ const topOf = (item: Item) => {
 
 const press = (e: ReactPointerEvent, id: string) => {
   if (e.button !== 0) return
-  const { selected, set } = useCell.getState()
+  const { selected, set, picking, pick } = useCell.getState()
+  if (picking) {
+    e.preventDefault()
+    const at = pointAt(e.clientX, e.clientY)
+    if (at) pick(id, at)
+    return
+  }
   // A finger selects first and moves second, so the plan can be shifted anywhere.
   if (e.pointerType === 'touch' && selected !== id) return set({ selected: id })
   e.preventDefault()
@@ -292,6 +328,26 @@ function Symbol({ item, k }: { item: Item; k: number }) {
       <>
         {body()}
         {lines(d_.join(''))}
+      </>
+    )
+  }
+  if (kind === 'box' && item.make === 'metal') {
+    const r = Math.min(w * 0.13, d * 0.24)
+    return (
+      <>
+        {body(1)}
+        {[-1, 1].map((s) => (
+          <circle key={s} className="plan-line" cx={s * w * 0.27} r={r} />
+        ))}
+      </>
+    )
+  }
+  if (kind === 'box' && item.make === 'crate') {
+    const t = Math.min(0.02 * k, d * 0.12)
+    return (
+      <>
+        {body(2)}
+        <rect className="plan-line" x={-w / 2 + t} y={-d / 2 + t} width={w - 2 * t} height={d - 2 * t} />
       </>
     )
   }

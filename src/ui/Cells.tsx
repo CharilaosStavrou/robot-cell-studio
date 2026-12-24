@@ -79,6 +79,9 @@ export function Cells() {
         <button className="button" onClick={() => { clear(); close() }} disabled={items.length === 0}>
           New empty cell
         </button>
+        <button className="button" onClick={() => useStudio.getState().set({ dialog: 'start' })}>
+          Examples
+        </button>
         <input
           ref={picker}
           type="file"

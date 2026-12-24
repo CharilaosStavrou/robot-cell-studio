@@ -4,6 +4,7 @@ import type { Item } from '../cell/items.ts'
 import { FLOOR, TURN_STEP, supportOf } from '../cell/place.ts'
 import { mirSpecs } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
+import { PartSection } from './PartSection.tsx'
 import { NumberField } from './NumberField.tsx'
 import { SpecValue } from './SpecCard.tsx'
 
@@ -43,6 +44,7 @@ export function Inspector() {
           {item.kind === 'cnc' && ' A generic shape, not a real machine.'}
         </p>
       )}
+      {item?.kind === 'box' && <PartSection part={item} />}
       {item?.kind === 'mir' && (
         <div className="specs">
           <dl>
@@ -54,7 +56,15 @@ export function Inspector() {
               <dt>Weight</dt>
               <dd><SpecValue spec={mirSpecs.weight} /></dd>
             </div>
+            <div>
+              <dt>Height</dt>
+              <dd><SpecValue spec={mirSpecs.height} /></dd>
+            </div>
           </dl>
+          <p className="note-small spec-note">
+            The 3D model is {Math.round(item.size[2] * 1000)} mm high, 3 mm more than the data sheet says. The app uses the
+            model. Its source file also puts the top at 352 mm. That is the height of the older MiR100, so it is not used here.
+          </p>
           <a href={mirSpecs.payload.source} target="_blank" rel="noreferrer">
             Source: Mobile Industrial Robots
           </a>

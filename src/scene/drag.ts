@@ -22,6 +22,9 @@ export const installViewport = (v: Viewport) => {
   }
 }
 
+/** The point of the cell under a screen position, at floor level. */
+export const pointAt = (clientX: number, clientY: number) => viewport?.toPlane(clientX, clientY, 0) ?? null
+
 interface Press {
   clientX: number
   clientY: number

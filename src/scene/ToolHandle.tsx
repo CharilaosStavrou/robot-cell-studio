@@ -28,7 +28,7 @@ const AXES: { dir: Vec3; color: string; turn: [number, number, number] }[] = [
 export function ToolHandle() {
   const { camera, gl, invalidate } = useThree()
   const gizmo = useStudio((s) => s.gizmo)
-  const bad = useStudio((s) => s.status === 'out-of-reach' || s.status === 'angle-locked')
+  const bad = useStudio((s) => s.status === 'out-of-reach' || s.status === 'angle-locked' || s.change?.phase === 'blocked')
   const root = useRef<Group>(null)
   const [hover, setHover] = useState<Part | null>(null)
   const [grabbed, setGrabbed] = useState<Part | null>(null)
@@ -50,7 +50,7 @@ export function ToolHandle() {
     const now = useStudio.getState()
     // While held, or when the target is out of reach, the handle shows the request.
     // Otherwise it rides on the arm.
-    const onTarget = now.dragging || now.status === 'out-of-reach' || now.status === 'angle-locked'
+    const onTarget = now.dragging || now.change !== null || now.status === 'out-of-reach' || now.status === 'angle-locked'
     const pos = onTarget ? now.target.pos : toolPose(armModel(now.robotId, now.gripper), motion.q).pos
     root.current.position.set(...pos)
     const cam = camera as PerspectiveCamera
@@ -200,10 +200,11 @@ export function ToolHandle() {
 
 const line = { from: new Vector3(), to: new Vector3() }
 
-/** Joins the tool and a target it cannot reach. */
+/** Joins the tool and a target it cannot reach, or not yet. */
 function TargetLine({ scaleOf }: { scaleOf: RefObject<Group | null> }) {
   const ref = useRef<Group>(null)
-  const show = useStudio((s) => s.status === 'out-of-reach')
+  const far = useStudio((s) => s.status === 'out-of-reach' || s.change?.phase === 'blocked')
+  const waits = useStudio((s) => s.change !== null)
   useFrame(() => {
     if (!ref.current || !scaleOf.current || motion.q.length === 0) return
     const s = useStudio.getState()
@@ -218,13 +219,13 @@ function TargetLine({ scaleOf }: { scaleOf: RefObject<Group | null> }) {
       d.visible = y < length
     })
   })
-  if (!show) return null
+  if (!far && !waits) return null
   return (
     <group ref={ref}>
       {Array.from({ length: 60 }, (_, i) => (
         <mesh key={i} layers={GUIDE_LAYER} renderOrder={19}>
           <sphereGeometry args={[0.0045, 8, 6]} />
-          <meshBasicMaterial color={colors.bad} transparent depthTest={false} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial color={far ? colors.bad : colors.accent} transparent depthTest={false} depthWrite={false} toneMapped={false} />
         </mesh>
       ))}
     </group>
