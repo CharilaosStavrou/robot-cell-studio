@@ -1,12 +1,12 @@
 # Robot Cell Studio
 
-Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, see what it can reach and carry, and teach it a pick-and-place task without code.
+Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, see what it can reach and carry, teach it a pick-and-place task without code, and let a mobile robot drive the parts away.
 
-![A UR10e takes three metal parts from a table to a pallet, shown at four times the speed](docs/teach-and-play.gif)
+![A MiR250 drives to a UR10e, waits while the arm loads three metal parts, and takes them to a second table](docs/mobile-robot.gif)
 
-**Status: phase 3A of 4.** This version has the scene, six robot arms, a gripper, the cell editor, the payload check, and teaching and playing a task with the arm. The mobile robot stands still for now: driving it comes next.
+**Status: phase 3 of 4.** This version has the scene, six robot arms, a gripper, the cell editor, the payload check, teaching and playing a task with the arm, and a MiR250 that drives along a drawn path. Comparing robots and the guided tour come next.
 
-Not affiliated with the robot manufacturers. This is not a safety assessment.
+Not affiliated with the robot manufacturers. This is not a safety assessment, and people are not simulated.
 
 ## What works now
 
@@ -28,7 +28,9 @@ Not affiliated with the robot manufacturers. This is not a safety assessment.
 - "Which robot fits?" checks every arm for one part and one destination, ranks them with reasons, and swaps the arm in with one click.
 - "Teach a task": click a part, then its destination. The app plans the whole movement, checks it for collisions and plays it on a timeline with an estimated cycle time. A grid fills a pallet with many parts.
 - When a task is impossible, the app says why and offers a fix that it has already planned to the end: another arm, a table that moves closer, a free spot, another order.
-- A start screen with two examples: a UR10e that fills a pallet, and a part that is too heavy for the UR5e.
+- Draw a path for the MiR250 by clicking on the floor, in 3D or 2D. Its points can be moved, added and deleted. At a point it can load, unload or wait, and each arm task can be linked to such a station.
+- One timeline plays both robots together, with a row for each and the seconds each one waits. When the path is blocked, the app names what is in the way and offers a free route if it finds one.
+- A start screen with three examples: a UR10e that loads a MiR250, a UR10e that fills a pallet, and a part that is too heavy for the UR5e.
 - One button flies between 3D and a 2D plan with dimensions and reach circles.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
@@ -38,7 +40,7 @@ Not affiliated with the robot manufacturers. This is not a safety assessment.
 | --- | --- |
 | Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
 | Ctrl+D | Duplicate |
-| Delete | Delete |
+| Delete | Delete the object or the point of the path |
 | R, Shift+R | Turn by 15° |
 | Arrow keys, with Shift | Move by 50 mm, by 1 mm |
 | Esc | Clear the selection |
@@ -96,6 +98,8 @@ The metal part is a block of 120 × 80 × 60 mm in solid steel, which gives 4.5 
 
 ![Which robot fits: a 4.5 kg steel part, a conveyor and a table, with every arm ranked](docs/which-robot-fits.png)
 
+![A UR10e takes three metal parts from a table to a pallet, shown at four times the speed](docs/teach-and-play.gif)
+
 A task is a list of parts with a destination each. For every part the planner (`src/cell/planner.ts`) builds approach, grip, lift, move, place, release and retreat, and at the end the way back to the start.
 
 1. **Shared checks first.** Payload, gripper and reach use the same functions as the payload bar and "Which robot fits?".
@@ -118,6 +122,27 @@ Each movement is one smooth curve through its joint poses, with no jump in posit
 
 `tests/planner.test.ts` plays plans for all six arms in small time steps and checks limits, speeds, acceleration, collisions and the final position a second time, separately from the planner.
 
+## How the mobile robot drives
+
+`src/cell/drive.ts` plans the way of the MiR250 and `src/cell/shift.ts` the time table of both robots.
+
+- **Movement.** The MiR250 has two driven wheels, so it always faces the way it drives. It takes a corner in a curve when there is room. It stops and turns on the spot at stations, at sharp corners, and where a curve would touch something.
+- **Working together.** The arm puts parts on the robot, or takes them off, only while the robot stands at the station that the task is linked to. The robot leaves when the arm is clear of it. Other work of the arm goes on while the robot drives, if the two keep apart at every moment. Otherwise one of them waits.
+- **Load.** Everything on top counts against the official 250 kg, also a part that stands on another part. A part must not reach over the edge of the 800 × 580 mm top.
+- **Collisions.** The whole way is checked with everything on top, against objects, the fence, the stand and the arm, with 20 mm of room. The app names what blocks the way.
+- **Free route.** The app searches a grid of 200 mm for a way around, straightens it, and plans the whole task with it before it offers it.
+
+| Value | Where it comes from |
+| --- | --- |
+| Top speed 2.0 m/s, payload 250 kg, top 800 × 580 mm | [Mobile Industrial Robots](https://mobile-industrial-robots.com/products/robots/mir250/specifications) |
+| Speeding up and slowing down: 0.3 m/s² | Assumption. The page gives no value, and copies of data sheets at dealers do not agree |
+| Turning: at most 1 rad/s | Assumption. The open [ROS driver](https://github.com/DFKI-NI/mir_robot/blob/noetic/mir_navigation/config/dwb_local_planner_params.yaml) of this robot family uses the same value |
+| Sideways acceleration in a curve: at most 0.5 m/s² | Assumption |
+
+The manufacturer asks for a corridor of 850 mm at least. The app says so when a spot is tighter than that, but does not stop you.
+
+`tests/mobile.test.ts` plays plans in small time steps and checks the speeds, the collisions and that nobody touches the parts while the robot drives, separately from the planner.
+
 ## How collisions are found
 
 Every link is replaced by a few convex shapes with at most a few dozen corners, and every object by boxes. The app checks which of them overlap in the pose you see (GJK distance). Two links that are more than two apart count as touching from 5 mm.
@@ -131,6 +156,9 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 - "Which robot fits?" checks the two end poses, not the way between them. "Teach a task" checks the way as well.
 - "No way found" means that none of the routes above works. It does not prove that there is none.
 - The cycle time leaves out delays in the controller, cameras, waiting for parts, and the effect of the load on speed.
+- The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres. Its scanners, people, traffic, the battery, tipping and sliding parts are not simulated.
+- One MiR250 per cell for now. Loading or unloading at a station without an arm task only takes time: the parts stay on the robot.
+- The app looks for a free route with the robot facing the way it drives. "No free route" does not prove that there is none.
 - Browsers round numbers slightly differently. When a way just keeps its 10 mm, one browser can take it and another a longer one, so the cycle time can differ a little.
 - Parts are gripped from above only, and turned by 0° or 90° against their destination.
 - Except for points beyond the maximum distance, "out of reach" is a numerical result, not a proof.

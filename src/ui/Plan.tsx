@@ -10,7 +10,9 @@ import { checkPart } from '../cell/load.ts'
 import { downReach, outline } from '../cell/reach.ts'
 import { armSolids } from '../collision/arm.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
-import { installViewport, pointAt, startDrag, startTurn } from '../scene/drag.ts'
+import { addPointAt, installViewport, pointAt, startDrag, startMiddle, startPoint, startTurn } from '../scene/drag.ts'
+import { stopWords } from '../cell/route.ts'
+import { middles, useWay } from '../state/way.ts'
 import { MAX_SCALE, MIN_SCALE, bounds, pictureShift, usePlan } from '../scene/plan.ts'
 import { itemsAfter } from '../cell/job.ts'
 import { toDeg } from '../kinematics/math.ts'
@@ -85,12 +87,15 @@ function usePanAndZoom(ref: React.RefObject<SVGSVGElement | null>, active: boole
     const svg = ref.current
     if (!svg || !active) return
     const fingers = new Map<number, Px>()
+    /** Where a press began that may still be a click. */
+    let tap: Px | null = null
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
       zoomAt(svg, e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)))
     }
     const down = (e: PointerEvent) => {
       if (e.defaultPrevented || !svg.contains(e.target as Node)) return // an item took it
+      tap = fingers.size === 0 ? [e.clientX, e.clientY] : null
       fingers.set(e.pointerId, [e.clientX, e.clientY])
       svg.setPointerCapture(e.pointerId)
     }
@@ -108,7 +113,12 @@ function usePanAndZoom(ref: React.RefObject<SVGSVGElement | null>, active: boole
       }
       fingers.set(e.pointerId, now)
     }
-    const up = (e: PointerEvent) => void fingers.delete(e.pointerId)
+    const up = (e: PointerEvent) => {
+      const known = fingers.delete(e.pointerId)
+      if (!known || !tap || e.type !== 'pointerup' || Math.hypot(e.clientX - tap[0], e.clientY - tap[1]) > 6) return
+      const at = useCell.getState().picking === 'path' && pointAt(e.clientX, e.clientY)
+      if (at) addPointAt(...at)
+    }
     svg.addEventListener('wheel', wheel, { passive: false })
     // On the window, so that the items get the press first.
     window.addEventListener('pointerdown', down)
@@ -174,10 +184,13 @@ function Drawing({ size }: { size: Px }) {
           <Symbol item={item} k={scale} />
         </g>
       ))}
+      <RouteLines px={px} scale={scale} />
       <Arm at={px(place.x, place.y)} scale={scale} standBad={bad.has(ROBOT)} links={links} />
       {sorted.map((item) => {
         const [lx, ly] = px(item.x, item.y)
         if (item.kind === 'fence' || item.kind === 'box') return null
+        // The numbers of the parts stand there while a task is taught.
+        if (item.kind === 'mir' && teachOpen && items.some((i) => i.id !== item.id && job.moves.some((m) => m.to === item.id && m.part === i.id))) return null
         const name = itemName(item)
         const { half } = rectOf(item)
         const [w, h] = [half[0] * 2 * scale, half[1] * 2 * scale]
@@ -250,9 +263,76 @@ function Drawing({ size }: { size: Px }) {
           {frame && <polyline className="plan-path-now" points={plan.steps[frame.step].path.map((p) => px(p[0], p[1]).map((v) => v.toFixed(1)).join()).join(' ')} />}
         </g>
       )}
+      <RoutePoints px={px} />
       {chosen && <Selected item={chosen} px={px} scale={scale} busy={moving !== null} />}
       {selected === ROBOT && <TurnKnob id={ROBOT} at={px(place.x, place.y)} turn={place.turn} radius={STAND_RADIUS * scale + 30} />}
     </>
+  )
+}
+
+type ToPx = (x: number, y: number) => Px
+const dots = (line: [number, number][], px: ToPx) => line.map((p) => px(...p).map((v) => v.toFixed(1)).join()).join(' ')
+
+/** The path of the mobile robot: a lane as wide as it is, and the line it follows. */
+function RouteLines({ px, scale }: { px: ToPx; scale: number }) {
+  const way = useWay()
+  const off = usePlay((s) => s.mode === 'off')
+  if (!way || way.line.length < 2) return null
+  return (
+    <g className="plan-route" pointerEvents="none">
+      <polyline className="plan-lane" points={dots(way.line, px)} strokeWidth={way.mir.size[1] * scale} />
+      <polyline className="plan-way" data-planned={way.planned} points={dots(way.line, px)} />
+      {off && way.blocked && <polyline className="plan-way-bad" points={dots(way.blocked, px)} />}
+      {off && way.bump && (
+        <g className="plan-bump">
+          <Outline item={way.bump} px={px} />
+        </g>
+      )}
+      {off && way.offer && <polyline className="plan-way-offer" points={dots(way.offer, px)} />}
+    </g>
+  )
+}
+
+/** Its points, which can be dragged while the path is edited. */
+function RoutePoints({ px }: { px: ToPx }) {
+  const way = useWay()
+  const editing = useCell((s) => s.teachTab === 'mobile')
+  const picking = useCell((s) => s.picking === 'path')
+  const point = useCell((s) => s.point)
+  const off = usePlay((s) => s.mode === 'off')
+  if (!way) return null
+  const grab = editing && off
+  const hold = (act: (e: PointerEvent) => void) => (e: ReactPointerEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    act(e.nativeEvent)
+  }
+  return (
+    <g className="plan-points" data-grab={grab} pointerEvents={grab ? 'auto' : 'none'}>
+      {grab && !picking && middles(way.nodes).map((m) => (
+        <g key={m.after} className="plan-middle" transform={`translate(${px(m.x, m.y).join()})`} onPointerDown={hold((e) => startMiddle(m.after, e))}>
+          <circle className="plan-touch" r={16} />
+          <circle r={5} />
+        </g>
+      ))}
+      {way.nodes.map((n, i) => (
+        <g key={n.id} transform={`translate(${px(n.x, n.y).join()})`} data-selected={grab && n.id === point} onPointerDown={i > 0 ? hold((e) => startPoint(n.id, e)) : undefined}>
+          {i > 0 && (
+            <>
+              <circle className="plan-touch" r={20} />
+              <circle r={n.stop ? 11 : 8} />
+              <text y={4.5} className="plan-point-name">{i}</text>
+            </>
+          )}
+          {n.stop && (
+            <text className="plan-stop" y={i > 0 ? 28 : -26}>
+              {stopWords[n.stop.kind].label}
+            </text>
+          )}
+        </g>
+      ))}
+    </g>
   )
 }
 

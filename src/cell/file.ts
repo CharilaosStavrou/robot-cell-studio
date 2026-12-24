@@ -9,6 +9,8 @@ import type { Job, Move } from './job.ts'
 import { WEIGHT_RANGE, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
 import { FLOOR, settleLoose } from './place.ts'
+import { MAX_POINTS, MAX_WAIT, START, nextPointId, stopWords } from './route.ts'
+import type { Point, Route, Stop, StopKind } from './route.ts'
 
 export interface Cell {
   name: string
@@ -18,6 +20,8 @@ export interface Cell {
   task?: Task | null
   /** What the arm was taught. Files from before that have none. */
   job?: Job
+  /** The path of the mobile robot. Files from before that have none. */
+  route?: Route
 }
 
 const FORMAT = 'robot-cell-studio'
@@ -28,8 +32,8 @@ export const MAX_FILE = 2_000_000
 /** Lengths are metres, weights kilograms and `turn` is degrees; joint angles are radians. */
 export const writeCell = (cell: Cell) => JSON.stringify({ format: FORMAT, version: VERSION, ...cell }, null, 2)
 
-/** `lost` counts steps of the task that did not match the cell and were left out. */
-export type ReadResult = { ok: true; cell: Cell; lost: number } | { ok: false; message: string }
+/** `lost` counts steps and path points that did not match the cell, `dropped` mobile robots after the first. */
+export type ReadResult = { ok: true; cell: Cell; lost: number; dropped: number } | { ok: false; message: string }
 
 /** Thrown inside the reader only; its text is meant for the user. */
 class Problem extends Error {}
@@ -111,11 +115,39 @@ function readJob(v: unknown, items: Item[]): { job: Job; lost: number } {
   const at = (n: unknown) => (typeof n === 'number' && Math.abs(n) <= FLOOR ? n : 0)
   const moves = list.slice(0, MAX_MOVES).flatMap((m): Move[] =>
     isFields(m) && typeof m.part === 'string' && typeof m.to === 'string'
-      ? [{ part: m.part, to: m.to, x: at(m.x), y: at(m.y), turn: m.turn === 90 ? 90 : 0 }]
+      ? [{ part: m.part, to: m.to, x: at(m.x), y: at(m.y), turn: m.turn === 90 ? 90 : 0, ...(typeof m.at === 'string' && { at: m.at }) }]
       : [],
   )
   const good = validMoves(moves, items)
   return { job: { moves: good }, lost: list.length - good.length }
+}
+
+function readStop(v: unknown): Stop | undefined {
+  if (!isFields(v) || !Object.hasOwn(stopWords, String(v.kind))) return undefined
+  const seconds = typeof v.seconds === 'number' && Number.isFinite(v.seconds) ? clamp(v.seconds, 0, MAX_WAIT) : 0
+  return { kind: v.kind as StopKind, seconds }
+}
+
+/** The path of the mobile robot. Points that cannot be read are left out, and so is a path without a robot. */
+function readRoute(v: unknown, items: Item[]): { route?: Route; lost: number } {
+  if (!isFields(v) || !Array.isArray(v.points)) return { lost: 0 }
+  if (!items.some((i) => i.kind === 'mir')) return { lost: v.points.length }
+  const points: Point[] = []
+  for (const p of v.points.slice(0, MAX_POINTS)) {
+    if (!isFields(p) || ![p.x, p.y].every((n) => typeof n === 'number' && Math.abs(n) <= FLOOR)) continue
+    const own = typeof p.id === 'string' && /^p[1-9]\d{0,4}$/.test(p.id) && !points.some((o) => o.id === p.id)
+    const stop = readStop(p.stop)
+    points.push({ id: own ? (p.id as string) : nextPointId([...points, ...(v.points.filter(isFields) as unknown as Point[])]), x: p.x as number, y: p.y as number, ...(stop && { stop }) })
+  }
+  const start = readStop(v.start)
+  const lost = v.points.length - points.length
+  return points.length || start ? { route: { ...(start && { start }), points }, lost } : { lost }
+}
+
+/** One mobile robot for now. A file with more keeps the first. */
+function oneMobile(items: Item[]): Item[] {
+  const first = items.find((i) => i.kind === 'mir')
+  return items.filter((i) => i.kind !== 'mir' || i === first)
 }
 
 /** Reads a cell. It never throws: a bad file gives a message for the user instead. */
@@ -134,18 +166,25 @@ export function readCell(text: string): ReadResult {
     if (data.version > VERSION) throw new Problem('This file comes from a newer version of the app.')
     if (!Array.isArray(data.items)) throw new Problem('The list of objects is missing.')
     if (data.items.length > MAX_ITEMS) throw new Problem(`It has more than ${MAX_ITEMS} objects.`)
-    const items: Item[] = []
-    data.items.forEach((v, n) => items.push(readItem(v, n, items)))
+    const all: Item[] = []
+    data.items.forEach((v, n) => all.push(readItem(v, n, all)))
+    const items = oneMobile(all)
     const { job, lost } = readJob(data.job, items)
+    const { route, lost: gone } = readRoute(data.route, items)
+    // A move whose station is gone finds another one by itself.
+    const known = new Set([...(route?.start ? [START] : []), ...(route?.points.flatMap((p) => (p.stop ? p.id : [])) ?? [])])
+    const moves = job.moves.map(({ at, ...m }): Move => (at && known.has(at) ? { ...m, at } : m))
     return {
       ok: true,
-      lost,
+      lost: lost + gone,
+      dropped: all.length - items.length,
       cell: {
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 60) : 'My cell',
         robot: readRobot(data.robot),
         items: settleLoose(items),
         task: readTask(data.task, items),
-        job,
+        job: { moves },
+        ...(route && { route }),
       },
     }
   } catch (e) {

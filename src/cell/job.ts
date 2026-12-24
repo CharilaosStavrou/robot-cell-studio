@@ -10,13 +10,15 @@ import type { Item } from './items.ts'
 export interface Move extends Task {
   to: string
   turn: number
+  /** The point of the path where the mobile robot stands meanwhile, when the user chose one. */
+  at?: string
 }
 export interface Job {
   moves: Move[]
 }
 export const MAX_MOVES = 60
 
-export type StepKind = 'approach' | 'grip' | 'lift' | 'move' | 'place' | 'release' | 'retreat' | 'return'
+export type StepKind = 'approach' | 'grip' | 'lift' | 'move' | 'place' | 'release' | 'retreat' | 'return' | 'wait'
 export const stepWords: Record<StepKind, { label: string; text: string }> = {
   approach: { label: 'Approach', text: 'With open fingers, the arm goes above the part and then straight down to it.' },
   grip: { label: 'Grip', text: 'The fingers close until they touch both sides of the part.' },
@@ -26,6 +28,7 @@ export const stepWords: Record<StepKind, { label: string; text: string }> = {
   release: { label: 'Release', text: 'The fingers open and let go of the part.' },
   retreat: { label: 'Retreat', text: 'The empty gripper goes straight up, clear of the part.' },
   return: { label: 'Return', text: 'The arm goes back to where it started, ready for the next round.' },
+  wait: { label: 'Wait', text: 'The arm stands still until the mobile robot is where it should be.' },
 }
 
 /** The items after the first `count` moves. Moves whose part or destination is gone change nothing. */

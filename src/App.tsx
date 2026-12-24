@@ -126,6 +126,7 @@ function useShortcuts() {
         if (key === ' ' && !at.closest('button, summary')) return done(), mode === 'playing' ? pause() : play()
         if (key === 'escape' && mode !== 'off') return reset()
       }
+      if ((key === 'delete' || key === 'backspace') && cell.point && !item) return done(), cell.removePoint(cell.point)
       if (e.altKey || !it || !id) return
       if (key === 'escape') return cell.set({ selected: null })
       if ((key === 'delete' || key === 'backspace') && item) return done(), cell.remove(id)

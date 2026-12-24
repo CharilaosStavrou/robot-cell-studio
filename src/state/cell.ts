@@ -13,8 +13,10 @@ import { MAX_MOVES, itemsAfter, spotNear, validMoves } from '../cell/job.ts'
 import type { Job, Move } from '../cell/job.ts'
 import { newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
-import { freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
+import { GRID, freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
 import type { Guide } from '../cell/place.ts'
+import { MAX_POINTS, START, mirOf, nextPointId, withStop } from '../cell/route.ts'
+import type { Point, Route, Stop } from '../cell/route.ts'
 import { nameIn } from '../cell/words.ts'
 import { useStudio } from './store.ts'
 
@@ -50,10 +52,15 @@ interface CellState {
   task: Task | null
   /** Is that panel open, and does it wait for a click in the view? */
   fitOpen: boolean
-  picking: 'part' | 'spot' | 'job-part' | 'job-spot' | null
+  picking: 'part' | 'spot' | 'job-part' | 'job-spot' | 'path' | null
   /** What the arm was taught, and the part of the next move while its destination is still open. */
   job: Job
   draft: string | null
+  /** Where the mobile robot drives, and the point of it that is selected. */
+  route: Route | undefined
+  point: string | null
+  /** Which robot the task panel shows. */
+  teachTab: 'arm' | 'mobile'
   /** Is the task panel with its timeline open? */
   teachOpen: boolean
 
@@ -87,24 +94,44 @@ interface CellState {
   setMoves: (moves: Move[]) => void
   /** Teaches one more move: a part, and a point of the cell on what it goes to. */
   teach: (part: string, to: string, point?: [number, number]) => void
+  /** Changes the path as one undo step. Moves whose station is gone look for another one. */
+  setRoute: (route: Route) => void
+  /** Adds a point at the end of the path, or after the point with this index, the start being 0. */
+  addPoint: (x: number, y: number, after?: number) => string | null
+  /** Drags a point. It snaps to the grid and in line with its neighbours. */
+  movePoint: (id: string, x: number, y: number, pull: number) => void
+  removePoint: (id: string) => void
+  setStop: (id: string, stop: Stop | undefined) => void
+  /** Shows the mobile robot in the task panel, and waits for points when it has no path yet. */
+  openPath: () => void
   /** Puts other items in the cell as one undo step. */
   setItems: (items: Item[]) => void
-  set: (patch: Partial<Pick<CellState, 'draft' | 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
+  set: (patch: Partial<Pick<CellState, 'point' | 'teachTab' | 'draft' | 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
 }
+
+/** On the grid, or in line with a neighbour when it is close to that. */
+function inLine(x: number, y: number, near: readonly { x: number; y: number }[], pull: number) {
+  const along = (v: number, others: number[]) => {
+    const best = others.filter((o) => Math.abs(o - v) <= pull).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0]
+    return onFloor(best ?? Math.round(v / GRID) * GRID)
+  }
+  return { x: along(x, near.map((p) => p.x)), y: along(y, near.map((p) => p.y)) }
+}
+const hasTask = (cell: Cell) => Boolean(cell.job?.moves.length || cell.route?.points.length)
 
 const HOME: Place = { x: 0, y: 0, turn: 0 }
 
 /** Everything undo has to bring back. */
 function capture(): Cell {
-  const { name, items, place, task, job } = useCell.getState()
+  const { name, items, place, task, job, route } = useCell.getState()
   const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job }
+  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job, ...(route && { route }) }
 }
 // The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
-const key = ({ items, robot, job }: Cell) => JSON.stringify([items, robot, job?.moves ?? []])
+const key = ({ items, robot, job, route }: Cell) => JSON.stringify([items, robot, job?.moves ?? [], route ?? null])
 
-function restore({ name, items, robot, task: kept, job }: Cell) {
-  const { selected, task } = useCell.getState()
+function restore({ name, items, robot, task: kept, job, route }: Cell) {
+  const { selected, task, point } = useCell.getState()
   const keep = selected === ROBOT || items.some((i) => i.id === selected)
   useCell.setState({
     name,
@@ -113,6 +140,8 @@ function restore({ name, items, robot, task: kept, job }: Cell) {
     selected: keep ? selected : null,
     task: items.some((i) => i.id === task?.part) ? task : (kept ?? null),
     job: job ?? { moves: [] },
+    route,
+    point: point === START || route?.points.some((p) => p.id === point) ? point : null,
     draft: null,
     guides: [],
     moving: null,
@@ -153,6 +182,16 @@ export const useCell = create<CellState>((set, get) => {
     get().commit()
   }
 
+  const onlyOne = () => {
+    set({ selected: mirOf(get().items)!.id })
+    get().say('One MiR250 per cell for now. This is the one you have.')
+  }
+  /** A path without its robot, or a move to a station that is gone, would mean nothing. */
+  const linked = (moves: Move[], route: Route | undefined) => {
+    const known = new Set([...(route?.start ? [START] : []), ...(route?.points.flatMap((p) => (p.stop ? p.id : [])) ?? [])])
+    return moves.some((m) => m.at && !known.has(m.at)) ? moves.map(({ at, ...m }): Move => (at && known.has(at) ? { ...m, at } : m)) : moves
+  }
+
   return {
     name: 'My cell',
     items: [],
@@ -170,10 +209,14 @@ export const useCell = create<CellState>((set, get) => {
     picking: null,
     job: { moves: [] },
     draft: null,
+    route: undefined,
+    point: null,
+    teachTab: 'arm',
     teachOpen: false,
 
     add(kind) {
       const { items, place, selected } = get()
+      if (kind === 'mir' && mirOf(items)) return onlyOne()
       const item = newItem(kind, items, place.x + 0.75, place.y)
       if (kind === 'fence') item.y = place.y - 1.2
       if (kind === 'box') {
@@ -187,6 +230,11 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     drop(kind, x, y) {
+      const known = mirOf(get().items)
+      if (kind === 'mir' && known) {
+        onlyOne()
+        return known.id
+      }
       get().commit()
       const { items } = get()
       const item = newItem(kind, items, onFloor(x), onFloor(y))
@@ -225,6 +273,7 @@ export const useCell = create<CellState>((set, get) => {
       const { items } = get()
       const source = items.find((i) => i.id === id)
       if (!source) return
+      if (source.kind === 'mir') return onlyOne()
       const copy = { ...source, id: nextId(source.kind, items) }
       const placed = freeSpot(copy, items, (c) => fits(c, items) && Math.abs(c.z - source.z) < 0.002)
       finish({ items: [...items, placed], selected: placed.id })
@@ -233,12 +282,15 @@ export const useCell = create<CellState>((set, get) => {
     remove(id) {
       const { items } = get()
       if (!items.some((i) => i.id === id)) return
-      const { job, say } = get()
+      const { job, say, route } = get()
       const left = removeItem(items, id)
-      const moves = validMoves(job.moves, left)
+      const path = mirOf(left) ? route : undefined
+      const valid = validMoves(job.moves, left)
+      const moves = linked(valid, path)
       const gone = job.moves.length - moves.length
-      finish({ items: left, selected: null, guides: [], moving: null, ...(gone > 0 && { job: { moves } }) })
-      if (gone > 0) say(`${gone === 1 ? '1 part was' : `${gone} parts were`} taken out of the task too. Undo brings back both.`)
+      finish({ items: left, route: path, point: path ? get().point : null, selected: null, guides: [], moving: null, ...(moves.length < job.moves.length || moves !== valid ? { job: { moves } } : {}) })
+      if (path !== route) say('Its path was deleted too. Undo brings back both.')
+      else if (gone > 0) say(`${gone === 1 ? '1 part was' : `${gone} parts were`} taken out of the task too. Undo brings back both.`)
     },
 
     commit() {
@@ -278,7 +330,7 @@ export const useCell = create<CellState>((set, get) => {
       committed = cell
       restore(cell)
       autosave(cell)
-      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, teachOpen: Boolean(cell.job?.moves.length) })
+      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, point: null, teachTab: 'arm', teachOpen: hasTask(cell) })
       useStudio.getState().resetView()
     },
 
@@ -294,8 +346,9 @@ export const useCell = create<CellState>((set, get) => {
         return false
       }
       get().open(result.cell)
-      const { lost } = result
-      get().say(`Opened "${result.cell.name}"${lost ? `. ${lost} ${lost === 1 ? 'step' : 'steps'} of its task did not match the cell and ${lost === 1 ? 'was' : 'were'} left out` : ''}`)
+      const { lost, dropped } = result
+      const more = dropped ? `. It has more than one MiR250. Only the first was kept` : ''
+      get().say(`Opened "${result.cell.name}"${lost ? `. ${lost} ${lost === 1 ? 'step' : 'steps'} of its task did not match the cell and ${lost === 1 ? 'was' : 'were'} left out` : ''}${more}`)
       return true
     },
 
@@ -336,6 +389,12 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     pick(id, point) {
+      if (get().picking === 'path') {
+        const under = get().items.find((i) => i.id === id)
+        // A click on the robot itself or on something flat still means the floor below.
+        if (under?.kind === 'mir' || under?.kind === 'box') return
+        return get().say('Click a free place on the floor.')
+      }
       const { picking, items, say, setPart, setDestination, task, draft, teach } = get()
       const item = items.find((i) => i.id === id)
       const teaching = picking === 'job-part' || picking === 'job-spot'
@@ -354,11 +413,57 @@ export const useCell = create<CellState>((set, get) => {
     openTeach() {
       const { items, job } = get()
       const first = job.moves.length === 0 && items.some((i) => i.kind === 'box')
-      set({ teachOpen: true, fitOpen: false, selected: null, draft: null, picking: first ? 'job-part' : null })
+      set({ teachOpen: true, teachTab: 'arm', fitOpen: false, selected: null, draft: null, point: null, picking: first ? 'job-part' : null })
     },
-    closeTeach: () => set({ teachOpen: false, picking: null, draft: null }),
+    closeTeach: () => set({ teachOpen: false, picking: null, draft: null, point: null }),
 
     setMoves: (moves) => finish({ job: { moves: moves.slice(0, MAX_MOVES) } }),
+
+    setRoute(route) {
+      const { job, point } = get()
+      const moves = linked(job.moves, route)
+      const next = route.points.length || route.start ? route : undefined
+      finish({
+        route: next,
+        point: point === START || route.points.some((p) => p.id === point) ? point : null,
+        ...(moves !== job.moves && { job: { moves } }),
+      })
+    },
+    addPoint(x, y, after) {
+      const { route = { points: [] }, say, setRoute, snapping } = get()
+      if (route.points.length >= MAX_POINTS) {
+        say(`A path can have up to ${MAX_POINTS} points.`)
+        return null
+      }
+      const { points } = route
+      const at = after ?? points.length
+      const near = [at === 0 ? mirOf(get().items) : points[at - 1], points[at]].flatMap((p) => p ?? [])
+      const spot = snapping ? inLine(x, y, near, 0.12) : { x: onFloor(x), y: onFloor(y) }
+      const point: Point = { id: nextPointId(points), x: spot.x, y: spot.y }
+      setRoute({ ...route, points: [...points.slice(0, at), point, ...points.slice(at)] })
+      return point.id
+    },
+    movePoint(id, x, y, pull) {
+      const { route, snapping, items } = get()
+      const i = route?.points.findIndex((p) => p.id === id) ?? -1
+      if (!route || i < 0) return
+      const near = [i === 0 ? mirOf(items) : route.points[i - 1], route.points[i + 1]].flatMap((p) => p ?? [])
+      const spot = snapping && pull > 0 ? inLine(x, y, near, pull) : { x: onFloor(x), y: onFloor(y) }
+      set({ route: { ...route, points: route.points.map((p, k) => (k === i ? { ...p, ...spot } : p)) } })
+    },
+    removePoint(id) {
+      const { route, setRoute } = get()
+      if (route) setRoute({ ...route, points: route.points.filter((p) => p.id !== id) })
+      set({ point: null })
+    },
+    setStop: (id, stop) => get().setRoute(withStop(get().route ?? { points: [] }, id, stop)),
+    openPath() {
+      const { route, items } = get()
+      const empty = !route?.points.length && mirOf(items) !== undefined
+      set({ teachOpen: true, teachTab: 'mobile', fitOpen: false, selected: null, draft: null, point: null, picking: empty ? 'path' : null })
+      if (empty) useStudio.getState().resetView()
+    },
+
     setItems: (items) => finish({ items, guides: [], moving: null }),
 
     teach(id, toId, point) {
@@ -371,7 +476,7 @@ export const useCell = create<CellState>((set, get) => {
       const { at } = surfaces(to)[0]
       const [x, y] = spotNear(part, to, ...(point ? toItem(to, ...point) : at), world)
       setMoves([...job.moves, { part: id, to: toId, x: onFloor(x), y: onFloor(y), turn: 0 }])
-      set({ picking: null, draft: null, teachOpen: true })
+      set({ picking: null, draft: null, teachOpen: true, teachTab: 'arm' })
     },
   }
 })
@@ -423,7 +528,8 @@ function restoreFirst(cell: Cell) {
     place: { x: robot.x, y: robot.y, turn: robot.turn },
     task: cell.task ?? null,
     job: cell.job ?? { moves: [] },
-    teachOpen: Boolean(cell.job?.moves.length),
+    route: cell.route,
+    teachOpen: hasTask(cell),
   })
   useStudio.setState({ robotId: robot.model })
   useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)

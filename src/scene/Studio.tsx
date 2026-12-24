@@ -14,6 +14,7 @@ import { FrameRate } from './FrameRate.tsx'
 import { Grab, Items } from './Items.tsx'
 import { JointRing } from './JointRing.tsx'
 import { Reach } from './Reach.tsx'
+import { RoutePath } from './Route.tsx'
 import { Robot } from './Robot.tsx'
 import { Stand } from './Stand.tsx'
 import { StudioLight } from './StudioLight.tsx'
@@ -68,10 +69,11 @@ function DrawOnChange() {
 function Lights({ shadowMap }: { shadowMap: number }) {
   const items = useCell((s) => s.items)
   const place = useCell((s) => s.place)
+  const way = useCell((s) => s.route?.points)
   const still = useCell((s) => s.moving === null)
   const area = useRef({ x: 0, z: 0, half: 1.9 })
   if (still) {
-    const b = bounds(items, place, 1.3)
+    const b = bounds(items, place, 1.3, way)
     // Rounded, so that small moves do not make the shadows swim.
     const round = (v: number) => Math.round(v * 2) / 2
     area.current = {
@@ -151,6 +153,7 @@ export function Studio() {
       <Reach />
       <Items />
       <TaskPath />
+      <RoutePath />
       {showFps && <FrameRate />}
       <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
         <Grab id={ROBOT}>

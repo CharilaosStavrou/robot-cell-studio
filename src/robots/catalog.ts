@@ -235,10 +235,13 @@ export const gripperSpecs: Record<'stroke' | 'payload' | 'weight', Spec> = {
   payload: { value: 5, unit: 'kg', source: ROBOTIQ_MANUAL },
   weight: { value: 0.925, unit: 'kg', source: ROBOTIQ_MANUAL },
 }
-export const mirSpecs: Record<'payload' | 'weight' | 'height', Spec> = {
+export const mirSpecs: Record<'payload' | 'weight' | 'height' | 'speed' | 'corridor', Spec> = {
   height: { value: 300, unit: 'mm', source: MIR_PAGE },
   payload: { value: 250, unit: 'kg', source: MIR_PAGE },
   weight: { value: 94, unit: 'kg', source: MIR_PAGE },
+  speed: { value: 2, unit: 'm/s', source: MIR_PAGE },
+  /** The narrowest corridor MiR allows, with a smaller footprint setting and muted protective fields. */
+  corridor: { value: 850, unit: 'mm', source: MIR_PAGE },
 }
 
 /** What a link is called, the gripper included. */

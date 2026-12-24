@@ -13,12 +13,39 @@ import { catalog } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
+import { linkMoves, pointName } from '../cell/route.ts'
+import { MobilePanel } from './MobilePanel.tsx'
 import { NumberField } from './NumberField.tsx'
 
 const holds = (i: Item) => surfaces(i).length > 0
 
 export function TeachPanel() {
-  const { items, job, picking, draft, set, closeTeach, add } = useCell()
+  const tab = useCell((s) => s.teachTab)
+  const set = useCell((s) => s.set)
+  const show = (teachTab: 'arm' | 'mobile') => set({ teachTab, picking: null, draft: null, point: null })
+  return (
+    <section className="section section-teach" aria-label="Teach a task">
+      <div className="section-head">
+        <h3>Teach a task</h3>
+        <button className="link" onClick={useCell.getState().closeTeach}>
+          Done
+        </button>
+      </div>
+      <div className="segmented teach-tabs" role="group" aria-label="Which robot">
+        <button aria-pressed={tab === 'arm'} onClick={() => show('arm')}>
+          Arm
+        </button>
+        <button aria-pressed={tab === 'mobile'} onClick={() => show('mobile')}>
+          Mobile robot
+        </button>
+      </div>
+      {tab === 'arm' ? <ArmTask /> : <MobilePanel />}
+    </section>
+  )
+}
+
+function ArmTask() {
+  const { items, job, picking, draft, set, add } = useCell()
   const [open, setOpen] = useState<number | null>(null)
   const [grid, setGrid] = useState(false)
   const boxes = items.filter((i) => i.kind === 'box')
@@ -32,13 +59,7 @@ export function TeachPanel() {
     if (open === a) setOpen(b)
   }
   return (
-    <section className="section section-teach" aria-label="Teach a task">
-      <div className="section-head">
-        <h3>Teach a task</h3>
-        <button className="link" onClick={closeTeach}>
-          Done
-        </button>
-      </div>
+    <>
       {boxes.length === 0 || places.length === 0 ? (
         <>
           <p className="blurb">
@@ -107,7 +128,7 @@ export function TeachPanel() {
           {moves.length > 0 && <Method />}
         </>
       )}
-    </section>
+    </>
   )
 }
 
@@ -120,6 +141,7 @@ function applyFix(fix: Fix) {
     void studio.selectRobot(fix.robot)
   }
   if (fix.kind === 'moves') cell.setMoves(fix.moves)
+  if (fix.kind === 'route') cell.setRoute(fix.route)
   if (fix.kind === 'gripper') studio.setGripper(true)
   if (fix.kind === 'ready') {
     studio.setClosed(false)
@@ -131,10 +153,14 @@ const ADVICE: Partial<Record<Failure['cause'], string>> = {
   load: 'Use a lighter or narrower part, or bring its table closer so that a stronger arm can reach it.',
   reach: 'Move the table closer to the robot, or choose another place for the part.',
   start: 'Move the arm to a free pose first, or move what it touches.',
+  drive: 'Move the points of the path away from it, or move what is in the way.',
+  station: 'Open a point of the path under "Mobile robot" and choose what happens there.',
+  order: 'Change the order of the parts, or link them to other stations.',
+  top: 'Put fewer or smaller parts on the MiR250.',
 }
 
 /** Why the task cannot be done, and what would change that. */
-function Trouble() {
+export function Trouble() {
   const { failure, fixes, outdated } = usePlay()
   if (!failure || outdated || failure.cause === 'empty') return null
   return (
@@ -148,7 +174,7 @@ function Trouble() {
       ) : (
         <ul>
           {fixes.map((f) => (
-            <li key={f.button}>
+            <li key={f.text}>
               <span>{f.text}</span>
               <button className="button" onClick={() => applyFix(f)}>
                 {f.button}
@@ -172,14 +198,15 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
   down?: () => void
   remove: () => void
 }) {
-  const { items, job, setMoves } = useCell()
+  const { items, job, route, setMoves } = useCell()
   const robot = useStudio((s) => s.robotId)
   const plan = usePlay((s) => (s.outdated ? null : s.plan))
-  const failed = usePlay((s) => !s.outdated && s.failure?.move === index && s.failure.cause !== 'empty' && s.failure.cause !== 'start')
+  const failed = usePlay((s) => !s.outdated && s.failure?.move === index && s.failure.cause !== 'empty' && s.failure.cause !== 'start' && s.failure.cause !== 'drive')
   const now = usePlay((s) => shownFrame(s)?.step ?? -1)
   const seek = usePlay((s) => s.seek)
   const [part, to] = [move.part, move.to].map((id) => items.find((i) => i.id === id))
   if (!part || !to) return null
+  const link = route?.points.length ? linkMoves(items, job.moves, route)[index] : null
   const steps = plan?.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.move === index) ?? []
   const current = plan?.steps[now]?.move === index
   const edit = (patch: Partial<Move>) => {
@@ -238,10 +265,13 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
             </button>
           </div>
           <p className="note-small">Millimetres from the middle of {itemName(to)}. {checkPart(part, robot).text}.</p>
+          {link && link.at >= 0 && (
+            <p className="note-small">The MiR250 stands at {pointName(link.at)} meanwhile, and leaves when the arm is done there.</p>
+          )}
           {steps.length > 0 && (
             <ul className="steps">
               {steps.map(({ s, i }) => (
-                <li key={s.kind}>
+                <li key={i}>
                   <button aria-current={now === i} onClick={() => seek(s.start + 1e-3)}>
                     <strong>{stepWords[s.kind].label}</strong>
                     <em>{seconds(s.seconds)}</em>

@@ -8,6 +8,7 @@ import type { Fix } from '../cell/fixes.ts'
 import { MAX_MOVES } from '../cell/job.ts'
 import { runPlan } from '../cell/runPlan.ts'
 import type { PlanMessage } from '../cell/runPlan.ts'
+import { drives } from '../cell/shift.ts'
 import { frameAt } from '../cell/planner.ts'
 import type { Failure, Frame, Plan, PlanInput } from '../cell/planner.ts'
 import { useCell } from './cell.ts'
@@ -96,10 +97,12 @@ export function advancePlay(dt: number): boolean {
 }
 
 const inputNow = (): PlanInput => {
-  const { items, place, job } = useCell.getState()
+  const { items, place, job, route } = useCell.getState()
   const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { robot: robotId, gripper, closed, joints: goal, place, items, moves: job.moves.slice(0, MAX_MOVES) }
+  return { robot: robotId, gripper, closed, joints: goal, place, items, moves: job.moves.slice(0, MAX_MOVES), ...(route && { route }) }
 }
+/** Is there anything to plan: parts for the arm, or a path to drive? */
+export const hasWork = (input: Pick<PlanInput, 'items' | 'moves' | 'route'>) => input.moves.length > 0 || drives(input)
 
 let worker: Worker | null = null
 let busy = false
@@ -159,7 +162,7 @@ export function watchPlay(): () => void {
   look = () => {
     const cell = useCell.getState()
     const studio = useStudio.getState()
-    const now = [cell.items, cell.place, cell.job, studio.robotId, studio.gripper, studio.closed, studio.goal]
+    const now = [cell.items, cell.place, cell.job, cell.route, studio.robotId, studio.gripper, studio.closed, studio.goal]
     if (now.some((v, i) => v !== seen[i])) {
       seen = now
       const input = inputNow()
@@ -167,7 +170,7 @@ export function watchPlay(): () => void {
       if (key !== planned) {
         clearTimeout(timer)
         planned = ''
-        if (!input.moves.length) {
+        if (!hasWork(input)) {
           planned = key
           usePlay.setState({ plan: null, failure: null, fixes: null, outdated: false, planning: false, mode: 'off', time: 0 })
         } else {

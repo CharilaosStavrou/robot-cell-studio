@@ -1,8 +1,8 @@
 import { CameraControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Plane, Raycaster, Vector2, Vector3 } from 'three'
-import type { Fog, PerspectiveCamera } from 'three'
+import { PerspectiveCamera, Plane, Raycaster, Vector2, Vector3 } from 'three'
+import type { Fog } from 'three'
 import { highestPoint } from '../kinematics/fk.ts'
 import { armModel, models } from '../robots/models.ts'
 import { useCell } from '../state/cell.ts'
@@ -18,8 +18,9 @@ const TOP_FOV = 7
 const FLIGHT = 0.95 // seconds
 
 /** Camera position and look-at point that show the whole cell. Tall screens need more distance. */
-function homeView(aspect: number): [number, number, number, number, number, number] {
-  const { items, place, teachOpen } = useCell.getState()
+function homeView(width: number, height: number): [number, number, number, number, number, number] {
+  const aspect = width / height
+  const { items, place, teachOpen, route, picking } = useCell.getState()
   const b = bounds(items, place)
   const size = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2
   const { robotId } = useStudio.getState()
@@ -31,7 +32,36 @@ function homeView(aspect: number): [number, number, number, number, number, numb
   const look = [place.x + 0.2 + (middle[0] - place.x - 0.2) * t, 0.62 - 0.12 * t + Math.max(0, top - 0.72) * 0.35 - (teachOpen ? 0.16 * k : 0), // the timeline covers the lower edge
     -(place.y + (middle[1] - place.y) * t)]
   const from = [2.12 * k, (0.8 + 0.75 * t) * k, 2.72 * k]
+  const drawing = picking === 'path'
+  if (teachOpen && (drawing || route?.points.length)) return wayView(width, height, top, drawing ? 1.3 : 0.35)
   return [look[0] + from[0], look[1] + from[1], look[2] + from[2], look[0], look[1], look[2]]
+}
+
+/** Fits the cell and the path of the mobile robot between the panels and the timeline. */
+function wayView(width: number, height: number, top: number, around: number): [number, number, number, number, number, number] {
+  const { items, place, route } = useCell.getState()
+  const b = bounds(items, place, around, route?.points)
+  const corners = [b.x0, b.x1].flatMap((x) => [b.y0, b.y1].map((y) => new Vector3(x, 0, -y)))
+  for (const i of items) corners.push(new Vector3(i.x, i.z + i.size[2], -i.y))
+  corners.push(new Vector3(place.x, 0.5 + top, -place.y))
+  const free = window.innerWidth > 860 ? [212, 84, width - 352, height - 222] : [12, 92, width - 12, height - 168]
+  const [dx, dy] = pictureShift(width, height)
+  const eye = new PerspectiveCamera(FOV, width / height, 0.1, 100)
+  const look = new Vector3((b.x0 + b.x1) / 2, 0.3, -(b.y0 + b.y1) / 2)
+  const from = new Vector3(2.12, 1.9, 2.72).normalize()
+  let far = 8
+  for (let n = 0; n < 12; n++) {
+    eye.position.copy(look).addScaledVector(from, far)
+    eye.lookAt(look)
+    eye.updateMatrixWorld()
+    const seen = corners.map((c) => c.clone().project(eye)).map((c) => [((c.x + 1) / 2) * width - dx, ((1 - c.y) / 2) * height - dy])
+    const [x0, y0, x1, y1] = [Math.min(...seen.map((c) => c[0])), Math.min(...seen.map((c) => c[1])), Math.max(...seen.map((c) => c[0])), Math.max(...seen.map((c) => c[1]))]
+    const metre = (2 * far * Math.tan((FOV * Math.PI) / 360)) / height
+    look.add(new Vector3(1, 0, 0).applyQuaternion(eye.quaternion).multiplyScalar(((x0 + x1 - free[0] - free[2]) / 2) * metre))
+    look.add(new Vector3(0, 1, 0).applyQuaternion(eye.quaternion).multiplyScalar(((free[1] + free[3] - y0 - y1) / 2) * metre))
+    far = Math.min(40, Math.max(4, far * Math.max((x1 - x0) / (free[2] - free[0]), (y1 - y0) / (free[3] - free[1]))))
+  }
+  return [...look.clone().addScaledVector(from, far).toArray(), ...look.toArray()]
 }
 
 interface Shot {
@@ -47,7 +77,6 @@ export function CameraRig() {
   const controls = useRef<CameraControls>(null)
   const { camera, gl, raycaster, scene, invalidate } = useThree()
   const { width, height } = useThree((s) => s.size)
-  const aspect = width / height
   const reset = useStudio((s) => s.viewReset)
   const started = useStudio((s) => s.started)
   const robotId = useStudio((s) => s.robotId)
@@ -72,11 +101,13 @@ export function CameraRig() {
 
   useEffect(() => {
     const { robotId, gripper } = useStudio.getState()
-    const { items, place, view: now } = useCell.getState()
-    if (now === '2d') fitPlan(width, height, items, place, armModel(robotId, gripper).reach.radius)
+    const { items, place, route, picking, view: now } = useCell.getState()
+    // While a path is drawn, there has to be free floor around the cell.
+    const room = armModel(robotId, gripper).reach.radius + (picking === 'path' ? 0.6 : 0)
+    if (now === '2d') fitPlan(width, height, items, place, room, route?.points ?? [])
     const c = controls.current
     if (!c || !started) return
-    const [x, y, z, ...look] = homeView(aspect)
+    const [x, y, z, ...look] = homeView(width, height)
     home.current = new Vector3(x, y, z)
     if (now === '2d') {
       // Coming back from the plan should show the whole cell as well.
@@ -95,7 +126,7 @@ export function CameraRig() {
   useEffect(() => {
     const c = controls.current
     if (!c || !home.current || view !== '3d' || c.getPosition(new Vector3()).distanceTo(home.current) > 0.03) return
-    const [x, y, z, ...look] = homeView(aspect)
+    const [x, y, z, ...look] = homeView(width, height)
     home.current.set(x, y, z)
     void c.setLookAt(x, y, z, ...look, !reducedMotion())
     invalidate()
@@ -129,8 +160,8 @@ export function CameraRig() {
       if (!c) return
       flight.current.from ??= shotOf(camera.position.clone(), c.getTarget(new Vector3()))
       const { robotId, gripper } = useStudio.getState()
-      const { items, place } = useCell.getState()
-      fitPlan(width, height, items, place, armModel(robotId, gripper).reach.radius)
+      const { items, place, route } = useCell.getState()
+      fitPlan(width, height, items, place, armModel(robotId, gripper).reach.radius, route?.points ?? [])
     } else usePlan.setState({ shown: false })
     invalidate()
     // eslint-disable-next-line react-hooks/exhaustive-deps

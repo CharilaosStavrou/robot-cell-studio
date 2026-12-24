@@ -20,7 +20,43 @@ const metal = (n: number, x: number, y: number): Item => ({
   id: `box-${n}`, kind: 'box', x, y, z: 0.75, turn: 0, size: [...presets.metal.size], weight: presets.metal.weight, make: 'metal',
 })
 
+const start = { model: 'ur10e', gripper: true, closed: false, joints: models.ur10e.ready.slice(), x: 0, y: 0, turn: 0 } as const
+
 export const examples: Example[] = [
+  {
+    id: 'mobile',
+    title: 'The mobile robot takes the parts away',
+    text: 'A MiR250 drives up and waits while a UR10e puts three steel blocks on it. Then it takes them to a second table. Both robots wait for each other.',
+    plays: true,
+    cell: {
+      name: 'Load and drive away',
+      robot: { ...start, joints: [...start.joints] },
+      items: [
+        { id: 'table-1', kind: 'table', x: 0.35, y: 0.85, z: 0, turn: 0, size: [...kinds.table.size] },
+        { id: 'fence-1', kind: 'fence', x: -0.75, y: -0.15, z: 0, turn: 90, size: [3, 0.05, 1.8] },
+        { id: 'mir-1', kind: 'mir', x: 3.9, y: -0.95, z: 0, turn: 180, size: [...kinds.mir.size] },
+        { id: 'table-2', kind: 'table', x: 4.3, y: 1.85, z: 0, turn: 0, size: [...kinds.table.size] },
+        metal(1, 0.1, 0.7),
+        metal(2, 0.35, 0.7),
+        metal(3, 0.6, 0.7),
+      ],
+      job: {
+        moves: [
+          { part: 'box-1', to: 'mir-1', x: 0.24, y: 0, turn: 90, at: 'p1' },
+          { part: 'box-2', to: 'mir-1', x: 0, y: 0, turn: 90, at: 'p1' },
+          { part: 'box-3', to: 'mir-1', x: -0.24, y: 0, turn: 90, at: 'p1' },
+        ],
+      },
+      route: {
+        points: [
+          { id: 'p1', x: 0.35, y: -0.95, stop: { kind: 'load', seconds: 5 } },
+          { id: 'p2', x: 2.3, y: -0.95 },
+          { id: 'p3', x: 2.3, y: 1.1 },
+          { id: 'p4', x: 4.3, y: 1.1, stop: { kind: 'unload', seconds: 5 } },
+        ],
+      },
+    },
+  },
   {
     id: 'pallet',
     title: 'Three metal parts onto a pallet',

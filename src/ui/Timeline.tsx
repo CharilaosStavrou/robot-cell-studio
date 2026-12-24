@@ -1,39 +1,82 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { itemName } from '../cell/items.ts'
 import { stepWords } from '../cell/job.ts'
-import type { Plan } from '../cell/planner.ts'
+import { stretchAt } from '../cell/planner.ts'
+import type { Plan, Stretch } from '../cell/planner.ts'
+import { linkMoves, pointName } from '../cell/route.ts'
+import { catalog } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
-import { SPEEDS, shownFrame, usePlay } from '../state/play.ts'
+import { useStudio } from '../state/store.ts'
+import { SPEEDS, hasWork, shownFrame, usePlay } from '../state/play.ts'
 
 const nameOf = (plan: Plan, move: number) => {
   const item = plan.worlds[0].find((i) => i.id === plan.loads[move]?.id)
   return item ? itemName(item) : ''
 }
 
+const stretchWords: Record<Stretch['kind'], string> = { drive: 'Drives', turn: 'Turns', served: 'Loading', hand: 'By hand', wait: 'Waits' }
+/** What a stretch is called: loading or unloading depends on the station. */
+function stretchLabel({ kind, node }: Stretch): string {
+  const { items, route, job } = useCell.getState()
+  const stop = node === 0 ? route?.start : route?.points[node - 1]?.stop
+  if (kind === 'hand') return stop?.kind === 'unload' ? 'Unloading' : 'Loading'
+  if (kind !== 'served') return stretchWords[kind]
+  return route && linkMoves(items, job.moves, route).some((l) => l.at === node && l.uses === 'load') ? 'Loading' : 'Unloading'
+}
+/** One sentence about the mobile robot at a moment. */
+function mobileText(plan: Plan, time: number): string {
+  const s = stretchAt(plan.mir!, time)
+  if (time > s.start + s.seconds + 0.01) return 'The MiR250 has arrived.'
+  if (s.kind === 'drive') return 'The MiR250 is driving.'
+  if (s.kind === 'turn') return `The MiR250 turns on the spot at ${pointName(s.node)}.`
+  if (s.kind === 'hand') return `The MiR250 stands at ${pointName(s.node)}. ${stretchLabel(s)} by hand is not shown.`
+  return `The MiR250 stands at ${pointName(s.node)}${s.kind === 'wait' ? ' and waits' : ''}.`
+}
+
 /** Plays the task: every step in its real length, from the first approach to the return. */
 export function Timeline() {
   const { plan, outdated, planning, done, failure, mode, speed, play, pause, reset, setSpeed } = usePlay()
   const step = usePlay((s) => shownFrame(s)?.step ?? null)
-  const count = useCell((s) => s.job.moves.length)
+  const parts = useCell((s) => s.job.moves.length)
+  const busy = useCell((s) => hasWork({ items: s.items, moves: s.job.moves, route: s.route }))
+  const mobile = useCell((s) => s.teachTab === 'mobile')
+  const drives = useCell((s) => Boolean(s.route?.points.length))
+  const arm = useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
+  const tick = usePlay((s) => (s.plan?.mir ? Math.floor(s.time * 4) / 4 : 0))
+  // Something to plan, even when it is only a path to drive.
+  const count = busy ? Math.max(1, parts) : 0
   const picking = useCell((s) => s.picking)
   const ready = plan !== null && !outdated
   const now = ready && step !== null ? plan.steps[step] : null
+  const finished = now && plan!.mir && tick >= now.start + now.seconds
   let [title, text] = ['Teach the first part', 'Click a box, then click where it goes.']
-  if (now) {
+  if (!busy && mobile) [title, text] = ['Draw the path', 'Click on the floor where the MiR250 should drive.']
+  if (now && plan!.mir) {
+    title = !parts ? 'The MiR250 drives its path' : finished ? `${arm}: done` : now.kind === 'wait' ? `${arm}: waits for the MiR250` : now.kind === 'return' ? `${arm}: Return` : `${arm}: ${stepWords[now.kind].label}, ${nameOf(plan!, now.move)}`
+    text = mobileText(plan!, tick)
+  } else if (now) {
     title = now.kind === 'return' ? 'Return' : `${stepWords[now.kind].label}: ${nameOf(plan!, now.move)}`
     text = now.note ?? stepWords[now.kind].text
   } else if (planning && count) {
     title = plan ? 'Outdated, planning again' : 'Planning'
-    text = `Working out the movements and checking them for collisions: ${done} of ${count} ${count === 1 ? 'part' : 'parts'} done.`
+    text = parts ? `Working out the movements and checking them for collisions: ${done} of ${count} ${count === 1 ? 'part' : 'parts'} done.` : 'Working out the way and checking it for collisions.'
   } else if (failure && count) {
     ;[title, text] = ['This does not work yet', failure.why]
   } else if (ready) {
     title = 'Ready to play'
     text = 'Every movement is planned. No collision was found with the simplified shapes.'
   } else if (picking) title = picking === 'job-spot' ? 'Now click where it goes' : title
+  // Messages stand above the timeline on a phone, so they need to know how high it is.
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const app = box.current!.closest<HTMLElement>('.app')!
+    const watch = new ResizeObserver(() => app.style.setProperty('--timeline', `${box.current?.offsetHeight ?? 0}px`))
+    watch.observe(box.current!)
+    return () => watch.disconnect()
+  }, [])
   return (
-    <section className="timeline" aria-label="Timeline" data-state={planning && count ? 'busy' : failure && count ? 'failed' : ready ? 'ready' : 'empty'}>
+    <section ref={box} className="timeline" aria-label="Timeline" data-state={planning && count ? 'busy' : failure && count ? 'failed' : ready ? 'ready' : 'empty'}>
       <div className="tl-top">
         <div className="tl-buttons">
           <button className="button button-main tl-play" disabled={!ready} onClick={mode === 'playing' ? pause : play}>
@@ -62,11 +105,15 @@ export function Timeline() {
             {ready && mode !== 'off' && <Clock />}
             {ready ? `${plan.seconds.toFixed(1)} s` : '–'}
           </strong>
-          <span>Cycle time, estimate</span>
+          <span>{plan?.mir || drives ? 'Total time, estimate' : 'Cycle time, estimate'}</span>
         </div>
       </div>
       {plan && count > 0 ? (
-        <Track plan={plan} off={outdated} />
+        plan.mir ? (
+          <Rows plan={plan} off={outdated} arm={arm} />
+        ) : (
+          <Track plan={plan} off={outdated} />
+        )
       ) : (
         <div className="tl-track tl-empty">{planning && count > 0 && <span style={{ width: `${((done + 0.4) / count) * 100}%` }} />}</div>
       )}
@@ -77,6 +124,32 @@ export function Timeline() {
 function Clock() {
   const time = usePlay((s) => s.time)
   return <i>{time.toFixed(1)} / </i>
+}
+
+/** Two robots on one scale of time, each with how long it waits. */
+function Rows({ plan, off, arm }: { plan: Plan; off: boolean; arm: string }) {
+  const { waits } = plan.mir!
+  const idle = plan.loads.length === 0
+  return (
+    <div className="tl-rows">
+      <div className="tl-names">
+        <span>
+          <strong>{arm}</strong>
+          {idle ? 'No task' : `Waits ${waits.arm.toFixed(1)} s`}
+        </span>
+        <span>
+          <strong>MiR250</strong>
+          Waits {waits.mir.toFixed(1)} s
+        </span>
+      </div>
+      <Track plan={plan} off={off} />
+      <p className="tl-key" aria-hidden>
+        <span data-state="moving">Moving</span>
+        <span data-state="working">Working</span>
+        <span data-state="waiting">Waiting</span>
+      </p>
+    </div>
+  )
 }
 
 function Track({ plan, off }: { plan: Plan; off: boolean }) {
@@ -101,6 +174,8 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     seek(time + by * (e.shiftKey ? 10 : 1))
   }
   const px = (s: number) => (s / plan.seconds) * width
+  const { mir } = plan
+  const stretch = usePlay((s) => (mir && s.mode !== 'off' ? stretchAt(mir, s.time) : null))
   const groups = plan.steps.reduce<{ move: number; start: number; seconds: number }[]>((all, s) => {
     const last = all.at(-1)
     if (last?.move === s.move) last.seconds += s.seconds
@@ -108,11 +183,11 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     return all
   }, [])
   const share = (s: number) => `${(s / plan.seconds) * 100}%`
-  const label = plan.steps[step] ? stepWords[plan.steps[step].kind].label : 'Start'
+  const label = plan.steps[step] && plan.loads.length ? stepWords[plan.steps[step].kind].label : 'Start'
   return (
     <div
       ref={root}
-      className="tl-track"
+      className={`tl-track${mir ? ' tl-both' : ''}`}
       data-off={off}
       role="slider"
       tabIndex={off ? -1 : 0}
@@ -133,7 +208,7 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     >
       {groups.map((g) => (
         <span key={g.start} className="tl-part" style={{ left: share(g.start), width: share(g.seconds) }}>
-          {g.move === plan.loads.length ? '' : px(g.seconds) > 60 ? nameOf(plan, g.move) : px(g.seconds) > 18 ? g.move + 1 : ''}
+          {mir || g.move === plan.loads.length ? '' : px(g.seconds) > 60 ? nameOf(plan, g.move) : px(g.seconds) > 18 ? g.move + 1 : ''}
         </span>
       ))}
       {plan.steps.map((s, i) => (
@@ -141,13 +216,30 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
           key={i}
           className="tl-step"
           data-kind={s.kind}
-          data-now={i === step}
+          data-state={mir && (s.kind === 'wait' ? 'waiting' : s.kind === 'grip' || s.kind === 'release' ? 'working' : 'moving')}
+          data-now={i === step && !(mir && time > s.start + s.seconds)}
+          hidden={plan.loads.length === 0}
           title={`${stepWords[s.kind].label}, ${s.seconds.toFixed(1)} s`}
           style={{ left: share(s.start), width: share(s.seconds) }}
         >
-          {px(s.seconds) > stepWords[s.kind].label.length * 7.4 + 10 ? stepWords[s.kind].label : ''}
+          {px(s.seconds) > stepWords[s.kind].label.length * 7.4 + 10 ? (s.kind === 'wait' ? 'Waits' : stepWords[s.kind].label) : ''}
         </span>
       ))}
+      {mir?.stretches.map((s, i) => {
+        const label = stretchLabel(s)
+        return (
+          <span
+            key={`m${i}`}
+            className="tl-step tl-mobile"
+            data-state={s.poses ? 'moving' : s.kind === 'wait' ? 'waiting' : 'working'}
+            data-now={s === stretch && time <= s.start + s.seconds}
+            title={`${label}, ${s.seconds.toFixed(1)} s`}
+            style={{ left: share(s.start), width: share(s.seconds) }}
+          >
+            {px(s.seconds) > label.length * 7.4 + 10 ? label : ''}
+          </span>
+        )
+      })}
       <span className="tl-head" style={{ transform: `translateX(${px(time)}px)` }} />
     </div>
   )

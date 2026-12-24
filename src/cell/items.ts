@@ -77,7 +77,9 @@ export const kinds: Record<Kind, KindSpec> = {
 }
 export const kindIds = Object.keys(kinds) as Kind[]
 
-export const itemName = (item: Pick<Item, 'id' | 'kind'>) => `${kinds[item.kind].label} ${item.id.split('-').at(-1)}`
+/** There is only one mobile robot, so it needs no number. */
+export const itemName = (item: Pick<Item, 'id' | 'kind'>) =>
+  item.kind === 'mir' ? kinds.mir.label : `${kinds[item.kind].label} ${item.id.split('-').at(-1)}`
 
 export function nextId(kind: Kind, items: readonly Item[]): string {
   const used = new Set(items.map((i) => i.id))

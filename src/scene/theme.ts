@@ -3,6 +3,7 @@ export const colors = {
   accent: '#2f62f0',
   path: '#5b7396',
   bad: '#d8301f',
+  offer: '#168a55',
   x: '#e0443e',
   y: '#22965f',
   z: '#2f62f0',

@@ -10,7 +10,7 @@ import { SpecValue } from './SpecCard.tsx'
 
 /** Position, size and actions of the selected thing. */
 export function Inspector() {
-  const { selected, items, place, set, duplicate, remove } = useCell()
+  const { selected, items, place, route, set, duplicate, remove } = useCell()
   const item = items.find((i) => i.id === selected)
   if (!item && selected !== ROBOT) return null
   const id = selected!
@@ -46,6 +46,11 @@ export function Inspector() {
       )}
       {item?.kind === 'box' && <PartSection part={item} />}
       {item?.kind === 'mir' && (
+        <button className="button button-main fit-open" onClick={() => useCell.getState().openPath()}>
+          {route?.points.length ? 'Show its path' : 'Draw its path'}
+        </button>
+      )}
+      {item?.kind === 'mir' && (
         <div className="specs">
           <dl>
             <div>
@@ -55,6 +60,10 @@ export function Inspector() {
             <div>
               <dt>Weight</dt>
               <dd><SpecValue spec={mirSpecs.weight} /></dd>
+            </div>
+            <div>
+              <dt>Top speed</dt>
+              <dd><SpecValue spec={mirSpecs.speed} /></dd>
             </div>
             <div>
               <dt>Height</dt>
@@ -72,9 +81,11 @@ export function Inspector() {
       )}
       {item && (
         <div className="item-actions">
-          <button className="button" onClick={() => duplicate(id)}>
-            Duplicate
-          </button>
+          {item.kind !== 'mir' && (
+            <button className="button" onClick={() => duplicate(id)}>
+              Duplicate
+            </button>
+          )}
           <button className="button button-bad" onClick={() => remove(id)}>
             Delete
           </button>

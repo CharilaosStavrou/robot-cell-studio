@@ -75,9 +75,9 @@ function PickPrompt() {
   if (!picking) return null
   return (
     <div className="note note-small-action note-pick">
-      <span>{picking === 'part' || picking === 'job-part' ? 'Click the box to pick up' : 'Click where the part should go'}</span>
+      <span>{picking === 'path' ? 'Click on the floor to add points' : picking === 'part' || picking === 'job-part' ? 'Click the box to pick up' : 'Click where the part should go'}</span>
       <button className="link" onClick={() => set({ picking: null, draft: null })}>
-        Cancel
+        {picking === 'path' ? 'Finish' : 'Cancel'}
       </button>
     </div>
   )

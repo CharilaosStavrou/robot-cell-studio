@@ -15,7 +15,7 @@ import { part, table } from './task.ts'
 const cell = () => useCell.getState()
 const play = () => usePlay.getState()
 const studio = () => useStudio.getState()
-const plays = examples.find((e) => e.plays)!
+const plays = examples.find((e) => e.id === 'pallet')!
 const small = (): Cell => ({
   name: 'Two tables',
   robot: { model: 'ur5e', gripper: true, closed: false, joints: [-Math.PI, -1.396, 2.007, -2.182, -Math.PI / 2, 0], x: 0, y: 0, turn: 0 },

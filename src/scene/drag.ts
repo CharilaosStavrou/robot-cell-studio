@@ -131,3 +131,34 @@ export function startPalette(kind: Kind, press: Press) {
     },
   )
 }
+
+/** Drags a point of the path. */
+export function startPoint(id: string, press: Press) {
+  const { set } = useCell.getState()
+  let moved = false
+  set({ point: id })
+  follow(
+    press,
+    (e) => {
+      if (!viewport || (!moved && travelled(press, e) < 4)) return
+      if (!moved) set({ moving: id })
+      moved = true
+      const p = viewport.toPlane(e.clientX, e.clientY, 0)
+      if (p) useCell.getState().movePoint(id, ...p, viewport.pull())
+    },
+    () => moved && set({ moving: null }),
+  )
+}
+
+/** Puts a point between two others and drags it. */
+export function startMiddle(after: number, press: Press) {
+  const p = viewport?.toPlane(press.clientX, press.clientY, 0)
+  const id = p && useCell.getState().addPoint(...p, after)
+  if (id) startPoint(id, press)
+}
+
+/** One more point at the end of the path, where the user clicked. */
+export function addPointAt(x: number, y: number) {
+  const id = useCell.getState().addPoint(x, y)
+  if (id) useCell.getState().set({ point: id })
+}

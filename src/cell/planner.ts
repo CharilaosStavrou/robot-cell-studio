@@ -22,6 +22,10 @@ import { itemsAfter, validMoves } from './job.ts'
 import type { Move, StepKind } from './job.ts'
 import { itemName, toCell, toItem } from './items.ts'
 import type { Item } from './items.ts'
+import { poseAt } from './drive.ts'
+import type { Tight } from './drive.ts'
+import { carry } from './route.ts'
+import type { Pose2, Route } from './route.ts'
 import { checkPart } from './load.ts'
 import { ridersOf } from './place.ts'
 import { CHECK_STEP, SPEED, leverOf } from './swing.ts'
@@ -39,6 +43,8 @@ export interface PlanInput {
   place: Place
   items: Item[]
   moves: Move[]
+  /** The path of the mobile robot, when it drives. */
+  route?: Route
 }
 
 /** One movement, or a pause of the arm while the fingers work. */
@@ -60,6 +66,28 @@ export interface Step {
   /** Where the point between the fingers goes, in the cell frame. */
   path: Vec3[]
 }
+/** What the mobile robot does for a while. */
+export interface Stretch {
+  /** `served` is while the arm works on it, `hand` a stop for loading that is not simulated. */
+  kind: 'drive' | 'turn' | 'served' | 'hand' | 'wait'
+  start: number
+  seconds: number
+  /** The point it stands at or leaves from. */
+  node: number
+  /** Only while it moves. */
+  poses?: Pose2[]
+  dt?: number
+  /** Where it stands otherwise. */
+  at: Pose2
+}
+export interface Trip {
+  id: string
+  stretches: Stretch[]
+  /** The tightest place on the way, when it is narrower than MiR recommends. */
+  tight: Tight | null
+  /** Seconds that the arm waits for the mobile robot, and that the mobile robot waits. */
+  waits: { arm: number; mir: number }
+}
 export interface Plan {
   robot: RobotId
   place: Place
@@ -69,8 +97,14 @@ export interface Plan {
   worlds: Item[][]
   /** For each move: the part, and how it sits in the gripper. */
   loads: { id: string; pos: Vec3; quat: Quat }[]
+  /** The pose of the arm before the first step. */
+  begin: { joints: number[]; grip: number }
+  mir?: Trip
 }
-export type Cause = 'empty' | 'no-gripper' | 'start' | 'load' | 'covered' | 'taken' | 'reach' | 'way'
+export type Cause =
+  | 'empty' | 'no-gripper' | 'start' | 'load' | 'covered' | 'taken' | 'reach' | 'way'
+  /** These four are about the mobile robot: a blocked path, a missing or late station, and what it carries. */
+  | 'drive' | 'station' | 'order' | 'top'
 export interface Failure {
   ok: false
   cause: Cause
@@ -80,6 +114,11 @@ export interface Failure {
   why: string
   /** The item in the way, when there is one. */
   blocker: string | null
+  /** For a blocked path: the point it comes after, and where the mobile robot would touch something. */
+  after?: number
+  bump?: Pose2
+  /** Everything where it stands at that moment, when the mobile robot has moved. */
+  world?: Item[]
 }
 export type PlanResult = { ok: true; plan: Plan } | Failure
 
@@ -128,7 +167,7 @@ const WHERE: Record<Stage, string> = {
   carry: 'On the way to the destination',
 }
 
-class Planner {
+export class Planner {
   readonly robot: RobotId
   readonly place: Place
   readonly model: RobotModel
@@ -532,25 +571,46 @@ class Planner {
   }
 }
 
-const go = (track: Track, grip: number): Leg => ({ seconds: track.seconds, track, grip: [grip, grip] })
-const fingers = (from: number, to: number): Leg => ({
+export const go = (track: Track, grip: number): Leg => ({ seconds: track.seconds, track, grip: [grip, grip] })
+export const fingers = (from: number, to: number): Leg => ({
   seconds: Math.abs(fingerGap(from) - fingerGap(to)) / ASSUMED.fingers + ASSUMED.settle,
   track: null,
   grip: [from, to],
 })
 
-interface MovePlan {
+export interface MovePlan {
   ok: true
   /** Where the arm is afterwards. */
   end: number[]
   load: Plan['loads'][number]
-  legs: Record<Exclude<StepKind, 'return'>, Leg[]>
+  legs: Record<Exclude<StepKind, 'return' | 'wait'>, Leg[]>
   note?: string
 }
 
 /** Moves planned before, so that a change at the end of a long task does not plan all of it again. */
 const kept = new Map<string, MovePlan | Failure>()
 const KEEP = 400
+/** Plans one move, or takes it from the last time nothing about it was different. */
+export function planMove(planner: Planner, q: number[], grip: number, move: Move, index: number, world: readonly Item[]): MovePlan | Failure {
+  const { part, to, x, y, turn } = move
+  const key = JSON.stringify([planner.robot, planner.place, q, grip, world, part, to, x, y, turn, index])
+  const found = kept.get(key) ?? planner.move(q, grip, move, index, world)
+  if (kept.size >= KEEP) kept.delete(kept.keys().next().value!)
+  kept.set(key, found)
+  return found
+}
+
+/** What is wrong with the pose the arm starts in, or null. */
+export function badStart({ robot, joints, closed, place }: PlanInput, items: readonly Item[]): Failure | null {
+  const world = obstacles(place, items)
+  for (const grip of closed ? [GRIPPER_CLOSED, 0] : [0]) {
+    const hits = poseHits(robot, joints, grip, world, null, CLEARANCE)
+    if (isFree(hits)) continue
+    const why = `Where the arm starts, ${armPhrases(robot, hits, items)[0]} or comes too close to it.`
+    return { ok: false, cause: 'start', move: 0, why, blocker: null }
+  }
+  return null
+}
 
 /** Plans the whole task. `progress` hears how many moves are done. */
 export function planJob(input: PlanInput, progress?: (done: number) => void): PlanResult {
@@ -560,13 +620,10 @@ export function planJob(input: PlanInput, progress?: (done: number) => void): Pl
   if (!moves.length) return fail('empty', 'The task has no parts yet.')
   if (!gripper) return fail('no-gripper', 'The arm has no gripper to pick parts with.')
   const planner = new Planner(robot, place)
-  const world = obstacles(place, items)
-  for (const grip of closed ? [GRIPPER_CLOSED, 0] : [0]) {
-    const hits = poseHits(robot, joints, grip, world, null, CLEARANCE)
-    if (!isFree(hits)) return fail('start', `Where the arm starts, ${armPhrases(robot, hits, items)[0]} or comes too close to it.`)
-  }
+  const bad = badStart(input, items)
+  if (bad) return bad
 
-  const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [items], loads: [] }
+  const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [items], loads: [], begin: { joints, grip: closed ? GRIPPER_CLOSED : 0 } }
   const push = (move: number, kind: StepKind, legs: Leg[], note?: string) => {
     const seconds = legs.reduce((sum, l) => sum + l.seconds, 0)
     plan.steps.push({ move, kind, start: plan.seconds, seconds, legs, note, path: planner.path(legs) })
@@ -576,10 +633,7 @@ export function planJob(input: PlanInput, progress?: (done: number) => void): Pl
   for (const [i, move] of moves.entries()) {
     const now = plan.worlds[i]
     const grip = i === 0 && closed ? GRIPPER_CLOSED : 0
-    const key = JSON.stringify([robot, place, q, grip, now, move, i])
-    const found = kept.get(key) ?? planner.move(q, grip, move, i, now)
-    if (kept.size >= KEEP) kept.delete(kept.keys().next().value!)
-    kept.set(key, found)
+    const found = planMove(planner, q, grip, move, i, now)
     if (!found.ok) return found
     for (const [kind, legs] of Object.entries(found.legs) as [StepKind, Leg[]][]) push(i, kind, legs, kind === 'move' ? found.note : undefined)
     plan.loads.push(found.load)
@@ -601,6 +655,14 @@ export interface Frame {
   held: { id: string; pos: Vec3; quat: Quat } | null
 }
 
+export const stretchAt = (trip: Trip, time: number): Stretch =>
+  trip.stretches.findLast((s) => s.start <= time + 1e-9) ?? trip.stretches[0]
+/** Where the mobile robot is at a moment of the plan. */
+export function tripAt(trip: Trip, time: number): Pose2 {
+  const s = stretchAt(trip, time)
+  return s.poses ? poseAt({ poses: s.poses, dt: s.dt! }, time - s.start) : s.at
+}
+
 /** Everything about one moment of a plan. */
 export function frameAt(plan: Plan, time: number): Frame {
   const t = clamp(time, 0, plan.seconds)
@@ -617,10 +679,12 @@ export function frameAt(plan: Plan, time: number): Frame {
     const before = s === step ? legs.slice(0, at) : plan.steps[s].legs
     still = before.findLast((l) => l.track)?.track ?? null
   }
-  const joints = leg.track ? trackAt(leg.track, left) : still ? trackAt(still, Infinity) : trackAt(plan.steps[0].legs.find((l) => l.track)!.track!, 0)
+  const joints = leg.track ? trackAt(leg.track, left) : still ? trackAt(still, Infinity) : plan.begin.joints
   const grip = leg.grip[0] + (leg.grip[1] - leg.grip[0]) * share
   const put = kind === 'release' || kind === 'retreat'
-  const items = plan.worlds[Math.min(put ? move + 1 : move, plan.worlds.length - 1)]
+  const world = plan.worlds[Math.min(put ? move + 1 : move, plan.worlds.length - 1)]
+  // What stands on the mobile robot moves with it.
+  const items = plan.mir ? carry(world, plan.mir.id, tripAt(plan.mir, t)) : world
   if (kind !== 'lift' && kind !== 'move' && kind !== 'place') return { step, joints, grip, items, held: null }
   const load = plan.loads[move]
   const tool = toolPose(armModel(plan.robot, true), joints)

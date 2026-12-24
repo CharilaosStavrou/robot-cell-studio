@@ -60,7 +60,9 @@ function Played() {
       moved.current.clear()
       return
     }
-    for (const { id } of plan.loads) {
+    // Without a mobile robot, only the parts of the task ever move.
+    const ids = plan.mir ? frame.items.flatMap((i) => (i.kind === 'box' || i.id === plan.mir!.id ? i.id : [])) : plan.loads.map((l) => l.id)
+    for (const id of ids) {
       const group = groups.get(id)
       const item = frame.items.find((i) => i.id === id)
       if (!group || !item) continue

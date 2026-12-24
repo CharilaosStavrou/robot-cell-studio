@@ -41,7 +41,7 @@ const corners = ({ at, half }: Block, shrink: number): Vec3[] =>
     ),
   )
 
-function itemSolids(item: Item, shrink = 0): Solid[] {
+export function itemSolids(item: Item, shrink = 0): Solid[] {
   return blocks(item).map((b) => solid(corners(b, shrink).map(([x, y, z]) => [...toCell(item, x, y), item.z + z] as Vec3)))
 }
 
@@ -60,7 +60,7 @@ const foot = prism(0.08, STAND_HEIGHT, STAND_HEIGHT + 0.08)
 /** The stand in the robot base frame, whose origin is on top of it. */
 const standInBase = standBlocks.map((b) => solid(b.map(([x, y, z]) => [x, y, z - STAND_HEIGHT] as Vec3)))
 
-const standSolids = ({ x, y }: Place) =>
+export const standSolids = ({ x, y }: Place) =>
   [...standBlocks, foot].map((b) => solid(b.map((p) => [p[0] + x, p[1] + y, p[2]] as Vec3)))
 
 /** Fence panels may share a corner post, so their ends do not count against each other. */
