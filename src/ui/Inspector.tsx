@@ -27,7 +27,7 @@ export function Inspector() {
   return (
     <section className="section section-item" aria-label="Selected object">
       <div className="section-head">
-        <h3>{item ? itemName(item) : 'Robot stand'}</h3>
+        <h2>{item ? itemName(item) : 'Robot stand'}</h2>
         <button className="link" onClick={() => set({ selected: null })}>
           Done
         </button>

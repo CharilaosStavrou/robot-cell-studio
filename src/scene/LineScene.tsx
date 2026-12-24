@@ -5,10 +5,13 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import type { Material } from 'three'
+import type { Kit } from '../cell/acts.ts'
+import type { Place } from '../cell/check.ts'
 import { BELT, CNC, DOOR, HOOD, itemName } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { beltLength, beltSpot, lineBase } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
+import type { LineFrame } from '../cell/lineFrame.ts'
 import { secs } from '../cell/lineWords.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell } from '../state/cell.ts'
@@ -23,20 +26,36 @@ const lamps = { run: lamp('#2f9e62'), wait: lamp('#e0a11b'), off: new MeshStanda
 const light = new MeshBasicMaterial({ color: '#f6fbff', toneMapped: false })
 const cleat = new MeshStandardMaterial({ color: '#4d5257', roughness: 0.8 })
 
+/** Where the moment on screen comes from: the open cell, or a cell that is only shown. */
+export interface LineSource {
+  now: () => LineFrame | null
+  time: () => number
+}
+const open: LineSource = { now: lineNow, time: () => usePlay.getState().time }
+
 export function LineScene() {
-  const open = useCell((s) => s.teachOpen && s.teachTab === 'line')
+  const shown = useCell((s) => s.teachOpen && s.teachTab === 'line')
   const { line, items, place } = useCell()
+  const kit = useLine((s) => s.kit)
   const base = useMemo(() => (line ? lineBase(line, items, place) : []), [line, items, place])
-  if (!open || !line) return null
+  if (!shown || !line) return null
+  return (
+    <>
+      <LineParts line={line} base={base} place={place} kit={kit} source={open} />
+      <PalletAway line={line} items={base} />
+    </>
+  )
+}
+
+export function LineParts({ line, base, place, kit, source }: { line: Line; base: Item[]; place: Place; kit: Kit | null; source: LineSource }) {
   return (
     <>
       {base.map((i) => {
-        if (i.id === line.machine) return <At key={i.id} item={i}><Front item={i} /></At>
-        if (i.kind === 'conveyor' && (i.id === line.from || i.id === line.to)) return <At key={i.id} item={i}><Belt item={i} line={line} stop={i.id === line.from ? beltSpot(i, line.part, place).x : null} /></At>
+        if (i.id === line.machine) return <At key={i.id} item={i}><Front item={i} source={source} /></At>
+        if (i.kind === 'conveyor' && (i.id === line.from || i.id === line.to)) return <At key={i.id} item={i}><Belt item={i} line={line} source={source} stop={i.id === line.from ? beltSpot(i, line.part, place).x : null} /></At>
         return null
       })}
-      <Parts line={line} />
-      <PalletAway line={line} items={base} />
+      {kit && <Parts line={line} items={base} kit={kit} source={source} />}
     </>
   )
 }
@@ -48,7 +67,7 @@ const At = ({ item, children }: { item: Item; children: ReactNode }) => (
 )
 
 /** The automatic door slides behind the panel on the right. Lamp, light and tool show what the machine does. */
-function Front({ item: { size: [w, d, h] } }: { item: Item }) {
+function Front({ item: { size: [w, d, h] }, source }: { item: Item; source: LineSource }) {
   const { wall, column, roof, back, spindle, drop } = CNC
   const p = CNC.plinth * h
   const tall = h - roof - p
@@ -62,7 +81,7 @@ function Front({ item: { size: [w, d, h] } }: { item: Item }) {
   const top = useRef<Mesh>(null)
   const head = h - roof - drop
   useFrame(() => {
-    const f = lineNow()
+    const f = source.now()
     const door = f?.items.find((i) => i.door !== undefined)?.door ?? 1
     const edge = left + door * (right - left)
     panels.current?.children.forEach((g, i) => (g.position.x = Math.max(edge, left + i * wide) + wide / 2))
@@ -75,7 +94,7 @@ function Front({ item: { size: [w, d, h] } }: { item: Item }) {
     // Down, along the part and across it, and up again.
     const down = Math.min(1, u / 0.08, (1 - u) / 0.08)
     const reach = (head - p - part.size[2] + 0.004) * down * down * (3 - 2 * down)
-    const time = usePlay.getState().time
+    const time = source.time()
     quill.current.children[0].scale.y = Math.max(0.01, reach - 0.05)
     tool.current.position.y = -reach
     tool.current.rotation.y = time * 21
@@ -120,7 +139,7 @@ function Front({ item: { size: [w, d, h] } }: { item: Item }) {
 
 const CLEAT = 0.16
 /** The belt runs, a tunnel hides where it comes from or goes to, and a sensor stops the first part. */
-function Belt({ item, line, stop }: { item: Item; line: Line; stop: number | null }) {
+function Belt({ item, line, stop, source }: { item: Item; line: Line; stop: number | null; source: LineSource }) {
   const [w, d, h] = item.size
   const inside = d - 0.062
   const count = Math.floor((w - BELT.deep) / CLEAT)
@@ -128,13 +147,12 @@ function Belt({ item, line, stop }: { item: Item; line: Line; stop: number | nul
   const led = useRef<Mesh>(null)
   useFrame(() => {
     if (cleats.current) {
-      const on = usePlay.getState()
-      const moved = lineNow() ? (on.time * line.belt.speed) % CLEAT : 0
+      const moved = source.now() ? (source.time() * line.belt.speed) % CLEAT : 0
       for (let i = 0; i < count; i++) cleats.current.setMatrixAt(i, matrix.makeTranslation(-w / 2 + BELT.deep / 2 + i * CLEAT + moved, h + 0.0004, 0))
       cleats.current.instanceMatrix.needsUpdate = true
     }
     if (led.current) {
-      const f = lineNow()
+      const f = source.now()
       led.current.material = !f ? lamps.off : f.sensor ? lamps.wait : lamps.run
     }
   })
@@ -185,31 +203,29 @@ const matrix = new Matrix4()
 const [spot, turn, one, up] = [new Vector3(), new Quaternion(), new Vector3(1, 1, 1), new Vector3(0, 1, 0)]
 
 /** All parts of the line. Each look is drawn once for all parts that have it. */
-function Parts({ line }: { line: Line }) {
-  const kit = useLine((s) => s.kit)
+function Parts({ line, items, kit, source }: { line: Line; items: Item[]; kit: Kit; source: LineSource }) {
   const { size, make } = line.part
   const machine = line.machine !== null
-  const length = useCell((s) => s.items.reduce((sum, i) => sum + (i.id === line.from || i.id === line.to ? i.size[0] : 0), 0))
-  if (!kit) return null
+  const length = items.reduce((sum, i) => sum + (i.id === line.from || i.id === line.to ? i.size[0] : 0), 0)
   const room = Math.ceil(length / kit.layout.pitch) + kit.layout.stack.length + 2 * kit.layout.top.length + 8
   const id = `${room} ${size.join()} ${make}`
   return machine ? (
     <>
-      <Pool key={`raw ${id}`} room={room} stage="raw">
+      <Pool key={`raw ${id}`} room={room} stage="raw" source={source}>
         <Raw size={size} />
       </Pool>
-      <Pool key={`done ${id}`} room={room} stage="finished">
+      <Pool key={`done ${id}`} room={room} stage="finished" source={source}>
         <Block size={size} />
       </Pool>
     </>
   ) : (
-    <Pool key={id} room={room}>
+    <Pool key={id} room={room} source={source}>
       <Part size={size} make={make} />
     </Pool>
   )
 }
 
-function Pool({ room, stage, children }: { room: number; stage?: Item['stage']; children: ReactNode }) {
+function Pool({ room, stage, source, children }: { room: number; stage?: Item['stage']; source: LineSource; children: ReactNode }) {
   const model = useRef<Group>(null)
   const out = useRef<Group>(null)
   const pool = useRef<{ mesh: InstancedMesh; local: Matrix4 }[]>([])
@@ -237,7 +253,7 @@ function Pool({ room, stage, children }: { room: number; stage?: Item['stage']; 
     }
   }, [room])
   useFrame(() => {
-    const f = lineNow()
+    const f = source.now()
     let n = 0
     for (const item of f?.items ?? []) {
       if (n >= room) break

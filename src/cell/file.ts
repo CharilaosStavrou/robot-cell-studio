@@ -1,4 +1,5 @@
 /** Cells as JSON: what gets saved in the browser and what "Export" writes. */
+import { usualBattery } from './battery.ts'
 import { clamp } from '../kinematics/math.ts'
 import { models, robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
@@ -129,7 +130,7 @@ function readJob(v: unknown, items: Item[]): { job: Job; lost: number } {
 function readStop(v: unknown): Stop | undefined {
   if (!isFields(v) || !Object.hasOwn(stopWords, String(v.kind))) return undefined
   const seconds = typeof v.seconds === 'number' && Number.isFinite(v.seconds) ? clamp(v.seconds, 0, MAX_WAIT) : 0
-  return { kind: v.kind as StopKind, seconds }
+  return { kind: v.kind as StopKind, seconds, ...(v.marker === true && v.kind !== 'wait' && { marker: true as const }) }
 }
 
 /** The path of the mobile robot. Points that cannot be read are left out, and so is a path without a robot. */
@@ -170,8 +171,14 @@ function readLine(v: unknown): Line | undefined {
     stack: { columns: num(v.stack, 'columns', RANGE.grid, 4, true), rows: num(v.stack, 'rows', RANGE.grid, 3, true), layers: num(v.stack, 'layers', RANGE.layers, 1, true) },
     change: num(v, 'change', RANGE.change, 60),
     trip: { count: num(v.trip, 'count', RANGE.count, 4, true), away: num(v.trip, 'away', RANGE.away, 60) },
+    battery: readBattery(v.battery, num),
     hours: num(v, 'hours', RANGE.hours, 8),
   }
+}
+type Num = (from: unknown, key: string, range: readonly [number, number], usual: number) => number
+function readBattery(v: unknown, num: Num): Line['battery'] {
+  const low = num(v, 'low', RANGE.low, usualBattery.low)
+  return { start: num(v, 'start', RANGE.battery, usualBattery.start), low, full: Math.max(low + 0.05, num(v, 'full', RANGE.battery, usualBattery.full)) }
 }
 
 /** One mobile robot for now. A file with more keeps the first. */

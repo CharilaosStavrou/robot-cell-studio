@@ -14,7 +14,10 @@ import type { QualityChoice, QualityLevel } from './quality.ts'
 
 export { STAND_HEIGHT }
 
-export type Dialog = null | 'start' | 'gallery' | 'credits' | 'cells' | 'perf'
+export type Dialog = null | 'start' | 'gallery' | 'credits' | 'cells' | 'perf' | 'tour' | 'share' | 'shared' | 'compare'
+
+export type Look = 'home' | 'front' | 'side' | 'top'
+export type Theme = 'light' | 'dark'
 
 /** A change of posture. The arm never jumps into one: it stops, says so, and then moves there. */
 export type Change = {
@@ -37,6 +40,8 @@ interface Studio {
   loadError: RobotId | null
   /** True once the first robot is on screen. */
   started: boolean
+  /** True while the browser has taken the graphics card away. */
+  lost: boolean
 
   /** Joint angles the arm is moving to, in radians. */
   goal: number[]
@@ -63,9 +68,18 @@ interface Studio {
   activeJoint: number | null
   dialog: Dialog
   viewReset: number
+  /** Where the camera looks from after the next reset. */
+  look: Look
+  /** The camera goes slowly round the cell and the controls are hidden, for a recording. */
+  orbit: boolean
+  /** A ready-made cell plays behind the start screen, in place of the open one. */
+  showcase: boolean
+  theme: Theme
 
   quality: QualityChoice
   autoLevel: QualityLevel
+  /** Auto makes the picture smaller than the screen when even the lowest level is slow. 1 is full size. */
+  sharpness: number
   showFps: boolean
 
   /** Loads a robot and shows it, in its start pose unless one is given. */
@@ -82,13 +96,14 @@ interface Studio {
   pointDown: () => void
   setLockAngle: (on: boolean) => void
   set: (patch: Partial<Pick<Studio,
-    'gizmo' | 'showReach' | 'dragging' | 'activeJoint' | 'dialog' | 'autoLevel' | 'hint'
+    'orbit' | 'lost' | 'showcase' | 'gizmo' | 'showReach' | 'dragging' | 'activeJoint' | 'dialog' | 'autoLevel' | 'sharpness' | 'hint'
   >>) => void
   /** Finds another posture that holds the tool angle, when there is one. */
   straighten: () => boolean
   setQuality: (q: QualityChoice) => void
   setShowFps: (on: boolean) => void
-  resetView: () => void
+  resetView: (look?: Look) => void
+  setTheme: (theme: Theme) => void
 }
 
 const poseState = (id: RobotId, gripper: boolean, goal: number[]) => ({
@@ -122,6 +137,13 @@ const store = (key: string, value: string) => {
     // Not saved, but the choice still applies to this visit.
   }
 }
+const THEME_KEY = 'rcs-theme'
+const asTheme = (v: string | null) => (v === 'dark' || v === 'light' ? v : null)
+const firstTheme: Theme = asTheme(params.get('studio')) ?? asTheme(stored(THEME_KEY)) ?? 'light'
+const paint = (theme: Theme) => {
+  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme
+}
+paint(firstTheme)
 const firstRobot = asRobot(params.get('robot')) ?? 'ur5e'
 
 export const useStudio = create<Studio>((set, get) => ({
@@ -129,6 +151,7 @@ export const useStudio = create<Studio>((set, get) => ({
   loading: null,
   loadError: null,
   started: false,
+  lost: false,
   gripper: true,
   closed: false,
   ...poseState(firstRobot, true, models[firstRobot].ready),
@@ -141,9 +164,14 @@ export const useStudio = create<Studio>((set, get) => ({
   activeJoint: null,
   dialog: null,
   viewReset: 0,
+  look: 'home',
+  orbit: false,
+  showcase: false,
+  theme: firstTheme,
 
   quality: asQuality(params.get('quality')) ?? asQuality(stored(QUALITY_KEY)) ?? 'auto',
   autoLevel: 'medium',
+  sharpness: 1,
   showFps: stored(FPS_KEY) === '1',
 
   async selectRobot(id, joints = models[id].ready) {
@@ -216,7 +244,12 @@ export const useStudio = create<Studio>((set, get) => ({
     if (options.length) set({ change: { phase: 'waiting', options, then: { status: 'ok', tilt: 0 } } })
     return options.length > 0
   },
-  resetView: () => set({ viewReset: get().viewReset + 1 }),
+  resetView: (look = 'home') => set({ viewReset: get().viewReset + 1, look }),
+  setTheme(theme) {
+    store(THEME_KEY, theme)
+    paint(theme)
+    set({ theme })
+  },
 }))
 
 export const useLevel = (): QualityLevel =>

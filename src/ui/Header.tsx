@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
 import type { QualityChoice } from '../state/quality.ts'
 import { useCell } from '../state/cell.ts'
+import { useCompare } from '../state/compare.ts'
 import { startPerf } from '../state/perf.ts'
 import { useLevel, useStudio } from '../state/store.ts'
+import type { Look } from '../state/store.ts'
+import { useTour } from '../state/tour.ts'
+import { Menu } from './Menu.tsx'
+import { startOrbit } from './Orbit.tsx'
 
 const names = { low: 'Low', medium: 'Medium', high: 'High' }
 const mac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform)
 const ctrl = mac ? '⌘' : 'Ctrl+'
 
 export function Header() {
-  const { showReach, set, resetView } = useStudio()
+  const { set } = useStudio()
   const { view, past, future, undo, redo, fitOpen, openFit, teachOpen, openTeach, closeTeach, set: setCell } = useCell()
   // Changes still waiting for their undo step count too.
   return (
@@ -25,6 +29,12 @@ export function Header() {
         </button>
         <button className="chip chip-which" aria-pressed={fitOpen} onClick={() => (fitOpen ? setCell({ fitOpen: false, picking: null }) : openFit())}>
           Which robot fits?
+        </button>
+        <button className="chip chip-compare" onClick={() => {
+            useCompare.setState({ wish: null })
+            set({ dialog: 'compare' })
+          }}>
+          Compare<span> robots</span>
         </button>
         <div className="chips-joined">
           <button className="chip" onClick={undo} disabled={past.length === 0} title={`Undo (${ctrl}Z)`}>
@@ -42,16 +52,12 @@ export function Header() {
             2D
           </button>
         </div>
-        {view === '3d' && (
-          <button className="chip chip-reach" aria-pressed={showReach} onClick={() => set({ showReach: !showReach })}>
-            Reach
-          </button>
-        )}
-        <button className="chip chip-fit" onClick={resetView}>
-          Fit view
-        </button>
+        <View />
         <button className="chip" onClick={() => set({ dialog: 'cells' })}>
           Cells
+        </button>
+        <button className="chip chip-share" onClick={() => set({ dialog: 'share' })}>
+          Share
         </button>
         <Settings />
       </div>
@@ -59,30 +65,69 @@ export function Header() {
   )
 }
 
+const looks: { look: Look; label: string }[] = [
+  { look: 'home', label: 'Whole cell' },
+  { look: 'front', label: 'Front' },
+  { look: 'side', label: 'Side' },
+  { look: 'top', label: 'Top' },
+]
+/** Takes the camera somewhere. From the plan, that means going back to 3D first. */
+export function lookFrom(look: Look) {
+  if (look !== 'home') useCell.getState().set({ view: '3d' })
+  useStudio.getState().resetView(look)
+}
+
+function View() {
+  const { showReach, theme, set, setTheme } = useStudio()
+  return (
+    <Menu label="View" className="view-menu">
+      {(close) => (
+        <>
+          <div className="menu-looks" role="group" aria-label="Camera">
+            {looks.map(({ look, label }, i) => (
+              <button key={look} onClick={() => lookFrom(look)}>
+                {label}
+                <kbd>{i + 1}</kbd>
+              </button>
+            ))}
+          </div>
+          <label className="switch menu-row">
+            <span>Show how far the arm reaches</span>
+            <input type="checkbox" checked={showReach} onChange={(e) => set({ showReach: e.target.checked })} />
+          </label>
+          <div className="menu-row menu-plain">
+            <span id="studio-name">Studio</span>
+            <div className="segmented" role="group" aria-labelledby="studio-name">
+              {(['light', 'dark'] as const).map((t) => (
+                <button key={t} aria-pressed={theme === t} onClick={() => setTheme(t)}>
+                  {t === 'light' ? 'Light' : 'Dark'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            className="menu-row menu-link"
+            onClick={() => {
+              close()
+              startOrbit()
+            }}
+          >
+            Slow orbit, for a recording<kbd>O</kbd>
+          </button>
+        </>
+      )}
+    </Menu>
+  )
+}
+
 function Settings() {
   const { quality, setQuality, showFps, setShowFps, set } = useStudio()
   const { snapping, set: setCell } = useCell()
   const level = useLevel()
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: Event) => !root.current?.contains(e.target as Node) && setOpen(false)
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('pointerdown', away, true)
-    window.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('pointerdown', away, true)
-      window.removeEventListener('keydown', key)
-    }
-  }, [open])
   return (
-    <div className="settings" ref={root}>
-      <button className="chip" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Settings
-      </button>
-      {open && (
-        <div className="menu">
+    <Menu label="Settings">
+      {(close) => (
+        <>
           <label className="menu-row">
             <span>Graphics</span>
             <select value={quality} onChange={(e) => setQuality(e.target.value as QualityChoice)}>
@@ -101,26 +146,24 @@ function Settings() {
             <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
           </label>
           {showFps && <p className="note-small">The 3D view now draws all the time, so it uses more battery.</p>}
-          <button
-            className="menu-row menu-link"
-            onClick={() => {
-              setOpen(false)
-              void startPerf()
-            }}
-          >
-            Test performance
-          </button>
-          <button
-            className="menu-row menu-link"
-            onClick={() => {
-              setOpen(false)
-              set({ dialog: 'credits' })
-            }}
-          >
-            Credits and method
-          </button>
-        </div>
+          {[
+            { label: 'Test performance', act: startPerf },
+            { label: 'Guided tour', act: () => useTour.getState().start() },
+            { label: 'Keyboard, credits and method', act: () => set({ dialog: 'credits' }) },
+          ].map(({ label, act }) => (
+            <button
+              key={label}
+              className="menu-row menu-link"
+              onClick={() => {
+                close()
+                act()
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </>
       )}
-    </div>
+    </Menu>
   )
 }

@@ -8,10 +8,11 @@ import type { Fix } from '../cell/fixes.ts'
 import { MAX_MOVES } from '../cell/job.ts'
 import { runPlan } from '../cell/runPlan.ts'
 import type { PlanMessage } from '../cell/runPlan.ts'
-import { drives } from '../cell/shift.ts'
+import { hasWork } from '../cell/shift.ts'
 import { frameAt } from '../cell/planner.ts'
 import type { Failure, Frame, Plan, PlanInput } from '../cell/planner.ts'
 import { useCell } from './cell.ts'
+import { storedPlan } from './stored.ts'
 import { useStudio } from './store.ts'
 
 export const SPEEDS = [0.25, 0.5, 1, 2, 4]
@@ -117,8 +118,6 @@ const inputNow = (): PlanInput => {
   const { robotId, gripper, closed, goal } = useStudio.getState()
   return { robot: robotId, gripper, closed, joints: goal, place, items, moves: job.moves.slice(0, MAX_MOVES), ...(route && { route }) }
 }
-/** Is there anything to plan: parts for the arm, or a path to drive? */
-export const hasWork = (input: Pick<PlanInput, 'items' | 'moves' | 'route'>) => input.moves.length > 0 || drives(input)
 
 let worker: Worker | null = null
 let busy = false
@@ -146,6 +145,16 @@ const hear = (message: PlanMessage) => {
 
 function start(input: PlanInput) {
   if (typeof Worker === 'undefined') return runPlan(input, hear)
+  const ready = storedPlan(input)
+  if (!ready) return work(input)
+  const asked = planned
+  void ready.then((plan) => {
+    if (planned !== asked) return // the cell has changed since
+    if (plan) hear({ kind: 'result', result: { ok: true, plan } })
+    else work(input)
+  })
+}
+function work(input: PlanInput) {
   // One that still works on an old cell cannot be told to stop, so it is replaced.
   if (busy) {
     worker?.terminate()
@@ -196,21 +205,25 @@ export function watchPlay(): () => void {
             const { dragging, change, loading } = useStudio.getState()
             // Wait until the user lets go and the arm stands still.
             if (moving || dragging || change?.phase === 'moving' || change?.phase === 'waiting' || loading) {
-              timer = window.setTimeout(later, 200)
+              timer = window.setTimeout(later, 60)
               return
             }
             const latest = inputNow()
             planned = JSON.stringify(latest)
             start(latest)
           }
-          timer = window.setTimeout(later, 250)
+          // An example brings its plan along, so there is nothing to wait for.
+          if (typeof Worker !== 'undefined' && storedPlan(input)) later()
+          else timer = window.setTimeout(later, 250)
         }
       }
     }
-    const { wanted, outdated, mode, failure, stage } = usePlay.getState()
+    const { wanted, outdated, failure, stage } = usePlay.getState()
     if (wanted && playable(usePlay.getState()) && !studio.loading && studio.started) usePlay.getState().play()
     else if (wanted && failure && !outdated && !stage) usePlay.setState({ wanted: false })
-    if (usePlay.getState().mode === 'playing' && !frame) {
+    // Read again: Play above may just have started the clock.
+    const { mode } = usePlay.getState()
+    if (mode === 'playing' && !frame) {
       before = performance.now()
       frame = requestAnimationFrame(tick)
     } else if (mode === 'off' && frame) {

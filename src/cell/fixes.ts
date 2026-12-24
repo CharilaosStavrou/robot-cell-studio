@@ -215,7 +215,7 @@ function forMobile(input: PlanInput, failure: Failure): (Fix | null)[] {
       .filter((n) => !n.stop)
       .sort((a, b) => Math.hypot(a.x - place.x, a.y - place.y) - Math.hypot(b.x - place.x, b.y - place.y))
     for (const { id, i } of near.slice(0, 3)) {
-      const next = withStop(route, id, { kind, seconds: 5 })
+      const next = withStop(route, id, { kind, seconds: 5, marker: true })
       if (!works({ ...input, route: next })) continue
       const where = id === START ? 'where it starts' : `at ${pointName(i)}`
       return [{ kind: 'route', route: next, button: `Add the station`, text: `"${stopWords[kind].label}" ${where} works: the arm can reach the MiR250 there.` }]

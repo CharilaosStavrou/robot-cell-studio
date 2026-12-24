@@ -25,12 +25,14 @@ const small = (): Cell => ({
 const settle = () => vi.advanceTimersByTimeAsync(700)
 
 let stop = () => {}
+/** True while the app waits for the next frame, so while its clock runs. */
+let ticking = false
 beforeAll(() => {
   vi.useFakeTimers()
   vi.stubGlobal('window', globalThis)
   // The test moves the time itself.
-  vi.stubGlobal('requestAnimationFrame', () => 1)
-  vi.stubGlobal('cancelAnimationFrame', () => {})
+  vi.stubGlobal('requestAnimationFrame', () => ((ticking = true), 1))
+  vi.stubGlobal('cancelAnimationFrame', () => (ticking = false))
   useStudio.setState({ started: true })
   stop = watchPlay()
 })
@@ -130,6 +132,18 @@ describe('a plan and its cell', () => {
 })
 
 describe('playing the example', () => {
+  it('keeps its clock running when nothing else changes after the start', async () => {
+    cell().open(structuredClone(plays.cell))
+    await studio().selectRobot('ur10e')
+    await settle()
+    expect(play().plan).not.toBeNull()
+    ticking = false
+    // The last change of all is the one that starts it, as with the stored plan of an example.
+    usePlay.setState({ wanted: true })
+    expect(play().mode).toBe('playing')
+    expect(ticking).toBe(true)
+  })
+
   it('plays after one click, carries the parts with real finger widths, and reset puts everything back', async () => {
     cell().open(structuredClone(plays.cell))
     play().playWhenReady()

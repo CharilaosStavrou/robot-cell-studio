@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
+import { tripUse } from '../cell/battery.ts'
+import { DOCK, aimOf } from '../cell/dock.ts'
 import { CORRIDOR, CORRIDOR_MUTED, DRIVE } from '../cell/drive.ts'
+import type { Item } from '../cell/items.ts'
 import { kg } from '../cell/load.ts'
 import { MAX_WAIT, checkTop, linkMoves, mirOf, nodesOf, stopWords } from '../cell/route.ts'
 import type { Point, Stop, StopKind } from '../cell/route.ts'
@@ -8,6 +11,7 @@ import { mirSpecs } from '../robots/catalog.ts'
 import { nameOf, useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
 import { usePlay } from '../state/play.ts'
+import { Docking } from './Docking.tsx'
 import { NumberField } from './NumberField.tsx'
 import { Trouble } from './TeachPanel.tsx'
 
@@ -86,7 +90,7 @@ function PointRow({ node, index }: { node: Point; index: number }) {
   const { stop } = node
   const stands = trip?.stretches.filter((s) => !s.poses && s.node === index).reduce((sum, s) => sum + s.seconds, 0) ?? 0
   const choose = (kind: StopKind | null) => {
-    const next: Stop | undefined = kind ? { kind, seconds: stop?.seconds ?? 5 } : undefined
+    const next: Stop | undefined = kind ? { kind, seconds: stop?.seconds ?? 5, ...(kind !== 'wait' && (stop?.marker ?? (!stop || stop.kind === 'wait')) && { marker: true }) } : undefined
     setStop(node.id, next)
   }
   const note = !stop ? 'Drives on' : here ? `${stopWords[stop.kind].label}, ${here} ${here === 1 ? 'part' : 'parts'}` : stopWords[stop.kind].label
@@ -144,6 +148,7 @@ function PointRow({ node, index }: { node: Point; index: number }) {
                   })}
                 </fieldset>
               )}
+              {stop.kind !== 'wait' && <Docking node={node} part={widest(items, job.moves.filter((_, i) => links[i].at === index).map((m) => m.part))} />}
               {here > 0 && stop.kind !== 'wait' ? (
                 <p className="note-small">The arm starts when the MiR250 has arrived. The MiR250 leaves when the arm is done.</p>
               ) : (
@@ -172,6 +177,28 @@ function PointRow({ node, index }: { node: Point; index: number }) {
   )
 }
 
+/** Of some parts, the one that leaves the fingers the least room. */
+const widest = (items: readonly Item[], ids: string[]): Item | null =>
+  items.filter((i) => ids.includes(i.id)).sort((a, b) => aimOf(a, true).room - aimOf(b, true).room)[0] ?? null
+
+/** What one round takes out of the battery. */
+function BatteryNote({ load }: { load: number }) {
+  const trip = usePlay((s) => (s.outdated ? undefined : s.plan?.mir))
+  if (!trip) return null
+  const sum = (moves: boolean) => trip.stretches.reduce((t, s) => t + (Boolean(s.poses) === moves ? s.seconds : 0), 0)
+  const use = tripUse(sum(true), sum(false), load)
+  if (use <= 0) return null
+  return (
+    <p className="note-small mobile-tight">
+      Battery: this trip uses about {(use * 100).toFixed(use < 0.001 ? 2 : 1)}% of a full battery. It lasts{' '}
+      <a href={mirSpecs.runFull.source} target="_blank" rel="noreferrer">
+        up to {mirSpecs.runFull.value} h
+      </a>{' '}
+      of driving with full payload. How it charges is part of "Production".
+    </p>
+  )
+}
+
 /** The heaviest load of the whole trip against the official payload. */
 function TopLoad() {
   const items = useCell((s) => s.items)
@@ -187,7 +214,7 @@ function TopLoad() {
     <>
       <div className={`payload payload-${level} mobile-load`} style={style}>
         <div className="load-head">
-          <h4>Most on top</h4>
+          <h3>Most on top</h3>
           <span>
             {kg(most.load)} of {kg(most.payload)}
           </span>
@@ -197,6 +224,7 @@ function TopLoad() {
           <i className="payload-limit" />
         </div>
       </div>
+      <BatteryNote load={most.load} />
       {tight && tight.gap < CORRIDOR && (
         <p className="note-small mobile-tight">
           Tightest spot: {Math.max(0, Math.round(tight.gap * 1000))} mm from {nameOf(tight.id)}. MiR asks for a{' '}
@@ -229,7 +257,10 @@ function Method() {
         </li>
         <li>It has two driven wheels in the middle. At a corner it drives a curve when there is room. Otherwise, and at stations, it stops and turns on the spot.</li>
         <li>The path is checked with everything on top, against objects, the fence and the arm. The app keeps {DRIVE.clear * 1000} mm of room.</li>
-        <li>Not checked: tipping, sliding parts, uneven floors and the battery.</li>
+        <li>Not checked: tipping, sliding parts, uneven floors, and the few millimetres or centimetres by which the real robot stops beside its point.</li>
+        <li>
+          At a VL-marker it drives the last {DOCK.length} m with {DOCK.speed} m/s. That speed, and the size of the marker, are assumed.
+        </li>
       </ul>
     </details>
   )

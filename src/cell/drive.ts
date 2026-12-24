@@ -11,6 +11,7 @@ import type { Vec3 } from '../kinematics/math.ts'
 import { mirSpecs } from '../robots/catalog.ts'
 import { ROBOT, itemSolids, standSolids } from './check.ts'
 import type { Place } from './check.ts'
+import { DOCK, isMarker } from './dock.ts'
 import type { Item } from './items.ts'
 import { FLOOR, ridersOf } from './place.ts'
 import { carry } from './route.ts'
@@ -159,7 +160,8 @@ export function motionsBetween(nodes: readonly Point[], from: number, to: number
   const drive = (node: number) => {
     const length = spots.at(-1)!.s
     if (length > 1e-6) {
-      const caps = spots.map((p) => (p.bend > 1e-6 ? Math.min(DRIVE.spin / p.bend, Math.sqrt(DRIVE.sideways / p.bend)) : Infinity))
+      const slow = nodes[node].stop?.marker ? length - DOCK.length : Infinity
+      const caps = spots.map((p) => (p.s > slow ? DOCK.speed : p.bend > 1e-6 ? Math.min(DRIVE.spin / p.bend, Math.sqrt(DRIVE.sideways / p.bend)) : Infinity))
       // Slow enough a little before and after the curve too, because speed is averaged over time.
       const calm = spots.map((p, i) => {
         let low = Infinity
@@ -247,12 +249,13 @@ export const CORRIDOR = beside(mirSpecs.corridor.value)
 export const CORRIDOR_MUTED = beside(mirSpecs.corridorMuted.value)
 
 /** Checks a movement with everything on top against everything that stands still. */
-export function bumpOn(motion: Motion, mir: Item, items: readonly Item[], place: Place): { bump: Bump | null; tight: Tight | null } {
+export function bumpOn(motion: Motion, mir: Item, items: readonly Item[], place: Place, markers: readonly Item[] = []): { bump: Bump | null; tight: Tight | null } {
   const riders = ridersOf(mir.id, items)
   const mine = items.filter((i) => i.id === mir.id || riders.has(i.id))
   const still: { id: string; solids: Solid[] }[] = [
     ...items.filter((i) => i.id !== mir.id && !riders.has(i.id)).map((i) => ({ id: i.id, solids: itemSolids(i) })),
     { id: ROBOT, solids: standSolids(place) },
+    ...markers.map((m) => ({ id: m.id, solids: itemSolids(m) })),
   ]
   let tight: Tight | null = null
   let last: Pose2 | null = null
@@ -275,7 +278,7 @@ export function bumpOn(motion: Motion, mir: Item, items: readonly Item[], place:
                 return { bump: { id: o.id, load: item.id !== mir.id, pose: here, after: motion.after[i], corner: motion.corner[i] }, tight }
               }
               // MiR gives the corridor for driving along it, and no value for a turn on the spot.
-              if (motion.kind === 'drive' && (!tight || room < tight.gap)) tight = { gap: room, id: o.id }
+              if (motion.kind === 'drive' && !isMarker(o.id) && (!tight || room < tight.gap)) tight = { gap: room, id: o.id }
             }
           }
         }

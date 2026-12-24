@@ -5,7 +5,7 @@ import { distance, rotate } from '../src/kinematics/math.ts'
 import { catalog, extras } from '../src/robots/catalog.ts'
 import { models, robotIds } from '../src/robots/models.ts'
 import { stepPose } from '../src/scene/motion.ts'
-import { FrameWatch, guessQuality, lower } from '../src/state/quality.ts'
+import { FrameWatch, budget, guessQuality, lower, smaller } from '../src/state/quality.ts'
 import { STAND_HEIGHT, useStudio } from '../src/state/store.ts'
 
 describe('store', () => {
@@ -93,6 +93,14 @@ describe('automatic quality', () => {
   it('forgives a few hiccups', () => {
     const w = new FrameWatch(24, 40)
     expect(Array.from({ length: 40 }, (_, i) => w.push(i % 13 === 0 ? 300 : 16)).at(-1)).toBe(false)
+  })
+  it('gets lighter below 50 frames per second on a computer and 30 on a phone, and not above', () => {
+    const slow = (fps: number, touch: boolean) => {
+      const w = new FrameWatch(budget(touch), 40)
+      return Array.from({ length: 40 }, () => w.push(1000 / fps)).at(-1)
+    }
+    expect([slow(60, false), slow(48, false), slow(35, true), slow(29, true)]).toEqual([false, true, false, true])
+    expect([smaller(1), smaller(0.8), smaller(0.65)]).toEqual([0.8, 0.65, 0.65])
   })
   it('starts low without a graphics card and stops at the lowest level', () => {
     expect(guessQuality({ renderer: 'Google SwiftShader', cores: 16, touch: false })).toBe('low')

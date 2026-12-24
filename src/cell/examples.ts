@@ -1,8 +1,10 @@
 /** Ready-made cells for the start screen. */
+import { usualBattery } from './battery.ts'
 import { models } from '../robots/models.ts'
 import type { Cell } from './file.ts'
 import { kinds, presets } from './items.ts'
 import type { Item } from './items.ts'
+import type { RobotId } from '../robots/models.ts'
 import type { LinePart } from './line.ts'
 
 export interface Example {
@@ -10,6 +12,8 @@ export interface Example {
   title: string
   text: string
   /** Starts to play as soon as it is open. */
+  /** Opens the comparison with this arm. */
+  against?: RobotId
   plays?: boolean
   cell: Cell
 }
@@ -33,7 +37,7 @@ const steel = { make: 'metal', size: [...presets.metal.size] as Item['size'], we
 const carton = { make: 'carton', size: [...presets.carton.size] as Item['size'], weight: presets.carton.weight } as const
 const usual = {
   belt: { speed: 0.2, interval: 60 }, machining: 45, pace: 0.5, stack: { columns: 4, rows: 3, layers: 1 },
-  change: 60, trip: { count: 4, away: 60 }, hours: 8,
+  change: 60, trip: { count: 4, away: 60 }, battery: { ...usualBattery }, hours: 8,
 }
 
 export const examples: Example[] = [
@@ -51,7 +55,7 @@ export const examples: Example[] = [
         { id: 'fence-1', kind: 'fence', x: -1.1, y: -0.35, z: 0, turn: 90, size: [2.4, 0.05, 1.8] },
       ],
       job: { moves: [] },
-      route: { points: [{ id: 'p1', x: 1, y: -0.1, stop: { kind: 'load', seconds: 5 } }, { id: 'p2', x: 1, y: -4.2 }] },
+      route: { points: [{ id: 'p1', x: 1, y: -0.1, stop: { kind: 'load', seconds: 5, marker: true } }, { id: 'p2', x: 1, y: -4.2 }] },
       line: { from: 'mir-1', machine: 'cnc-1', to: 'mir-1', part: structuredClone(steel) as LinePart, ...structuredClone(usual), trip: { count: 5, away: 60 } },
     },
   },
@@ -115,10 +119,10 @@ export const examples: Example[] = [
       },
       route: {
         points: [
-          { id: 'p1', x: 0.35, y: -1, stop: { kind: 'load', seconds: 5 } },
+          { id: 'p1', x: 0.35, y: -1, stop: { kind: 'load', seconds: 5, marker: true } },
           { id: 'p2', x: 2.3, y: -1 },
           { id: 'p3', x: 2.3, y: 1.1 },
-          { id: 'p4', x: 4.3, y: 1.1, stop: { kind: 'unload', seconds: 5 } },
+          { id: 'p4', x: 4.3, y: 1.1, stop: { kind: 'unload', seconds: 5, marker: true } },
         ],
       },
     },
@@ -146,6 +150,23 @@ export const examples: Example[] = [
           { part: 'box-3', to: 'pallet-1', x: 0.3, y: -0.05, turn: 0 },
         ],
       },
+    },
+  },
+  {
+    id: 'two-arms',
+    title: 'One task, two arms',
+    text: 'Three cartons go from one table to another. All six arms can do it. See two of them side by side, with time, load and reach.',
+    plays: true,
+    against: 'irb1200',
+    cell: {
+      name: 'One task, two arms',
+      robot: { model: 'ur5e', gripper: true, closed: false, joints: models.ur5e.ready.slice(), x: 0, y: 0, turn: 0 },
+      items: [
+        { id: 'table-1', kind: 'table', x: 0.12, y: -0.62, z: 0, turn: 0, size: [1, 0.6, 0.75] },
+        { id: 'table-2', kind: 'table', x: 0.12, y: 0.62, z: 0, turn: 0, size: [1, 0.6, 0.75] },
+        ...[-0.08, 0.12, 0.32].map((x, n): Item => ({ id: `box-${n + 1}`, kind: 'box', x, y: -0.5, z: 0.75, turn: 90, size: [...presets.carton.size], weight: presets.carton.weight, make: 'carton' })),
+      ],
+      job: { moves: [1, 2, 3].map((n) => ({ part: `box-${n}`, to: 'table-2', x: (n - 2) * 0.2, y: -0.12, turn: 90 })) },
     },
   },
   {

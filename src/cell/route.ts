@@ -12,6 +12,8 @@ export interface Stop {
   kind: StopKind
   /** How long to stand here. Where the arm works, the robot stays until the arm is done instead. */
   seconds: number
+  /** Docks to a VL-marker, so that it stands within millimetres. */
+  marker?: true
 }
 export interface Point {
   id: string

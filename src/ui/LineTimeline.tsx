@@ -13,7 +13,7 @@ import { Buttons, useTimelineHeight } from './Timeline.tsx'
 const SPEEDS = [1, 4, 16, 60]
 const words: Partial<Record<Why, string>> = {
   act: 'Moves', run: 'Cutting', part: 'No part', door: 'Door', machine: 'Waits', place: 'No place', pallet: 'Pallet', mobile: 'MiR250', crossing: 'MiR250',
-  closing: 'Door', opening: 'Door', unload: 'Finished part', drive: 'Drives', served: 'With the arm', cell: 'Stands', arm: 'Arm in the way', outside: 'Outside',
+  closing: 'Door', opening: 'Door', unload: 'Finished part', drive: 'Drives', served: 'With the arm', cell: 'Stands', arm: 'Arm in the way', outside: 'Outside', charging: 'Charging',
 }
 
 /** The timeline of a production run: the whole shift as one bar, and the next few cycles close up. */

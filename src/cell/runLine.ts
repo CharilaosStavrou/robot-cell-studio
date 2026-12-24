@@ -4,8 +4,8 @@ import type { Kit, LineInput } from './acts.ts'
 import type { Line } from './line.ts'
 import { timingOf } from './lineFrame.ts'
 import type { Failure } from './planner.ts'
-import { bottleneckOf, outcomeOf, simulate } from './production.ts'
-import type { Bottleneck, Outcome, Run } from './production.ts'
+import { batteryOf, bottleneckOf, outcomeOf, simulate } from './production.ts'
+import type { BatteryUse, Bottleneck, Outcome, Run } from './production.ts'
 
 /** The one value of a "what if". */
 export type WhatKey = 'machining' | 'interval' | 'pace'
@@ -26,6 +26,7 @@ export interface Result {
   trip: number | null
   held: number
   queue: number
+  battery: BatteryUse | null
 }
 export interface LineJob {
   input: LineInput
@@ -39,7 +40,7 @@ export type LineMessage =
   | { kind: 'after'; what: What; result: Result }
   | { kind: 'done' }
 
-function resultOf(kit: Kit): { run: Run; result: Result } {
+export function resultOf(kit: Kit): { run: Run; result: Result } {
   const { line, count } = kit.layout
   const timing = timingOf(kit)
   const run = simulate(timing, line.hours * 3600)
@@ -54,13 +55,13 @@ function resultOf(kit: Kit): { run: Run; result: Result } {
     run,
     result: {
       line, outcome: outcomeOf(run), neck: bottleneckOf(timing), arm: mean('load') + mean('unload') + mean('move'),
-      trip: mobile && mobile.inn + mobile.out + mobile.away, held: run.held, queue: run.queue,
+      trip: mobile && mobile.inn + mobile.out + mobile.away, held: run.held, queue: run.queue, battery: batteryOf(run),
     },
   }
 }
 
 /** What the page needs of a kit: the worlds that the movements were checked in stay here. */
-const light = (kit: Kit): Kit => ({
+export const light = (kit: Kit): Kit => ({
   ...kit,
   acts: Object.fromEntries(Object.entries(kit.acts).map(([key, a]) => [key, { ...a, plan: { ...a.plan, worlds: a.plan.worlds.map(() => []) } }])),
 })

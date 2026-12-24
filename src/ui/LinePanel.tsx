@@ -7,14 +7,18 @@ import { neckText, percents, secs, stateWords, whatWords } from '../cell/lineWor
 import { WEIGHT_RANGE } from '../cell/items.ts'
 import { valueOf, withWhat } from '../cell/runLine.ts'
 import type { Result, WhatKey } from '../cell/runLine.ts'
-import type { Shares, State } from '../cell/production.ts'
+import type { BatteryUse, Shares, State } from '../cell/production.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { checkPart } from '../cell/load.ts'
 import { catalog } from '../robots/catalog.ts'
 import { robotIds } from '../robots/models.ts'
+import { nodesOf } from '../cell/route.ts'
+import { mirSpecs } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
-import { useLine } from '../state/line.ts'
+import { lineNow, useLine } from '../state/line.ts'
+import { usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
+import { Docking } from './Docking.tsx'
 import { NumberField } from './NumberField.tsx'
 
 const useArmName = () => useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
@@ -159,7 +163,7 @@ function Results() {
         ))}
       </p>
       <div className="neck">
-        <h4>Bottleneck</h4>
+        <h3>Bottleneck</h3>
         <p>{neck}</p>
         <p className="note-small">{gain}</p>
       </div>
@@ -168,6 +172,7 @@ function Results() {
           Parts come faster than the line takes them. The queue grows to {result.queue} parts, then the conveyor is full and new parts have to wait outside, {Math.round((result.held / (line.hours * 3600)) * 100)}% of the time.
         </p>
       )}
+      {result.battery && <BatteryBar use={result.battery} line={line} />}
       <WhatIf key={what?.key ?? 'none'} result={result} />
     </div>
   )
@@ -193,6 +198,35 @@ function Bar({ name, shares }: { name: string; shares: Shares }) {
   )
 }
 
+/** The battery of the MiR250 over the shift. */
+function BatteryBar({ use, line }: { use: BatteryUse; line: Line }) {
+  const frame = usePlay((s) => {
+    const v = s.mode === 'off' ? null : (lineNow()?.battery ?? null)
+    return v === null ? null : Math.round(v * 100)
+  })
+  const now = frame ?? Math.round(use.end * 100)
+  const minutes = Math.round(use.charging / 60)
+  return (
+    <div className="battery">
+      <div className="use-head">
+        <strong>MiR250 battery</strong>
+        <span>{frame === null ? `${now}% at the end of ${hours(line.hours)}` : `${now}% now`}</span>
+      </div>
+      <div className="battery-bar" role="meter" aria-label="Battery of the MiR250" aria-valuemin={0} aria-valuemax={100} aria-valuenow={now}>
+        <span style={{ width: `${now}%` }} data-low={now / 100 < line.battery.low} />
+        <i style={{ left: `${line.battery.low * 100}%` }} />
+      </div>
+      <p className={`note-small${use.flat !== null ? ' line-bad' : ''}`}>
+        {use.flat !== null
+          ? `The battery would be empty after ${(use.flat / 3600).toFixed(1)} h. Let it charge earlier, or spend less time outside.`
+          : use.charges
+            ? `It charges ${use.charges === 1 ? 'once' : `${use.charges} times`} outside the cell, ${minutes} min in all, and the line gets no parts in that time.`
+            : `It does not have to charge in this time. Lowest: ${Math.round(use.lowest * 100)}%.`}
+      </p>
+    </div>
+  )
+}
+
 function WhatIf({ result }: { result: Result }) {
   const { what, after, afterFailure, setWhat, working, progress } = useLine()
   const arm = useArmName()
@@ -207,7 +241,7 @@ function WhatIf({ result }: { result: Result }) {
   const show = (key: WhatKey, v: number) => (key === 'pace' ? `${Math.round(v * 100)}%` : `${Number(v.toFixed(1))} s`)
   return (
     <section className="whatif" aria-label="What if">
-      <h4>What if?</h4>
+      <h3>What if?</h3>
       <div className="segmented" role="group" aria-label="Value to change">
         {keys.map((k) => (
           <button key={k} aria-pressed={what?.key === k} onClick={() => (what?.key === k ? setWhat(null) : start(k))}>
@@ -314,13 +348,15 @@ function Row(p: { label: string; value: number; min: number; max: number; step: 
 }
 
 function Setup({ line }: { line: Line }) {
-  const { items, setLine } = useCell()
+  const { items, setLine, route } = useCell()
   const missing = useLine((s) => s.failure !== null)
   const [open, setOpen] = useState(false)
   const put = (patch: Partial<Line>) => setLine({ ...line, ...patch })
   const kindOf = (id: string) => items.find((i) => i.id === id)?.kind
   const [from, to] = [kindOf(line.from), kindOf(line.to)]
   const belts = from === 'conveyor' || to === 'conveyor'
+  const mir = items.find((i) => i.kind === 'mir')
+  const station = mir && route ? nodesOf(mir, route)[stationOf(mir, route)] : undefined
   const choices = (role: 'from' | 'machine' | 'to') => items.filter((i) => canBe(role, i))
   const target = (id: string) => {
     const item = items.find((i) => i.id === id)!
@@ -359,6 +395,10 @@ function Setup({ line }: { line: Line }) {
         <>
           <Row label="Parts per trip" value={line.trip.count} min={RANGE.count[0]} max={RANGE.count[1]} step={1} digits={0} unit="" onChange={(count) => put({ trip: { ...line.trip, count: Math.round(count) } })} />
           <Row label="Time outside the cell" value={line.trip.away} min={RANGE.away[0]} max={RANGE.away[1]} step={10} digits={0} unit=" s" onChange={(away) => put({ trip: { ...line.trip, away } })} />
+          <Row label="Battery at the start" value={line.battery.start * 100} min={RANGE.battery[0] * 100} max={100} step={5} digits={0} unit="%" onChange={(v) => put({ battery: { ...line.battery, start: v / 100 } })} />
+          <Row label="Charge when below" value={line.battery.low * 100} min={RANGE.low[0] * 100} max={RANGE.low[1] * 100} step={5} digits={0} unit="%" onChange={(v) => put({ battery: { ...line.battery, low: v / 100, full: Math.max(line.battery.full, v / 100 + 0.05) } })} />
+          <Row label="Charge up to" value={line.battery.full * 100} min={line.battery.low * 100 + 5} max={100} step={5} digits={0} unit="%" onChange={(v) => put({ battery: { ...line.battery, full: v / 100 } })} />
+          {station && <Docking node={station} part={line.part} />}
         </>
       )}
       {(to === 'pallet' || to === 'table') && (
@@ -417,6 +457,15 @@ function Method({ line }: { line: Line }) {
         {kinds.includes('conveyor') && <li>A sensor stops each part where the arm picks it. The parts behind it close up and wait. On the way out, parts leave the cell at the end of the belt.</li>}
         {stack && <li>When the {kinds[1]} is full, the arm waits while it is replaced by an empty one. Who does that is not simulated.</li>}
         {mir && <li>The MiR250 drives its path in, stands while the arm works, and drives on to the end of the path. There it leaves the picture for the time you set. What happens outside is not simulated.</li>}
+        {mir && (
+          <li>
+            Battery: up to {mirSpecs.runFull.value} h of driving with full payload, {mirSpecs.runEmpty.value} h without, {mirSpecs.standby.value} h standing, and up to {mirSpecs.charging.value} min of driving for one minute of charging (
+            <a href={mirSpecs.runFull.source} target="_blank" rel="noreferrer">
+              MiR
+            </a>
+            ). A real battery that is older or cold does less. Assumed: use rises evenly with the load, and outside the cell the MiR250 drives all the time.
+          </li>
+        )}
         <li>Working means moving, or cutting and moving the door. Waiting means there is nothing to do yet. Blocked means a part is ready, but there is no place for it, or something is in the way.</li>
         <li>The bottleneck is found by trying: each one is made 10% quicker, and the one that brings the most extra parts is named.</li>
         <li>Not included: breakdowns, breaks, tool changes, quality checks, rejected parts and people. This is not a safety assessment.</li>

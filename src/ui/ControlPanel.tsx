@@ -90,7 +90,7 @@ function ToolSection() {
   return (
     <section className="section section-tool">
       <div className="section-head">
-        <h3>Tool</h3>
+        <h2>Tool</h2>
         <div className="segmented" role="group" aria-label="What the handle does">
           <button aria-pressed={gizmo === 'move'} onClick={() => set({ gizmo: 'move' })}>
             Move
@@ -166,7 +166,7 @@ function JointSection() {
   return (
     <section className="section section-joints">
       <div className="section-head">
-        <h3>Joints</h3>
+        <h2>Joints</h2>
         <button className="link" onClick={resetPose}>
           Reset pose
         </button>

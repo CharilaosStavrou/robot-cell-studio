@@ -18,6 +18,11 @@ export const qualitySettings: Record<QualityLevel, QualitySettings> = {
 const order: QualityLevel[] = ['low', 'medium', 'high']
 export const lower = (level: QualityLevel): QualityLevel => order[Math.max(0, order.indexOf(level) - 1)]
 
+/** A frame may take this long before Auto gets lighter: 50 frames per second on a computer, 32 on a phone. */
+export const budget = (touch: boolean) => (touch ? 31 : 20)
+/** Below the lowest level, Auto still makes the picture itself smaller, step by step. */
+export const smaller = (sharpness: number) => (sharpness > 0.8 ? 0.8 : 0.65)
+
 /** First guess, before a single frame has been measured. */
 export function guessQuality(device: { renderer: string; cores: number; touch: boolean }): QualityLevel {
   if (/swiftshader|llvmpipe|software|basic render/i.test(device.renderer)) return 'low'

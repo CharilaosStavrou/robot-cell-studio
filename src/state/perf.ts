@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import { examples } from '../cell/examples.ts'
+import { cameraMemory } from '../scene/memory.ts'
 import { borrowCell, useCell } from './cell.ts'
 import { useLine } from './line.ts'
 import { usePlay } from './play.ts'
@@ -65,9 +66,8 @@ const levelNow = () => {
   return quality === 'auto' ? autoLevel : quality
 }
 
-export async function startPerf() {
+export function startPerf() {
   if (giveBack) return
-  const { cameraMemory } = await import('../scene/CameraRig.tsx')
   const studio = useStudio.getState()
   if (studio.loading || !studio.started) return useCell.getState().say('Wait until the robot has loaded.')
   const { cell } = examples.find((e) => e.id === HEAVIEST)!

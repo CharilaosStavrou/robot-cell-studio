@@ -3,6 +3,8 @@
  * through a machine, and leave on a conveyor, a pallet, a table or the mobile robot. The arm
  * does every step in between.
  */
+import { usualBattery } from './battery.ts'
+import type { BatterySetup } from './battery.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import type { Place } from './check.ts'
 import { gripSides } from './fit.ts'
@@ -37,13 +39,15 @@ export interface Line {
   change: number
   /** Parts the mobile robot brings or takes per trip, and its seconds outside the cell. */
   trip: { count: number; away: number }
+  /** The battery of the mobile robot. */
+  battery: BatterySetup
   /** How long to run. */
   hours: number
 }
 
 export const RANGE = {
   speed: [0.05, 1], interval: [1, 3600], machining: [1, 7200], pace: [0.1, 1], change: [0, 3600],
-  count: [1, 40], away: [0, 7200], hours: [0.1, 24], grid: [1, 20], layers: [1, 8],
+  count: [1, 40], away: [0, 7200], hours: [0.1, 24], grid: [1, 20], layers: [1, 8], battery: [0.1, 1], low: [0.05, 0.8],
 } as const satisfies Record<string, readonly [number, number]>
 
 /** Nobody publishes how fast the door of a machine that does not exist is. This is our choice. */
@@ -91,7 +95,7 @@ export function guessLine(items: readonly Item[], place: Place, route?: Route): 
     from: from.id, machine: machine?.id ?? null, to: to.id, part,
     belt: { speed: 0.2, interval: machine ? 60 : 10 }, machining: 45, pace: 0.5,
     stack: to.kind === 'conveyor' || to.kind === 'mir' ? { columns: 4, rows: 3, layers: 1 } : guessStack(part, to),
-    change: 60, trip: { count: 4, away: 60 }, hours: 8,
+    change: 60, trip: { count: 4, away: 60 }, battery: { ...usualBattery }, hours: 8,
   }
 }
 const away = (i: Item, place: Place) => Math.hypot(i.x - place.x, i.y - place.y)

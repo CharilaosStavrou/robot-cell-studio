@@ -1,4 +1,5 @@
 /** From the durations of a line to its run, and from the run to what the cell looks like at any second of it. */
+import { CHARGE_RATE, STAND_RATE, driveRate } from './battery.ts'
 import { actOf, pattern } from './acts.ts'
 import type { Act, ActKind, Kit } from './acts.ts'
 import { toCell } from './items.ts'
@@ -7,7 +8,8 @@ import { DOOR_SECONDS, beltLength } from './line.ts'
 import type { Line } from './line.ts'
 import { frameAt } from './planner.ts'
 import type { Frame } from './planner.ts'
-import type { Run, Span, Timing } from './production.ts'
+import { batteryAt } from './production.ts'
+import type { Battery, Run, Span, Timing } from './production.ts'
 import type { Pose2 } from './route.ts'
 import { runAt } from './shift.ts'
 
@@ -28,9 +30,15 @@ export function timingOf(kit: Kit, line: Line = kit.layout.line): Timing {
     source: p.fromMobile ? { kind: 'mobile' } : { kind: 'belt', interval, travel: ways(layout).inn / speed, step },
     machine: line.machine === null ? null : { run: line.machining, door: DOOR_SECONDS },
     sink: p.toMobile ? { kind: 'mobile' } : layout.drop ? { kind: 'belt', step } : { kind: 'stack', spots: p.spots, change: line.change },
-    mobile: mobile && { count: layout.count, inn: mobile.inn.seconds, out: mobile.out.seconds, away: line.trip.away },
+    mobile: mobile && { count: layout.count, inn: mobile.inn.seconds, out: mobile.out.seconds, away: line.trip.away, battery: batteryFor(line, layout.count, p.fromMobile, p.toMobile) },
     act: (kind, n) => actOf(kit, kind, n),
   }
+}
+
+/** Outside the cell it is taken to be under way all the time, with the heavier of its two loads. That is the careful side. */
+function batteryFor(line: Line, count: number, brings: boolean, takes: boolean): Battery {
+  const rate = (loaded: boolean) => driveRate(loaded ? count * line.part.weight : 0)
+  return { ...line.battery, inn: rate(brings), out: rate(takes), away: rate(true), stand: STAND_RATE, charge: CHARGE_RATE }
 }
 
 export interface LineFrame extends Frame {
@@ -50,6 +58,8 @@ export interface LineFrame extends Frame {
   parts: number
   change: number | null
   back: number | null
+  /** How full the battery of the mobile robot is. */
+  battery: number | null
 }
 
 /** The last entry that has begun by a moment. */
@@ -213,6 +223,7 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
     parts: Math.max(0, lastBefore(run.done, t, (d) => d) + 1),
     change,
     back: mobile && !pose && next ? next.come - t : null,
+    battery: run.battery.length ? batteryAt(run, t) : null,
   }
 }
 const smooth = (u: number) => u * u * (3 - 2 * u)

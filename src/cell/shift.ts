@@ -12,6 +12,7 @@ import { GRIPPER_CLOSED, armModel } from '../robots/models.ts'
 import { ROBOT, loadCorners, obstacles, poseHits } from './check.ts'
 import { bumpOn, motionsBetween, poseAt } from './drive.ts'
 import type { Motion, Tight } from './drive.ts'
+import { isMarker, markersOf } from './dock.ts'
 import { itemName } from './items.ts'
 import type { Item } from './items.ts'
 import { itemsAfter, validMoves } from './job.ts'
@@ -24,6 +25,9 @@ import type { Link, Point, Pose2 } from './route.ts'
 import { nameIn } from './words.ts'
 
 export const drives = ({ items, route }: Pick<PlanInput, 'items' | 'route'>) => Boolean(route?.points.length && mirOf(items))
+
+/** Is there anything to plan: parts for the arm, or a path to drive? */
+export const hasWork = (input: Pick<PlanInput, 'items' | 'moves' | 'route'>) => input.moves.length > 0 || drives(input)
 
 /** Plans whatever there is to plan: the arm alone, or both robots. */
 export const planTask = (input: PlanInput, progress?: (done: number) => void): PlanResult =>
@@ -50,13 +54,13 @@ export class Stuck extends Error {
 }
 
 /** Plans one stretch of the path. Corners become turns on the spot when a curve does not fit. */
-export function driveTo(nodes: Point[], from: number, to: number, pose: Pose2, mir: Item, items: readonly Item[], input: Pick<PlanInput, 'place'>, seen: (t: Tight) => void): Run {
+export function driveTo(nodes: Point[], from: number, to: number, pose: Pose2, mir: Item, items: readonly Item[], input: Pick<PlanInput, 'place'> & { markers?: readonly Item[] }, seen: (t: Tight) => void): Run {
   const [tight, long] = [new Set<number>(), new Set<number>()]
   let motions: Motion[] = []
   let ends: number[] = []
   for (;;) {
     ;({ motions, ends } = motionsBetween(nodes, from, to, pose.turn, { tight, long }))
-    const found = motions.map((m) => bumpOn(m, mir, items, input.place))
+    const found = motions.map((m) => bumpOn(m, mir, items, input.place, input.markers))
     const at = found.findIndex((f) => f.bump)
     if (at < 0) {
       found.forEach((f) => f.tight && seen(f.tight))
@@ -74,7 +78,7 @@ export function driveTo(nodes: Point[], from: number, to: number, pose: Pose2, m
     }
     const what = `${load ? 'the load on the MiR250' : 'the MiR250'} would run into ${nameIn(items, id)}`
     const where = spinning ? `There is no room to turn at ${pointName(after)}:` : `Between ${pointName(after)} and ${pointName(after + 1)},`
-    throw new Stuck('drive', `${where} ${what}.`, { blocker: id === ROBOT ? null : id, after, bump, world: items as Item[] })
+    throw new Stuck('drive', `${where} ${what}.`, { blocker: id === ROBOT || isMarker(id) ? null : id, after, bump, world: items as Item[] })
   }
   const stretches: Stretch[] = []
   let time = 0
@@ -103,10 +107,11 @@ function planShift(input: PlanInput, progress?: (done: number) => void): PlanRes
   }
 }
 
-function shift(input: PlanInput, progress?: (done: number) => void): Plan {
-  const { robot, place, joints, closed, gripper } = input
-  const mir = mirOf(input.items)!
-  const nodes = nodesOf(mir, input.route!)
+function shift(task: PlanInput, progress?: (done: number) => void): Plan {
+  const { robot, place, joints, closed, gripper } = task
+  const mir = mirOf(task.items)!
+  const nodes = nodesOf(mir, task.route!)
+  const input = { ...task, markers: markersOf(nodes, mir, task.items) }
   const moves = validMoves(input.moves, input.items)
   const links = linkMoves(input.items, moves, input.route!)
   const planner = new Planner(robot, place)

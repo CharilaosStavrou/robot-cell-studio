@@ -91,7 +91,7 @@ interface CellState {
   /** Without a point, the free spot nearest the middle is used. The point is in the cell frame. */
   setDestination: (id: string, point?: [number, number]) => void
   /** Answers a click while the panel waits for one. */
-  pick: (id: string, point: [number, number]) => void
+  pick: (id: string, point?: [number, number]) => void
   openTeach: () => void
   closeTeach: () => void
   /** Changes the taught moves as one undo step. */

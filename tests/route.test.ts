@@ -178,7 +178,7 @@ describe('one timeline', () => {
 
   it('plans again when the path changes, and plans a path without any arm task', async () => {
     const before = usePlay.getState().plan!.seconds
-    s().setStop('p4', { kind: 'unload', seconds: 20 })
+    s().setStop('p4', { kind: 'unload', seconds: 20, marker: true })
     expect(usePlay.getState().outdated).toBe(true)
     await settle()
     expect(usePlay.getState().plan!.seconds).toBeCloseTo(before + 15, 6)

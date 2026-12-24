@@ -10,6 +10,7 @@ import type { RobotModel } from '../kinematics/model.ts'
 import type { RobotId } from '../robots/models.ts'
 import { isFree, obstacles, poseHits } from './check.ts'
 import type { Obstacle, Place } from './check.ts'
+import { markersOf } from './dock.ts'
 import { itemName, surfaces, toCell, toItem, wrapTurn } from './items.ts'
 import type { Item } from './items.ts'
 import { gridMoves, gridRoom, gridShape, itemsAfter } from './job.ts'
@@ -183,11 +184,12 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const shape = gridShape(number, room)
     const start: Pose2 = { x: mir.x, y: mir.y, turn: mir.turn }
     const nodes = nodesOf(mir, route!)
+    const markers = markersOf(nodes, mir, bare)
     const at = (pose: Pose2) => carry(bare, mir.id, pose)
     const full = (items: Item[]) => [...items, ...spotsOn(items.find((i) => i.id === mir.id)!, shape.columns, shape.rows, number).slice(0, count).map((s, i) => partAt({ line }, items, s, other(500 + i)))]
     const load = checkTop(full(at(start)), mir)
     if (!load.ok) throw new Stuck('top', load.text, { blocker: mir.id })
-    const drive = (a: number, b: number, pose: Pose2, items: Item[]) => driveTo(nodes, a, b, pose, mirOf(items)!, items, { place }, () => {})
+    const drive = (a: number, b: number, pose: Pose2, items: Item[]) => driveTo(nodes, a, b, pose, mirOf(items)!, items, { place, markers }, () => {})
     const still: Run = { stretches: [], seconds: 0, end: start, to: 0 }
     const inn = station === 0 ? still : drive(0, station, start, from.kind === 'mir' ? full(at(start)) : at(start))
     base = at(inn.end)

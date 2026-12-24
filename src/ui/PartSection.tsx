@@ -17,7 +17,7 @@ export function PartSection({ part }: { part: Item }) {
   const check = checkPart(part, robotId, gripper)
   return (
     <div className="part">
-      <h4>What is it?</h4>
+      <h3>What is it?</h3>
       <div className="presets" role="group" aria-label="Ready-made parts">
         {makes.map((make) => {
           const p = presets[make]
@@ -50,7 +50,7 @@ export function PartSection({ part }: { part: Item }) {
         onChange={(v) => editPart(part.id, { weight: v })}
       />
       <div className="load-head">
-        <h4>Load on the {catalog[robotId].name}</h4>
+        <h3>Load on the {catalog[robotId].name}</h3>
         <strong data-ok={check.ok}>{check.ok ? 'Can be picked' : 'Not pickable'}</strong>
       </div>
       <PayloadBar check={check} weight={weight} gripper={gripper} />

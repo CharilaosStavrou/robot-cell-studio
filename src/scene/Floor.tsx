@@ -42,7 +42,7 @@ function concrete() {
       const cloud = layers[0](x, y) * 0.5 + layers[1](x, y) * 0.3 + layers[2](x, y) * 0.2
       const v = 186 + (cloud - 0.5) * 13 + (layers[3](x, y) - 0.5) * 8
       c.data.set([v, v, v, 255], i)
-      const g = 150 + (cloud - 0.5) * 120
+      const g = 172 + (cloud - 0.5) * 60
       r.data.set([g, g, g, 255], i)
     }
   }
@@ -63,15 +63,17 @@ function concrete() {
   return { map, roughnessMap: texture(roughCanvas) }
 }
 
-export function Floor({ reflection }: { reflection: QualitySettings['reflection'] }) {
-  const maps = useMemo(concrete, [])
+export function Floor({ reflection, color, polished }: { reflection: QualitySettings['reflection']; color: string; polished: boolean }) {
+  const { map, roughnessMap } = useMemo(concrete, [])
+  // The clouds in the polish only look right in a bright room. In a dark one they would be spots of light.
+  const look = polished ? { map, roughnessMap, roughness: 0.85 } : { map, roughness: 0.92 }
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[2, 0, 2]} receiveShadow>
       <planeGeometry args={[SIZE, SIZE]} />
       {reflection ? (
         <MeshReflectorMaterial
-          key={reflection}
-          {...maps}
+          key={`${reflection} ${polished}`}
+          {...look}
           resolution={reflection}
           blur={[420, 160]}
           mixBlur={1.4}
@@ -80,11 +82,11 @@ export function Floor({ reflection }: { reflection: QualitySettings['reflection'
           depthScale={0.9}
           minDepthThreshold={0.2}
           maxDepthThreshold={1.3}
-          roughness={0.85}
+          color={color}
           metalness={0}
         />
       ) : (
-        <meshStandardMaterial {...maps} roughness={0.85} />
+        <meshStandardMaterial key={String(polished)} {...look} color={color} />
       )}
     </mesh>
   )

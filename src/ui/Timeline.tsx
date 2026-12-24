@@ -8,7 +8,8 @@ import { linkMoves, pointName } from '../cell/route.ts'
 import { catalog } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
-import { SPEEDS, hasWork, shownFrame, usePlay } from '../state/play.ts'
+import { hasWork } from '../cell/shift.ts'
+import { SPEEDS, shownFrame, usePlay } from '../state/play.ts'
 
 const nameOf = (plan: Plan, move: number) => {
   const item = plan.worlds[0].find((i) => i.id === plan.loads[move]?.id)

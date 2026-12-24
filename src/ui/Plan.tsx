@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { ROBOT, STAND_RADIUS } from '../cell/check.ts'
 import { rectOf } from '../cell/place.ts'
+import { markersOf } from '../cell/dock.ts'
 import { CNC, HOOD, TABLE, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
 import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
@@ -293,11 +294,15 @@ const dots = (line: [number, number][], px: ToPx) => line.map((p) => px(...p).ma
 /** The path of the mobile robot: a lane as wide as it is, and the line it follows. */
 function RouteLines({ px, scale }: { px: ToPx; scale: number }) {
   const way = useWay()
+  const items = useCell((s) => s.items)
   const off = usePlay((s) => s.mode === 'off')
   if (!way || way.line.length < 2) return null
   return (
     <g className="plan-route" pointerEvents="none">
       <polyline className="plan-lane" points={dots(way.line, px)} strokeWidth={way.mir.size[1] * scale} />
+      {markersOf(way.nodes, way.mir, items).map((o) => (
+        <rect key={o.id} className="plan-marker" x={-o.size[0] * scale * 0.8} y={(-o.size[1] / 2) * scale} width={Math.max(4, o.size[0] * scale * 1.6)} height={o.size[1] * scale} transform={`translate(${px(o.x, o.y).join()}) rotate(${-o.turn})`} />
+      ))}
       <polyline className="plan-way" data-planned={way.planned} points={dots(way.line, px)} />
       {off && way.blocked && <polyline className="plan-way-bad" points={dots(way.blocked, px)} />}
       {off && way.bump && (

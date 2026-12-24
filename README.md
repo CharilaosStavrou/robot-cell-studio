@@ -1,14 +1,20 @@
 # Robot Cell Studio
 
-Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, see what it can reach and carry, teach it a pick-and-place task without code, let a mobile robot drive the parts away, and run the cell for a whole shift to find out what holds it up.
-
 ![A MiR250 brings raw parts, a UR10e loads and unloads a CNC machine, and the panel shows parts per hour and the bottleneck](docs/production.gif)
 
-**Status: phase 4 of 4 has begun.** This version has the scene, six robot arms, a gripper, the cell editor, the payload check, teaching and playing a task with the arm, a MiR250 that drives along a drawn path, and production with a CNC machine and conveyors. Comparing robots and the guided tour come next.
+### [Open the live app: robot-cell-studio.vercel.app](https://robot-cell-studio.vercel.app)
 
-Not affiliated with the robot manufacturers. This is not a safety assessment. All times are estimates. Breakdowns and people are not simulated.
+Runs in the browser, on a laptop or a phone. No login and no installation. Your cell stays in your browser.
 
-## What works now
+## What problem it solves
+
+Before a company buys a robot, someone has to answer simple questions. Which arm can lift this part and reach both places? Does it fit between the table and the machine? How many parts per hour come out, and what holds the line up? The usual tools for this are made for specialists.
+
+Robot Cell Studio gives a first answer in minutes, to someone who has never touched a robot. You drag real robot models into a cell, click a part and then its destination, and watch the arm do it. Every movement is planned with the real joint limits and checked for collisions before it plays. When something does not work, the app says why and offers a fix.
+
+It is a tool for learning and for a first plan. It is not a safety assessment, all times are estimates, and breakdowns and people are not simulated. Not affiliated with the robot manufacturers.
+
+## What you can do
 
 - Six arms with real geometry, swapped with one click, each with or without the Robotiq 2F-85 gripper:
 
@@ -32,20 +38,18 @@ Not affiliated with the robot manufacturers. This is not a safety assessment. Al
 - One timeline plays both robots together, with a row for each and the seconds each one waits. When the path is blocked, the app names what is in the way and offers a free route if it finds one.
 - "Production": parts arrive on a conveyor or on the MiR250, the arm moves them, a CNC machine with an automatic door works on them, and they leave on a conveyor, a pallet or the MiR250. The app runs a whole shift in a moment and shows parts per hour, cycle time, how long each one works, waits and is blocked, and the bottleneck in one sentence.
 - "What if?": change the machine time, the conveyor interval or the arm speed, and see before and after side by side.
-- A start screen with six examples: a full line with a MiR250, machine tending, a conveyor that feeds a pallet, a UR10e that loads a MiR250, a UR10e that fills a pallet, and a part that is too heavy for the UR5e.
+- "Compare robots": the same task with two arms, side by side and in step, with cycle time, parts per hour, payload margin and reach margin.
+- A guided tour of 30 seconds and seven examples that open at once, because their movements are planned in advance.
+- Share a cell as a link that holds the whole cell, as a JSON file, or as a one-page PDF with picture, layout, results and assumptions.
+- A light and a dark studio, ready-made views, and a slow orbit without controls for a screen recording.
 - One button flies between 3D and a 2D plan with dimensions and reach circles.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
 - Graphics quality low, medium, high or automatic, an optional frame rate counter, and a performance test of 15 seconds with a result to copy, all in the settings.
 
-| Key | What it does |
-| --- | --- |
-| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
-| Ctrl+D | Duplicate |
-| Delete | Delete the object or the point of the path |
-| R, Shift+R | Turn by 15° |
-| Arrow keys, with Shift | Move by 50 mm, by 1 mm |
-| Esc | Clear the selection |
+![The same task with a UR5e and an IRB 1200, side by side and in step](docs/compare-robots.gif)
+
+Everything on the page works with the keyboard. "Credits and method" in the settings lists the keys: N goes from object to object, the arrow keys move it, Space plays, 1 to 4 change the view and O starts the orbit.
 
 ## Run it
 
@@ -55,6 +59,17 @@ npm run dev
 ```
 
 `npm test` runs the tests and `npm run build` makes the static site in `dist`. Vercel detects the Vite setup without extra configuration.
+
+After a change to an example or to the planner, run `npm run examples:plan`. It plans the examples again and stores the movements in `src/cell/plans`. A test plans them all from scratch and fails when a stored plan no longer matches.
+
+## How it works, in short
+
+1. **Models.** A script converts the source models once, offline, into small files with shapes, joints, limits and simplified collision shapes.
+2. **Movement.** The app solves the joint angles for a tool position numerically and stays inside the joint limits.
+3. **Planning.** For each part it tries several ways to hold it and several routes, checks all of them for collisions, and times the best one with the joint speeds from the datasheet.
+4. **Production.** It puts the planned movements in order for a whole shift: who waits for whom, and what holds up the line.
+
+It is a static page: React, TypeScript, three.js with react-three-fiber, Zustand. Planning runs in web workers, so the page stays responsive.
 
 ## Where the robots come from
 
@@ -69,13 +84,17 @@ npm run robots:convert
 
 What the script changes: it removes triangles while staying within 0.15 mm, adds surface finish values, and removes brand lettering: raised letters are removed (half a millimetre high on the CRX, up to 8 mm on the IRB 1200), engraved ones on the UR joint caps are filled (at most 0.5 mm deep), flush ones take the colour of the part around them. Nothing else about the shape changes.
 
-**Check against the source.** `tools/reference_fk.py` loads the untouched models in MuJoCo and writes 24 poses per robot: zero, start pose, all joints at their lower limits, all at their upper limits, and 20 random ones. The tests compare them with the converted files:
+## How it was checked against MuJoCo
+
+`tools/reference_fk.py` loads the untouched models in MuJoCo and writes 24 poses per robot: zero, start pose, all joints at their lower limits, all at their upper limits, and 20 random ones. The tests compare them with the converted files:
 
 | What | Allowed difference |
 | --- | --- |
 | Position of every link and the tool, 24 poses | 0.001 mm |
 | Rotation of every link and the tool, 24 poses | 0.000001 rad |
 | Bounding box of every link mesh in the GLB, 6 poses | 1 mm (9 mm on the IRB 1200 forearm, where the logo was) |
+
+The planner is checked a second time by separate tests that play its results in small steps and look at joint limits, speeds, collisions and the final position of every part. The production figures are compared with sums that can be done by hand.
 
 ## How the arm follows the tool
 
@@ -143,6 +162,10 @@ Each movement is one smooth curve through its joint poses, with no jump in posit
 | Turning: at most 1 rad/s | Assumption. The open [ROS driver](https://github.com/DFKI-NI/mir_robot/blob/noetic/mir_navigation/config/dwb_local_planner_params.yaml) of this robot family uses the same value |
 | Sideways acceleration in a curve: at most 0.5 m/s² | Assumption |
 
+**Docking.** A station can have a VL-marker, a small plate that the scanners recognise. The specification page gives ±3 mm and ±0.5° when docked to one, and ±60 mm along, ±85 mm across and ±4° when the robot only drives to a position. The app compares this with the room between the open fingers, and says when the arm could miss the part without a marker. The size of the plate, its distance and the docking speed of 0.15 m/s are assumptions.
+
+**Battery.** The same page gives up to 13 h of driving with full payload, 17.5 h with none, 22 h standing, and a charging ratio of up to 1:16. The app uses these four numbers: time divided by how long the battery lasts. In between, the load is assumed to count evenly. During production the MiR250 goes to charge below a level that you set. The 20 % and 90 % at the start are assumptions.
+
 The manufacturer asks for a corridor of 1450 mm in the default setup, which is 435 mm on each side of the robot. Only with the smallest footprint setting and muted protective fields are 850 mm enough. The app says so when a spot is tighter than 1450 mm, but does not stop you.
 
 `tests/mobile.test.ts` plays plans in small time steps and checks the speeds, the collisions and that nobody touches the parts while the robot drives, separately from the planner.
@@ -168,6 +191,14 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 
 `tests/production.test.ts` and `tests/line.test.ts` compare the results with sums that can be done by hand. For machine tending, the cycle time must be loading + door + machining + door + unloading. They also go through the played run in small steps and check collisions, joint speeds, that no part jumps, and that only an arm ever moves a part in or out of the machine.
 
+## How two arms are compared
+
+Both arms get the same cell and the same task, and each is planned from the start with its own joints, limits and speeds. If the usual starting pose of an arm is in the way of something, a free one is tried. Payload margin is the rated payload minus gripper and heaviest part. For the reach margin, the tool moves straight away from the base at every place of the task until the joints no longer allow it, and the smallest value counts. Prices are not compared.
+
+## Links from strangers
+
+A shared link holds the cell in the part of the address that browsers do not send to a server. The app treats it like an unknown file: the size is limited before and while it is unpacked, every value is checked, and it never replaces your open cell without asking. `tests/share.test.ts` tries damaged, oversized and wrong links.
+
 ## How collisions are found
 
 Every link is replaced by a few convex shapes with at most a few dozen corners, and every object by boxes. The app checks which of them overlap in the pose you see (GJK distance). Two links that are more than two apart count as touching from 5 mm.
@@ -183,7 +214,10 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 - The cycle time leaves out delays in the controller, cameras, and the effect of the load on speed.
 - Production leaves out breakdowns, breaks, tool changes, quality checks, rejected parts and people. Every part takes exactly the same time. A real line makes fewer parts.
 - Production has one arm, at most one machine and one MiR250. The arm holds one part at a time.
-- The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres. Its scanners, people, traffic, the battery, tipping and sliding parts are not simulated.
+- The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres, or some millimetres at a marker. Its scanners, people, traffic, tipping and sliding parts are not simulated.
+- The battery is worked out from the best values of the manufacturer ("up to"). Age, cold, slopes and many starts make it last shorter.
+- The comparison puts the other arm on the same stand, in the same place. An arm that fails there could still manage in a cell made for it.
+- Reach margin is measured straight away from the base at the farthest place of the task, in steps of 10 mm.
 - One MiR250 per cell for now. Loading or unloading at a station without an arm task only takes time: the parts stay on the robot.
 - The app looks for a free route with the robot facing the way it drives. "No free route" does not prove that there is none.
 - Browsers round numbers slightly differently. When a way just keeps its 10 mm, one browser can take it and another a longer one, so the cycle time can differ a little.
@@ -196,6 +230,19 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 - The MiR250 model is 303 mm high, the datasheet says 300 mm. The app uses the model. The 352 mm in earlier versions was wrong: the source file sets the top of both robots to the height of the MiR100.
 - Tables, conveyor, pallet, fence and CNC machine are generic shapes, not products.
 
-## Lighting
+## Licences
 
-`public/hdri/studio_small_03_512.hdr` is [Studio Small 03](https://polyhaven.com/a/studio_small_03) by Greg Zaal, Poly Haven, CC0. It was reduced and white balanced with `tools/resize_hdri.py`.
+| Part | Source | Licence |
+| --- | --- | --- |
+| [Universal Robots UR5e](https://github.com/google-deepmind/mujoco_menagerie/tree/main/universal_robots_ur5e) | MuJoCo Menagerie, ROS-Industrial | [BSD 3-Clause](public/licenses/ur5e.txt) |
+| [Universal Robots UR10e](https://github.com/google-deepmind/mujoco_menagerie/tree/main/universal_robots_ur10e) | MuJoCo Menagerie, ROS-Industrial | [BSD 3-Clause](public/licenses/ur10e.txt) |
+| [KUKA LBR iiwa 14](https://github.com/google-deepmind/mujoco_menagerie/tree/main/kuka_iiwa_14) | MuJoCo Menagerie, Drake, iiwa stack | [BSD 3-Clause and BSD 2-Clause](public/licenses/iiwa14.txt) |
+| [FANUC CRX-5iA](https://github.com/google-deepmind/mujoco_menagerie/tree/main/fanuc_crx5ia) | MuJoCo Menagerie, FANUC | [Apache 2.0](public/licenses/crx5ia.txt) |
+| [Franka Emika Panda](https://github.com/google-deepmind/mujoco_menagerie/tree/main/franka_emika_panda) | MuJoCo Menagerie, Franka Emika | [Apache 2.0](public/licenses/panda.txt) |
+| [ABB IRB 1200-5/0.9](https://github.com/ros-industrial/abb/tree/noetic-devel/abb_irb1200_support) | ROS-Industrial | [Apache 2.0](public/licenses/irb1200.txt) |
+| [Robotiq 2F-85](https://github.com/google-deepmind/mujoco_menagerie/tree/main/robotiq_2f85) | MuJoCo Menagerie, ROS-Industrial | [BSD 2-Clause](public/licenses/gripper2f85.txt) |
+| [MiR250](https://github.com/DFKI-NI/mir_robot/tree/noetic/mir_description) | DFKI | [BSD 3-Clause](public/licenses/mir250.txt) |
+| Lighting: [Studio Small 03](https://polyhaven.com/a/studio_small_03) by Greg Zaal | Poly Haven | CC0 |
+| Typeface: Instrument Sans | Fontsource | [SIL OFL 1.1](public/licenses/instrument-sans.txt) |
+
+The full texts are in [`public/licenses`](public/licenses) and on the Credits page of the app. The light image was reduced and white balanced with `tools/resize_hdri.py`. Robot names and trademarks belong to their owners.

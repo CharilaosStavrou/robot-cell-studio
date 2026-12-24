@@ -235,7 +235,11 @@ export const gripperSpecs: Record<'stroke' | 'payload' | 'weight', Spec> = {
   payload: { value: 5, unit: 'kg', source: ROBOTIQ_MANUAL },
   weight: { value: 0.925, unit: 'kg', source: ROBOTIQ_MANUAL },
 }
-export const mirSpecs: Record<'payload' | 'weight' | 'height' | 'speed' | 'corridor' | 'corridorMuted', Spec> = {
+/** Every value is from the specification page of MiR. */
+export type MirSpec =
+  | 'payload' | 'weight' | 'height' | 'speed' | 'corridor' | 'corridorMuted'
+  | 'runFull' | 'runEmpty' | 'standby' | 'charging' | 'dockAt' | 'dockTurn' | 'stopX' | 'stopAt' | 'stopTurn'
+export const mirSpecs: Record<MirSpec, Spec> = {
   height: { value: 300, unit: 'mm', source: MIR_PAGE },
   payload: { value: 250, unit: 'kg', source: MIR_PAGE },
   weight: { value: 94, unit: 'kg', source: MIR_PAGE },
@@ -244,6 +248,18 @@ export const mirSpecs: Record<'payload' | 'weight' | 'height' | 'speed' | 'corri
   corridor: { value: 1450, unit: 'mm', source: MIR_PAGE },
   /** Only with the footprint setting at its smallest and the protective fields muted. */
   corridorMuted: { value: 850, unit: 'mm', source: MIR_PAGE },
+  /** "Active operation time" with maximum payload and with none, and "standby time". All are given as "up to". */
+  runFull: { value: 13, unit: 'h', source: MIR_PAGE },
+  runEmpty: { value: 17.5, unit: 'h', source: MIR_PAGE },
+  standby: { value: 22, unit: 'h', source: MIR_PAGE },
+  /** Minutes of driving with maximum payload for one minute of charging, "up to". */
+  charging: { value: 16, unit: 'min', source: MIR_PAGE },
+  /** Accuracy in controlled conditions: docked to a VL-marker (the same along and across), and moved to a position. */
+  dockAt: { value: 3, unit: 'mm', source: MIR_PAGE },
+  dockTurn: { value: 0.5, unit: '°', source: MIR_PAGE },
+  stopX: { value: 60, unit: 'mm', source: MIR_PAGE },
+  stopAt: { value: 85, unit: 'mm', source: MIR_PAGE },
+  stopTurn: { value: 4, unit: '°', source: MIR_PAGE },
 }
 
 /** What a link is called, the gripper included. */

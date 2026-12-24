@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "examples:plan": "vitest run tests/stored.test.ts --mode write-plans",
     "typecheck": "tsc --noEmit",
     "robots:convert": "node tools/convert-robots.mjs",
     "robots:reference": "python3 tools/reference_fk.py"

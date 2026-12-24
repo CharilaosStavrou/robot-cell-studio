@@ -67,7 +67,8 @@ export function nowText(f: LineFrame, line: Line, arm: string): [string, string]
   const text = [
     now.machine && (box[now.machine.why] ?? ''),
     f.change !== null && `An empty pallet comes in ${secs(f.change)}. Who brings it is not simulated.`,
-    now.mobile?.state === 'away' && `The MiR250 is outside the cell${f.back === null ? '' : `, back in ${secs(f.back)}`}. What happens there is not simulated.`,
+    now.mobile?.why === 'charging' && `The MiR250 charges outside the cell: ${Math.round((f.battery ?? 0) * 100)}%.`,
+    now.mobile?.why === 'outside' && `The MiR250 is outside the cell${f.back === null ? '' : `, back in ${secs(f.back)}`}. What happens there is not simulated.`,
     now.mobile?.why === 'drive' && 'The MiR250 is driving.',
     f.queue > 1 && `${f.queue} parts wait on the conveyor.`,
   ].filter(Boolean)

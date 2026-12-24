@@ -27,7 +27,7 @@ export function TeachPanel() {
   return (
     <section className="section section-teach" aria-label="Teach a task">
       <div className="section-head">
-        <h3>Teach a task</h3>
+        <h2>Teach a task</h2>
         <button className="link" onClick={useCell.getState().closeTeach}>
           Done
         </button>

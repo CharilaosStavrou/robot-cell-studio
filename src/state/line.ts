@@ -8,10 +8,11 @@ import { lineFrame } from '../cell/lineFrame.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
 import type { Failure } from '../cell/planner.ts'
 import type { Run } from '../cell/production.ts'
-import { runLine } from '../cell/runLine.ts'
+import { resultOf, runLine } from '../cell/runLine.ts'
 import type { LineJob, LineMessage, Result, What } from '../cell/runLine.ts'
 import { useCell } from './cell.ts'
 import { shownFrame, usePlay } from './play.ts'
+import { storedKit } from './stored.ts'
 import { useStudio } from './store.ts'
 
 interface LineState {
@@ -75,8 +76,18 @@ const hear = (m: LineMessage) => {
   if (result && !outdated) return
   useLine.setState({ kit: m.kit, run: m.run, result: m.result, failure: null, outdated: false })
 }
-function start(job: LineJob) {
+function start(job: LineJob, current: () => boolean) {
   if (typeof Worker === 'undefined') return runLine(job, hear)
+  const ready = job.what ? null : storedKit(job.input)
+  if (!ready) return work(job)
+  void ready.then((kit) => {
+    if (!current()) return // the cell has changed since
+    if (!kit) return work(job)
+    hear({ kind: 'result', kit, ...resultOf(kit) })
+    hear({ kind: 'done' })
+  })
+}
+function work(job: LineJob) {
   if (busy) {
     worker?.terminate()
     worker = null
@@ -136,16 +147,17 @@ export function watchLine(): () => void {
           const { moving } = useCell.getState()
           const { dragging, change, loading } = useStudio.getState()
           if (moving || dragging || change?.phase === 'moving' || change?.phase === 'waiting' || loading) {
-            timer = window.setTimeout(later, 200)
+            timer = window.setTimeout(later, 60)
             return
           }
           const latest = inputNow()
           if (!latest) return
           const job = { input: latest, what: useLine.getState().what }
-          asked = JSON.stringify([job.input, job.what])
-          start(job)
+          const own = (asked = JSON.stringify([job.input, job.what]))
+          start(job, () => asked === own)
         }
-        timer = window.setTimeout(later, 300)
+        if (typeof Worker !== 'undefined' && !what && storedKit(input)) later()
+        else timer = window.setTimeout(later, 300)
       }
     }
     show()

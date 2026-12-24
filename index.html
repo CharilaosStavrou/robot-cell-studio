@@ -4,12 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#d9dbdd" />
-    <meta name="description" content="Design a robot cell in the browser with real robot models: place tables, conveyors and machines, and see what the arm can reach." />
+    <meta name="description" content="Design a robot cell in the browser with real robot models: teach it a task without code, and see how many parts per hour it makes." />
+    <link rel="canonical" href="https://robot-cell-studio.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://robot-cell-studio.vercel.app/" />
+    <meta property="og:title" content="Robot Cell Studio" />
+    <meta property="og:description" content="Design a robot cell with real robot models. Teach it a task without code, and see how many parts it makes." />
+    <meta property="og:image" content="https://robot-cell-studio.vercel.app/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A robot arm loads a CNC machine between two conveyors" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      body { margin: 0; background: #d9dbdd; }
+      .first { padding: 86px 24px; font: 640 clamp(40px, 5vw, 68px) / 1.02 system-ui, sans-serif; letter-spacing: -0.04em; color: #15181c; max-width: 6.5em; }
+      .first p { margin: 0; }
+      @media (min-width: 861px) { .first { padding: 86px 65px; } }
+    </style>
     <title>Robot Cell Studio</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app has loaded. -->
+    <div id="root"><div class="first"><p>Robot Cell Studio</p></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -72,7 +72,7 @@ export function FitPanel() {
   return (
     <section className="section section-fit" aria-label="Which robot fits?">
       <div className="section-head">
-        <h3>Which robot fits?</h3>
+        <h2>Which robot fits?</h2>
         <button className="link" onClick={() => set({ fitOpen: false, picking: null })}>
           Done
         </button>

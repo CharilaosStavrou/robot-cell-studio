@@ -4,11 +4,14 @@ import { Html, Line } from '@react-three/drei'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { BufferGeometry, DoubleSide, Float32BufferAttribute } from 'three'
+import { markersOf } from '../cell/dock.ts'
+import type { Item } from '../cell/items.ts'
 import { FLOOR } from '../cell/place.ts'
 import { stopWords } from '../cell/route.ts'
 import { useCell } from '../state/cell.ts'
 import { usePlay } from '../state/play.ts'
 import { middles, useWay } from '../state/way.ts'
+import { Slab, m } from './ItemShapes.tsx'
 import { addPointAt, startMiddle, startPoint } from './drag.ts'
 import { GUIDE_LAYER, colors } from './theme.ts'
 
@@ -20,6 +23,7 @@ const flat = { layers: GUIDE_LAYER, transparent: true, toneMapped: false, depthW
 /** The path of the mobile robot on the floor, with handles for its points while it is edited. */
 export function RoutePath() {
   const way = useWay()
+  const items = useCell((s) => s.items)
   const picking = useCell((s) => s.picking === 'path')
   const editing = useCell((s) => s.teachOpen && s.teachTab === 'mobile')
   const production = useCell((s) => s.teachOpen && s.teachTab === 'line')
@@ -51,9 +55,26 @@ export function RoutePath() {
           )}
         </group>
       ))}
+      {way && !flatView && markersOf(way.nodes, way.mir, items).map((o) => <Marker key={o.id} item={o} />)}
       {way && editing && off && !picking && middles(way.nodes).map((m) => <Middle key={m.after} {...m} />)}
       {picking && !flatView && <Catcher last={way?.nodes.at(-1) ?? null} />}
     </>
+  )
+}
+
+/** The plate the robot docks to: a V and an L that its scanners recognise. A plain shape, not a copy of a real one. */
+function Marker({ item }: { item: Item }) {
+  const [deep, wide, tall] = item.size
+  const face = (y: number, turn: number, length: number) => <Slab key={y} at={[-deep * 0.1, tall / 2 + 0.012, y]} size={[0.006, tall - 0.024, length]} mat={m.alu} r={0.001} turn={turn} />
+  return (
+    <group position={[item.x, 0, -item.y]} rotation={[0, (item.turn * Math.PI) / 180, 0]}>
+      <Slab at={[0.02, 0.005, 0]} size={[0.09, 0.01, wide]} mat={m.dark} r={0.002} />
+      <Slab at={[deep / 2 + 0.004, tall / 2, 0]} size={[0.008, tall, wide]} mat={m.cabinetDark} r={0.002} />
+      {face(-wide * 0.3, 0.6, 0.075)}
+      {face(-wide * 0.12, -0.6, 0.075)}
+      <Slab at={[-deep * 0.35, tall / 2 + 0.012, wide * 0.24]} size={[0.006, tall - 0.024, 0.13]} mat={m.alu} r={0.001} />
+      <Slab at={[0, tall / 2 + 0.012, wide * 0.24 + 0.065]} size={[0.03, tall - 0.024, 0.006]} mat={m.alu} r={0.001} />
+    </group>
   )
 }
 

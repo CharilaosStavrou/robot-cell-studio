@@ -41,14 +41,14 @@ export const m = {
 type P3 = [number, number, number]
 
 /** A box with softly broken edges, so light catches them. */
-export function Slab({ at, size, mat, r = 0.004 }: { at: P3; size: P3; mat: Material; r?: number }) {
+export function Slab({ at, size, mat, r = 0.004, turn = 0 }: { at: P3; size: P3; mat: Material; r?: number; turn?: number }) {
   const [w, h, d] = size
   const geometry = useMemo(
     () => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)),
     [w, h, d, r],
   )
   useLayoutEffect(() => () => geometry.dispose(), [geometry])
-  return <mesh geometry={geometry} material={mat} position={at} castShadow receiveShadow />
+  return <mesh geometry={geometry} material={mat} position={at} rotation={[0, turn, 0]} castShadow receiveShadow />
 }
 
 export function Tube({ at, length, radius, mat, along = 'y' }: { at: P3; length: number; radius: number; mat: Material; along?: 'x' | 'y' | 'z' }) {

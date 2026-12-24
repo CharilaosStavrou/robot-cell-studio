@@ -7,6 +7,7 @@
  * and there is a free place to put it. Everything else follows from these moments.
  */
 import type { ActKind, Marks } from './acts.ts'
+import type { BatterySetup } from './battery.ts'
 
 /** Every duration in the line, in seconds. */
 export interface Timing {
@@ -27,15 +28,24 @@ export interface Timing {
     | { kind: 'stack'; spots: number; change: number }
     | { kind: 'mobile' }
   /** Parts per trip, the drive in and out, and the time outside the cell. */
-  mobile: { count: number; inn: number; out: number; away: number } | null
+  mobile: { count: number; inn: number; out: number; away: number; battery?: Battery } | null
   act: (kind: ActKind, n: number) => Marks
+}
+
+/** Shares of a full battery, and what is used or won per second. */
+export interface Battery extends BatterySetup {
+  inn: number
+  out: number
+  away: number
+  stand: number
+  charge: number
 }
 
 export type State = 'working' | 'waiting' | 'blocked' | 'away'
 export type Why =
   | 'act' | 'part' | 'door' | 'machine' | 'place' | 'pallet' | 'mobile' | 'crossing'
   | 'run' | 'closing' | 'opening' | 'unload'
-  | 'drive' | 'served' | 'cell' | 'arm' | 'outside' | 'end'
+  | 'drive' | 'served' | 'cell' | 'arm' | 'outside' | 'charging' | 'end'
 /** What someone does for a while, and why. */
 export interface Span {
   start: number
@@ -71,6 +81,11 @@ export interface Run {
   /** Seconds that new parts had to wait because the belt was full, and the longest queue. */
   held: number
   queue: number
+  /** The battery of the mobile robot: how full it is at some moments, evenly in between, and when it charges. */
+  battery: [number, number][]
+  charges: { start: number; end: number }[]
+  /** The first moment the battery is empty. The run goes on as if it were not, so the app has to say it. */
+  flat: number | null
 }
 
 /** A list of what someone does, without gaps. Neighbours of the same kind become one. */
@@ -89,7 +104,7 @@ class Log {
 export function simulate(t: Timing, seconds: number): Run {
   const { source, sink, machine, mobile } = t
   const both = source.kind === 'mobile' && sink.kind === 'mobile'
-  const run: Run = { seconds, enter: [], arrive: [], clear: [], first: [], second: [], done: [], visits: [], changes: [], arm: [], machine: [], mobile: [], held: 0, queue: 0 }
+  const run: Run = { seconds, enter: [], arrive: [], clear: [], first: [], second: [], done: [], visits: [], changes: [], arm: [], machine: [], mobile: [], held: 0, queue: 0, battery: [], charges: [], flat: null }
   const [arm, box, truck] = [new Log(), new Log(), new Log()]
 
   // The belt that brings parts. Parts queue up behind the one at the sensor and all move up together.
@@ -114,10 +129,24 @@ export function simulate(t: Timing, seconds: number): Run {
   // The mobile robot. When it comes back it drives in, unless the arm is in its way just then.
   let back = 0
   let leaving: [number, number] | null = null
+  const cell = mobile?.battery
+  let [level, seen] = [cell?.start ?? 1, 0]
+  if (cell) run.battery.push([0, level])
+  const drain = (to: number, rate: number) => {
+    if (!cell || to <= seen) return
+    level = Math.max(0, level - (to - seen) * rate)
+    seen = to
+    run.battery.push([to, level])
+    if (level === 0) run.flat ??= to
+  }
   const visit = (v: number): Visit => {
     if (!run.visits[v]) {
       truck.until(back, 'blocked', 'arm')
       truck.until(back + mobile!.inn, 'working', 'drive')
+      if (cell) {
+        drain(back, cell.stand)
+        drain(back + mobile!.inn, cell.inn)
+      }
       run.visits[v] = { come: back, here: back + mobile!.inn, go: Infinity, gone: Infinity }
     }
     return run.visits[v]
@@ -132,6 +161,17 @@ export function simulate(t: Timing, seconds: number): Run {
     Object.assign(run.visits[v], { go: free, gone: free + out })
     leaving = [free, free + out]
     back = free + out + away
+    if (!cell) return
+    drain(free, cell.stand)
+    drain(free + out, cell.out)
+    drain(back, cell.away)
+    if (level >= cell.low) return
+    // It charges before it comes back, and brings the next parts that much later.
+    const end = back + (cell.full - level) / cell.charge
+    truck.until(end, 'away', 'charging')
+    run.charges.push({ start: back, end })
+    ;[back, seen, level] = [end, end, cell.full]
+    run.battery.push([end, level])
   }
   /** The first moment from `at` on when a movement does not meet the mobile robot on its way. */
   const past = (at: number, act: Marks): number => {
@@ -257,6 +297,7 @@ export function simulate(t: Timing, seconds: number): Run {
   }
   if (machine) box.until(seconds, box.spans.at(-1)?.why === 'opening' ? 'blocked' : 'waiting', box.spans.at(-1)?.why === 'opening' ? 'unload' : 'part')
   if (mobile) truck.until(seconds, 'waiting', 'cell')
+  if (cell) drain(seconds, cell.stand)
   Object.assign(run, { arm: cut(arm.spans, seconds), machine: machine ? cut(box.spans, seconds) : [], mobile: mobile ? cut(truck.spans, seconds) : [] })
   return run
 }
@@ -301,6 +342,37 @@ export function outcomeOf(run: Run): Outcome {
   }
 }
 
+export interface BatteryUse {
+  /** Shares of a full battery. */
+  lowest: number
+  end: number
+  charges: number
+  /** Seconds at the charger within the run. */
+  charging: number
+  flat: number | null
+}
+export function batteryOf(run: Run): BatteryUse | null {
+  if (!run.battery.length) return null
+  const inside = run.battery.filter(([t]) => t <= run.seconds)
+  const end = batteryAt(run, run.seconds)
+  const began = run.charges.filter((c) => c.start < run.seconds)
+  return {
+    lowest: Math.min(end, ...inside.map(([, v]) => v)), end, charges: began.length,
+    charging: began.reduce((sum, c) => sum + Math.min(run.seconds, c.end) - c.start, 0),
+    flat: run.flat !== null && run.flat <= run.seconds ? run.flat : null,
+  }
+}
+export function batteryAt({ battery }: Run, time: number): number {
+  let [low, high] = [0, battery.length - 1]
+  while (low < high) {
+    const mid = (low + high + 1) >> 1
+    if (battery[mid][0] <= time) low = mid
+    else high = mid - 1
+  }
+  const [[t0, a], [t1, b]] = [battery[low], battery[Math.min(battery.length - 1, low + 1)]]
+  return t1 > t0 ? a + (b - a) * Math.min(1, (time - t0) / (t1 - t0)) : a
+}
+
 /** The part of the line that sets the pace. */
 export type Culprit = 'machine' | 'belt' | 'arm' | 'mobile' | 'change'
 export interface Bottleneck {
@@ -325,7 +397,9 @@ const quicker: Record<Culprit, (t: Timing, k: number) => Timing | null> = {
 }
 const TRIAL = 0.9
 /** Parts per hour once the line is going, from a run long enough for the start not to matter. */
-const pace = (t: Timing) => {
+const pace = ({ mobile, ...rest }: Timing) => {
+  // Charging comes a few times a day only, so it would blur the comparison.
+  const t: Timing = { ...rest, mobile: mobile && { ...mobile, battery: undefined } }
   const { cycle } = outcomeOf(simulate(t, 100 * 3600))
   return cycle ? 3600 / cycle : 0
 }

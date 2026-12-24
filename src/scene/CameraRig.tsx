@@ -1,25 +1,39 @@
 import { CameraControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { PerspectiveCamera, Plane, Raycaster, Vector2, Vector3 } from 'three'
+import { NeutralToneMapping, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3 } from 'three'
 import type { Fog } from 'three'
 import { highestPoint } from '../kinematics/fk.ts'
 import { armModel, models } from '../robots/models.ts'
 import { useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
+import type { Look } from '../state/store.ts'
+import type { Cell } from '../cell/file.ts'
+import { eyeOf } from './eye.ts'
+import { cameraMemory } from './memory.ts'
 import { installViewport } from './drag.ts'
 import { motion, reducedMotion } from './motion.ts'
 import { toCell } from '../cell/items.ts'
 import { bounds, fitPlan, lineFoot, pictureShift, usePlan } from './plan.ts'
+import { frozen } from './Showcase.tsx'
 import { GUIDE_LAYER } from './theme.ts'
 
 const FOV = 30
 /** Seen from high up through a long lens, the scene looks almost like the drawing. */
 const TOP_FOV = 7
 const FLIGHT = 0.95 // seconds
+/** Directions of the ready-made views, from the cell to the camera. Exactly from above, the camera would not know where up is. */
+const FROM = { front: [0, 0.28, 1], side: [1, 0.28, 0], top: [0, 1, 0.004] } as const
+/** Radians per second while the camera goes round by itself. */
+const ORBIT = 0.1
+/** The view of the cell behind the start screen, and how far the camera swings to each side of it. */
+const SHOWCASE: View = [5.5, 3.9, 8.2, 0.25, 0.62, -0.1]
+const SWING = 0.32
 
 /** Camera position and look-at point that show the whole cell. Tall screens need more distance. */
-function homeView(width: number, height: number): [number, number, number, number, number, number] {
+type View = [number, number, number, number, number, number]
+function homeView(width: number, height: number, side: Look = 'home'): View {
+  if (side !== 'home') return wayView(width, height, highestPoint(models[useStudio.getState().robotId], models[useStudio.getState().robotId].ready), 0.6, FROM[side])
   const aspect = width / height
   const { items, place, teachOpen, teachTab, route, picking, line } = useCell.getState()
   const b = bounds(items, place)
@@ -39,9 +53,9 @@ function homeView(width: number, height: number): [number, number, number, numbe
 }
 
 /** Fits the cell and the path of the mobile robot between the panels and the timeline. */
-function wayView(width: number, height: number, top: number, around: number): [number, number, number, number, number, number] {
-  const { items, place, route, teachTab } = useCell.getState()
-  const production = teachTab === 'line'
+function wayView(width: number, height: number, top: number, around: number, dir: readonly [number, number, number] = [2.12, 1.9, 2.72]): View {
+  const { items, place, route, teachOpen, teachTab } = useCell.getState()
+  const production = teachOpen && teachTab === 'line'
   const b = bounds(items, place, production ? 0.1 : around, route?.points)
   const corners = [b.x0, b.x1].flatMap((x) => [b.y0, b.y1].map((y) => new Vector3(x, 0, -y)))
   for (const i of items) {
@@ -50,11 +64,11 @@ function wayView(width: number, height: number, top: number, around: number): [n
     for (const [x, y] of ends) corners.push(new Vector3(x, i.z + i.size[2], -y))
   }
   corners.push(new Vector3(place.x, 0.5 + top, -place.y))
-  const free = window.innerWidth > 860 ? [212, 84, width - 352, height - (production ? lineFoot() + 12 : 222)] : [12, 92, width - 12, height - (production ? lineFoot() + 10 : 168)]
+  const free = window.innerWidth > 860 ? [212, 84, width - 352, height - (production ? lineFoot() + 12 : teachOpen ? 222 : 150)] : [12, 92, width - 12, height - (production ? lineFoot() + 10 : 168)]
   const [dx, dy] = pictureShift(width, height)
   const eye = new PerspectiveCamera(FOV, width / height, 0.1, 100)
   const look = new Vector3((b.x0 + b.x1) / 2, 0.3, -(b.y0 + b.y1) / 2)
-  const from = new Vector3(2.12, 1.9, 2.72).normalize()
+  const from = new Vector3(...dir).normalize()
   let far = 8
   for (let n = 0; n < 12; n++) {
     eye.position.copy(look).addScaledVector(from, far)
@@ -79,8 +93,6 @@ interface Shot {
 }
 const target = new Vector3()
 
-/** Remembers where the camera is, and returns a function that puts it back there. Null before there is one. */
-export const cameraMemory: { keep: (() => () => void) | null } = { keep: null }
 
 export function CameraRig() {
   const controls = useRef<CameraControls>(null)
@@ -119,14 +131,64 @@ export function CameraRig() {
         invalidate()
       }
     }
-    return () => void (cameraMemory.keep = null)
-  }, [invalidate])
+    cameraMemory.picture = (w, h) => {
+      const size = gl.domElement
+      const cut = Math.min(size.width / w, size.height / h)
+      // From the side the user looks from, and so that the whole cell fits the part that is cut out.
+      const c = controls.current
+      const { items, place, route, view: now } = useCell.getState()
+      const look = c && now === '3d' ? c.getPosition(new Vector3()).sub(c.getTarget(new Vector3())).normalize() : undefined
+      const lens = (Math.atan(Math.tan((FOV * Math.PI) / 360) * ((h * cut) / size.height)) * 360) / Math.PI
+      const { from, to } = eyeOf({ items, route, robot: { ...place } as Cell['robot'] }, w / h, look, lens)
+      const eye = new PerspectiveCamera(FOV, size.width / size.height, 0.05, 80)
+      eye.position.copy(from)
+      eye.lookAt(to)
+      eye.updateMatrixWorld()
+      // Drawn directly, so the tone has to be set here even where an effect does it otherwise.
+      const tone = gl.toneMapping
+      gl.toneMapping = NeutralToneMapping
+      const fog = scene.fog as Fog | null
+      const haze = fog && [fog.near, fog.far]
+      if (fog) {
+        fog.near = from.distanceTo(to) * 1.15 + 1
+        fog.far = from.distanceTo(to) * 1.3 + 9
+      }
+      gl.render(scene, eye)
+      if (fog && haze) [fog.near, fog.far] = haze
+      const out = Object.assign(document.createElement('canvas'), { width: w, height: h })
+      out.getContext('2d')?.drawImage(size, (size.width - w * cut) / 2, (size.height - h * cut) / 2, w * cut, h * cut, 0, 0, w, h)
+      gl.toneMapping = tone
+      invalidate()
+      return out
+    }
+    return () => {
+      cameraMemory.keep = null
+      cameraMemory.picture = null
+    }
+  }, [invalidate, gl, scene])
 
+  const orbit = useStudio((s) => s.orbit)
+  const swung = useRef(0)
+  const showcase = useStudio((s) => s.showcase)
   // Shifts the picture so the robot sits in the space the panels leave free.
   useEffect(() => {
-    ;(camera as PerspectiveCamera).setViewOffset(width, height, ...pictureShift(width, height), width, height)
+    const [x, y] = orbit ? [0, 0] : showcase ? [-width * 0.17, height * 0.17] : pictureShift(width, height)
+    ;(camera as PerspectiveCamera).setViewOffset(width, height, x, y, width, height)
     invalidate()
-  }, [camera, width, height, invalidate])
+  }, [camera, width, height, orbit, showcase, invalidate])
+
+  // The start screen borrows the camera and gives it back.
+  useEffect(() => {
+    const c = controls.current
+    if (!showcase || !c) return
+    const back = cameraMemory.keep?.()
+    void c.setLookAt(...SHOWCASE, false)
+    const { viewReset } = useStudio.getState()
+    // An opened example has a view of its own, and the camera flies there from here.
+    return () => {
+      if (useStudio.getState().viewReset === viewReset) back?.()
+    }
+  }, [showcase])
 
   useEffect(() => {
     const { robotId, gripper } = useStudio.getState()
@@ -136,8 +198,10 @@ export function CameraRig() {
     if (now === '2d') fitPlan(width, height, items, place, room, route?.points ?? [])
     const c = controls.current
     if (!c || !started) return
-    const [x, y, z, ...look] = homeView(width, height)
-    home.current = new Vector3(x, y, z)
+    const side = useStudio.getState().look
+    const [x, y, z, ...look] = homeView(width, height, side)
+    // A view the user has chosen stays when another robot comes.
+    home.current = side === 'home' ? new Vector3(x, y, z) : null
     if (now === '2d') {
       // Coming back from the plan should show the whole cell as well.
       void c.setLookAt(x, y, z, ...look, false)
@@ -205,6 +269,15 @@ export function CameraRig() {
   useFrame((_, dt) => {
     const cam = camera as PerspectiveCamera
     if (controls.current?.active) motion.active = true
+    if ((orbit || (showcase && !frozen.now)) && controls.current && !reducedMotion()) {
+      const c = controls.current
+      swung.current += Math.min(dt, 0.1)
+      // Round and round for a recording; behind the start screen never so far that the machine hides the arm.
+      if (orbit) c.azimuthAngle += ORBIT * Math.min(dt, 0.1)
+      else void c.rotateTo(Math.atan2(SHOWCASE[0] - SHOWCASE[3], SHOWCASE[2] - SHOWCASE[5]) + SWING * Math.sin(swung.current * 0.16), c.polarAngle, false)
+      motion.active = true
+      invalidate()
+    }
     const f = flight.current
     const goal = view === '2d' ? 1 : 0
     if (f.from && f.t !== goal) {
@@ -235,7 +308,7 @@ export function CameraRig() {
   return (
     <CameraControls
       ref={controls}
-      enabled={!busy && !moving && view === '3d'}
+      enabled={!busy && !moving && view === '3d' && !showcase}
       minDistance={0.9}
       maxDistance={18}
       maxPolarAngle={Math.PI * 0.493}

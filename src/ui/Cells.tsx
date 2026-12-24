@@ -25,7 +25,7 @@ export async function openFile(file: File | undefined): Promise<boolean> {
   }
 }
 
-function exportCell() {
+export function exportCell() {
   const cell = currentCell()
   const url = URL.createObjectURL(new Blob([writeCell(cell)], { type: 'application/json' }))
   const link = Object.assign(document.createElement('a'), { href: url, download: fileName(cell.name) })
