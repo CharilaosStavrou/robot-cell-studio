@@ -1,0 +1,454 @@
+/** The 2D top view: a drawing in SVG, sharp at any zoom, where everything can be edited too. */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import { ROBOT, STAND_RADIUS } from '../cell/check.ts'
+import { rectOf } from '../cell/place.ts'
+import { CNC, TABLE, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
+import type { Item } from '../cell/items.ts'
+import { downReach, outline } from '../cell/reach.ts'
+import { armSolids } from '../collision/arm.ts'
+import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
+import { installViewport, startDrag, startTurn } from '../scene/drag.ts'
+import { MAX_SCALE, MIN_SCALE, bounds, pictureShift, usePlan } from '../scene/plan.ts'
+import { useCell, useProblems } from '../state/cell.ts'
+import { useStudio } from '../state/store.ts'
+
+type Px = [number, number]
+const mm = (m: number) => `${Math.round(m * 1000)}`
+
+export function Plan() {
+  const view = useCell((s) => s.view)
+  const shown = usePlan((s) => s.shown)
+  const svg = useRef<SVGSVGElement>(null)
+  const [size, setSize] = useState<Px>([0, 0])
+  useLayoutEffect(() => {
+    const box = svg.current!.parentElement!
+    const measure = () => setSize([box.clientWidth, box.clientHeight])
+    const watch = new ResizeObserver(measure)
+    watch.observe(box)
+    measure()
+    return () => watch.disconnect()
+  }, [])
+  const active = view === '2d'
+
+  useEffect(() => {
+    if (!active) return
+    return installViewport({
+      toPlane(clientX, clientY) {
+        const r = svg.current!.getBoundingClientRect()
+        const p = usePlan.getState()
+        const [cx, cy] = middle(r.width, r.height)
+        return [p.x + (clientX - r.left - cx) / p.scale, p.y - (clientY - r.top - cy) / p.scale]
+      },
+      pull: () => Math.min(0.08, Math.max(0.006, 9 / usePlan.getState().scale)),
+    })
+  }, [active])
+  usePanAndZoom(svg, active)
+
+  return (
+    <svg
+      ref={svg}
+      className="plan"
+      data-shown={shown}
+      aria-hidden={!shown}
+      role="img"
+      aria-label="Top view of the cell with dimensions in millimetres"
+      onPointerDown={(e) => e.target === e.currentTarget && e.pointerType !== 'touch' && useCell.getState().set({ selected: null })}
+    >
+      {(shown || active) && size[0] > 0 && <Drawing size={size} />}
+    </svg>
+  )
+}
+
+const middle = (width: number, height: number): Px => {
+  const [dx, dy] = pictureShift(width, height)
+  return [width / 2 - dx, height / 2 - dy]
+}
+
+function zoomAt(svg: SVGSVGElement, clientX: number, clientY: number, factor: number) {
+  const r = svg.getBoundingClientRect()
+  const { x, y, scale } = usePlan.getState()
+  const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor))
+  const [cx, cy] = middle(r.width, r.height)
+  const [px, py] = [clientX - r.left - cx, clientY - r.top - cy]
+  // The point under the pointer stays where it is.
+  usePlan.setState({ scale: next, x: x + px / scale - px / next, y: y - py / scale + py / next })
+}
+
+function usePanAndZoom(ref: React.RefObject<SVGSVGElement | null>, active: boolean) {
+  useEffect(() => {
+    const svg = ref.current
+    if (!svg || !active) return
+    const fingers = new Map<number, Px>()
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      zoomAt(svg, e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)))
+    }
+    const down = (e: PointerEvent) => {
+      if (e.defaultPrevented || !svg.contains(e.target as Node)) return // an item took it
+      fingers.set(e.pointerId, [e.clientX, e.clientY])
+      svg.setPointerCapture(e.pointerId)
+    }
+    const move = (e: PointerEvent) => {
+      const before = fingers.get(e.pointerId)
+      if (!before) return
+      const now: Px = [e.clientX, e.clientY]
+      const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1]
+      const share = other ? 0.5 : 1 // with two fingers, the point between them leads
+      const { x, y, scale } = usePlan.getState()
+      usePlan.setState({ x: x - ((now[0] - before[0]) * share) / scale, y: y + ((now[1] - before[1]) * share) / scale })
+      if (other) {
+        const span = (p: Px) => Math.max(20, Math.hypot(p[0] - other[0], p[1] - other[1]))
+        zoomAt(svg, (now[0] + other[0]) / 2, (now[1] + other[1]) / 2, span(now) / span(before))
+      }
+      fingers.set(e.pointerId, now)
+    }
+    const up = (e: PointerEvent) => void fingers.delete(e.pointerId)
+    svg.addEventListener('wheel', wheel, { passive: false })
+    // On the window, so that the items get the press first.
+    window.addEventListener('pointerdown', down)
+    svg.addEventListener('pointermove', move)
+    svg.addEventListener('pointerup', up)
+    svg.addEventListener('pointercancel', up)
+    return () => {
+      svg.removeEventListener('wheel', wheel)
+      window.removeEventListener('pointerdown', down)
+      svg.removeEventListener('pointermove', move)
+      svg.removeEventListener('pointerup', up)
+      svg.removeEventListener('pointercancel', up)
+    }
+  }, [ref, active])
+}
+
+function Drawing({ size }: { size: Px }) {
+  const view = usePlan()
+  const { scale } = view
+  const { items, place, selected, guides, moving } = useCell()
+  const { bad, links } = useProblems()
+  const reach = useStudio((s) => armModel(s.robotId, s.gripper).reach.radius)
+  const [cx, cy] = middle(...size)
+  const px = (x: number, y: number): Px => [cx + (x - view.x) * scale, cy - (y - view.y) * scale]
+  const sorted = [...items].sort((a, b) => a.z - b.z)
+  const chosen = items.find((i) => i.id === selected)
+  const all = bounds(items, place, STAND_RADIUS)
+  const [left, top] = px(all.x0, all.y1)
+  const [right, bottom] = px(all.x1, all.y0)
+  return (
+    <>
+      <Grid size={size} origin={px(0, 0)} scale={scale} />
+      <circle className="plan-reach-area" cx={px(place.x, place.y)[0]} cy={px(place.x, place.y)[1]} r={reach * scale} />
+      {sorted.map((item) => (
+        <g
+          key={item.id}
+          className="plan-item"
+          data-bad={bad.has(item.id)}
+          data-selected={item.id === selected}
+          transform={`translate(${px(item.x, item.y).join()}) rotate(${-item.turn})`}
+          onPointerDown={(e) => press(e, item.id)}
+        >
+          <Symbol item={item} k={scale} />
+        </g>
+      ))}
+      <Arm at={px(place.x, place.y)} scale={scale} standBad={bad.has(ROBOT)} links={links} />
+      {sorted.map((item) => {
+        const [lx, ly] = px(item.x, item.y)
+        if (item.kind === 'fence' || item.kind === 'box') return null
+        const name = itemName(item)
+        const { half } = rectOf(item)
+        const [w, h] = [half[0] * 2 * scale, half[1] * 2 * scale]
+        const length = name.length * 6.8
+        // Along the longer side when the name is wider than the object.
+        const upright = w < length && h > w
+        return (upright ? h : w) > length * 0.9 ? (
+          <text key={item.id} className="plan-name" transform={`translate(${lx},${ly})${upright ? ' rotate(-90)' : ''}`} y={4}>
+            {name}
+          </text>
+        ) : null
+      })}
+      <ReachCircles at={px(place.x, place.y)} scale={scale} level={chosen ? topOf(chosen) : 0.75} />
+      {guides.map((g) => {
+        const [a, b] = g.axis === 'x' ? [px(g.at, g.from), px(g.at, g.to)] : [px(g.from, g.at), px(g.to, g.at)]
+        const pad = 14
+        return g.axis === 'x' ? (
+          <line key="x" className="plan-guide" x1={a[0]} y1={a[1] + pad} x2={b[0]} y2={b[1] - pad} />
+        ) : (
+          <line key="y" className="plan-guide" x1={a[0] - pad} y1={a[1]} x2={b[0] + pad} y2={b[1]} />
+        )
+      })}
+      {items.length > 0 && (
+        <g className="plan-dims">
+          <Dim a={[left, bottom]} b={[right, bottom]} side={48} text={mm(all.x1 - all.x0)} />
+          <Dim a={[left, top]} b={[left, bottom]} side={48} text={mm(all.y1 - all.y0)} />
+        </g>
+      )}
+      {chosen && <Selected item={chosen} px={px} scale={scale} busy={moving !== null} />}
+      {selected === ROBOT && <TurnKnob id={ROBOT} at={px(place.x, place.y)} turn={place.turn} radius={STAND_RADIUS * scale + 30} />}
+    </>
+  )
+}
+
+const topOf = (item: Item) => {
+  const s = surfaces(item)[0]
+  return s ? item.z + s.z : 0.75
+}
+
+const press = (e: ReactPointerEvent, id: string) => {
+  if (e.button !== 0) return
+  const { selected, set } = useCell.getState()
+  // A finger selects first and moves second, so the plan can be shifted anywhere.
+  if (e.pointerType === 'touch' && selected !== id) return set({ selected: id })
+  e.preventDefault()
+  startDrag(id, e.nativeEvent)
+}
+
+function Grid({ size: [w, h], origin, scale }: { size: Px; origin: Px; scale: number }) {
+  const lines = (step: number) => {
+    const s = step * scale
+    if (s < 9) return ''
+    const d: string[] = []
+    for (let x = ((origin[0] % s) + s) % s; x < w; x += s) d.push(`M${x.toFixed(1)} 0V${h}`)
+    for (let y = ((origin[1] % s) + s) % s; y < h; y += s) d.push(`M0 ${y.toFixed(1)}H${w}`)
+    return d.join('')
+  }
+  return (
+    <g className="plan-grid">
+      <path d={lines(0.1)} opacity={0.4} />
+      <path d={lines(0.5)} />
+      <path d={lines(1)} className="plan-metre" />
+    </g>
+  )
+}
+
+function ReachCircles({ at, scale, level }: { at: Px; scale: number; level: number }) {
+  const { robotId, gripper } = useStudio()
+  const most = armModel(robotId, gripper).reach.radius
+  const [down, setDown] = useState<number | null>(null)
+  // Finding the inner circle takes a moment, so the drawing does not wait for it.
+  useEffect(() => {
+    const later = setTimeout(() => setDown(downReach(robotId, gripper, level)), 60)
+    return () => clearTimeout(later)
+  }, [robotId, gripper, level])
+  const label = (r: number, text: string) => (
+    <text className="plan-reach-name" x={at[0]} y={at[1] - r * scale - 6}>
+      {text}
+    </text>
+  )
+  return (
+    <g className="plan-reach" pointerEvents="none">
+      <circle cx={at[0]} cy={at[1]} r={most * scale} />
+      {label(most, `Farthest reach ${mm(most)}`)}
+      {down !== null && (
+        <>
+          <circle className="plan-reach-down" cx={at[0]} cy={at[1]} r={down * scale} />
+          {label(down, `Tool pointing down, ${mm(level)} high: ${mm(down)}`)}
+        </>
+      )}
+    </g>
+  )
+}
+
+/** One item, drawn around its centre with `k` pixels to the metre. */
+function Symbol({ item, k }: { item: Item; k: number }) {
+  const { kind } = item
+  const [w, d] = [item.size[0] * k, item.size[1] * k]
+  const body = (r = 1) => <rect className="plan-body" x={-w / 2} y={-d / 2} width={w} height={d} rx={r} />
+  const lines = (d_: string) => <path className="plan-line" d={d_} />
+  if (kind === 'table') {
+    const l = TABLE.leg * k
+    return (
+      <>
+        {body(2)}
+        {[-1, 1].flatMap((sx) =>
+          [-1, 1].map((sy) => (
+            <rect key={`${sx}${sy}`} className="plan-hidden" x={sx * (w / 2 - l / 2) - l / 2} y={sy * (d / 2 - l / 2) - l / 2} width={l} height={l} />
+          )),
+        )}
+      </>
+    )
+  }
+  if (kind === 'conveyor') {
+    const rail = 0.025 * k
+    const n = Math.max(2, Math.round(item.size[0] / 0.4))
+    const a = Math.min(d * 0.16, 9)
+    const arrows = Array.from({ length: n }, (_, i) => -w / 2 + (w * (i + 0.5)) / n)
+    return (
+      <>
+        {body()}
+        {lines(`M${-w / 2} ${-d / 2 + rail}H${w / 2}M${-w / 2} ${d / 2 - rail}H${w / 2}`)}
+        <path className="plan-arrow" d={arrows.map((x) => `M${x - a / 2} ${-a}L${x + a / 2} 0L${x - a / 2} ${a}`).join('')} />
+      </>
+    )
+  }
+  if (kind === 'pallet') {
+    const boards = [0.145, 0.1, 0.145, 0.1, 0.145]
+    const gap = (item.size[1] - boards.reduce((a, b) => a + b)) / 4
+    let y = -item.size[1] / 2
+    const d_ = boards.map((b, i) => {
+      const [y0, y1] = [y, y + b]
+      y += b + gap
+      return `${i ? `M${-w / 2} ${y0 * k}H${w / 2}` : ''}${i < 4 ? `M${-w / 2} ${y1 * k}H${w / 2}` : ''}`
+    })
+    return (
+      <>
+        {body()}
+        {lines(d_.join(''))}
+      </>
+    )
+  }
+  if (kind === 'box') {
+    const t = Math.min(0.05 * k, d * 0.3) / 2
+    return (
+      <>
+        {body()}
+        {lines(`M${-w / 2} ${-t}H${w / 2}M${-w / 2} ${t}H${w / 2}`)}
+      </>
+    )
+  }
+  if (kind === 'fence') {
+    const p = Math.max(d, 5)
+    return (
+      <>
+        <rect className="plan-touch" x={-w / 2} y={-12} width={w} height={24} />
+        <line className="plan-fence" x1={-w / 2} x2={w / 2} y1={0} y2={0} />
+        {[-1, 1].map((s) => (
+          <rect key={s} className="plan-post" x={s * (w / 2 - p / 2) - p / 2} y={-p / 2} width={p} height={p} />
+        ))}
+      </>
+    )
+  }
+  if (kind === 'cnc') {
+    const [s] = surfaces(item)
+    const x0 = -w / 2 + CNC.wall * k
+    const x1 = w / 2 - CNC.column * k
+    return (
+      <>
+        {body(3)}
+        <rect className="plan-hollow" x={x0} y={-d / 2 + CNC.back * k} width={2 * s.half[0] * k} height={2 * s.half[1] * k} />
+        <path className="plan-door" d={`M${x0} ${d / 2}H${x1}`} />
+      </>
+    )
+  }
+  const a = d * 0.13
+  return (
+    <>
+      {body(d * 0.09)}
+      <path className="plan-arrow" d={`M${w * 0.36 - a} ${-a}L${w * 0.36} 0L${w * 0.36 - a} ${a}`} />
+    </>
+  )
+}
+
+/** The robot from above: its stand, and the outline of every link in its present pose. */
+function Arm({ at, scale, standBad, links }: { at: Px; scale: number; standBad: boolean; links: Set<number> }) {
+  const { robotId, goal, gripper, closed } = useStudio()
+  const place = useCell((s) => s.place)
+  const chosen = useCell((s) => s.selected === ROBOT)
+  const pieces = useMemo(() => {
+    const model = models[robotId]
+    const arm = armSolids(model, goal, gripper ? (closed ? GRIPPER_CLOSED : 0) : null)
+    const all = [
+      ...arm.links.flatMap((ps, link) => ps.map((p) => ({ p, link }))),
+      ...arm.gripper.map((p) => ({ p, link: model.links.length })),
+    ]
+    return all
+      .sort((a, b) => a.p.center[2] - b.p.center[2])
+      .map(({ p, link }) => ({ link, shape: outline(p.points.map((q) => [q[0], q[1]] as const)) }))
+  }, [robotId, goal, gripper, closed])
+  const turned = { x: 0, y: 0, turn: place.turn }
+  return (
+    <g transform={`translate(${at.join()})`} onPointerDown={(e) => press(e, ROBOT)} className="plan-robot" data-selected={chosen}>
+      <circle className="plan-stand" data-bad={standBad} r={STAND_RADIUS * scale} />
+      {pieces.map(({ link, shape }, i) => (
+        <polygon
+          key={i}
+          className="plan-link"
+          data-bad={links.has(link)}
+          points={shape
+            .map(([x, y]) => {
+              const [u, v] = toCell(turned, x, y)
+              return `${(u * scale).toFixed(1)},${(-v * scale).toFixed(1)}`
+            })
+            .join(' ')}
+        />
+      ))}
+      <path className="plan-centre" d="M-7 0H7M0 -7V7" />
+    </g>
+  )
+}
+
+/** A dimension line beside the line from a to b, on its right-hand side. */
+function Dim({ a, b, side, text }: { a: Px; b: Px; side: number; text: string }): ReactNode {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1])
+  if (length < 4) return null
+  const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length]
+  const [nx, ny] = [-uy, ux]
+  const [p, q] = [a, b].map(([x, y]): Px => [x + nx * side, y + ny * side])
+  const mark = ([x, y]: Px) => `M${x - (ux + nx) * 4} ${y - (uy + ny) * 4}L${x + (ux + nx) * 4} ${y + (uy + ny) * 4}`
+  let angle = (Math.atan2(uy, ux) * 180) / Math.PI
+  if (angle > 89.9) angle -= 180
+  if (angle <= -90.1) angle += 180
+  return (
+    <g className="plan-dim">
+      <path
+        d={
+          [a, b].map(([x, y]) => `M${x + nx * 6} ${y + ny * 6}L${x + nx * (side + 5)} ${y + ny * (side + 5)}`).join('') +
+          `M${p.join(' ')}L${q.join(' ')}`
+        }
+      />
+      <path className="plan-tick" d={mark(p) + mark(q)} />
+      <text transform={`translate(${(p[0] + q[0]) / 2},${(p[1] + q[1]) / 2}) rotate(${angle})`} y={4}>
+        {text}
+      </text>
+    </g>
+  )
+}
+
+function Selected({ item, px, scale, busy }: { item: Item; px: (x: number, y: number) => Px; scale: number; busy: boolean }) {
+  const place = useCell((s) => s.place)
+  const [w, d] = [item.size[0] / 2, item.size[1] / 2]
+  const corner = (x: number, y: number) => px(...toCell(item, x, y))
+  const base = px(place.x, place.y)
+  const at = px(item.x, item.y)
+  const away = Math.hypot(item.x - place.x, item.y - place.y)
+  const half: Px = [(at[0] + base[0]) / 2, (at[1] + base[1]) / 2]
+  return (
+    <g className="plan-selection" pointerEvents="none">
+      {away * scale > 90 && (
+        <>
+          <line className="plan-away" x1={base[0]} y1={base[1]} x2={at[0]} y2={at[1]} />
+          <text x={half[0]} y={half[1] + 4}>
+            {mm(away)}
+          </text>
+        </>
+      )}
+      <polygon points={[corner(-w, -d), corner(w, -d), corner(w, d), corner(-w, d)].map((p) => p.join()).join(' ')} />
+      {/* On the side away from the robot, where there is more room. */}
+      {toItem(item, place.x, place.y)[1] < 0 ? (
+        <Dim a={corner(w, d)} b={corner(-w, d)} side={24} text={mm(item.size[0])} />
+      ) : (
+        <Dim a={corner(-w, -d)} b={corner(w, -d)} side={24} text={mm(item.size[0])} />
+      )}
+      <Dim a={corner(-w, d)} b={corner(-w, -d)} side={24} text={mm(item.size[1])} />
+      {!busy && <TurnKnob id={item.id} at={at} turn={item.turn} radius={w * scale + 30} />}
+    </g>
+  )
+}
+
+function TurnKnob({ id, at, turn, radius }: { id: string; at: Px; turn: number; radius: number }) {
+  return (
+    <g
+      transform={`translate(${at.join()}) rotate(${-turn})`}
+      className="plan-knob"
+      pointerEvents="auto"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        startTurn(id, e.nativeEvent)
+      }}
+    >
+      <line x1={radius - 24} x2={radius - 8} />
+      <circle cx={radius} r={20} className="plan-touch" />
+      <circle cx={radius} r={8} />
+    </g>
+  )
+}

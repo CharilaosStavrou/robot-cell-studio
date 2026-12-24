@@ -2,14 +2,19 @@ import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { toDeg, toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
-import { catalog } from '../robots/catalog.ts'
+import { catalog, gripperSpecs } from '../robots/catalog.ts'
 import { models } from '../robots/models.ts'
+import { useCell } from '../state/cell.ts'
 import { limitedJoints, useStudio } from '../state/store.ts'
 import { Specs } from './SpecCard.tsx'
 import { Dock } from './Dock.tsx'
+import { Inspector } from './Inspector.tsx'
+import { NumberField } from './NumberField.tsx'
+import { Palette } from './Palette.tsx'
 
-type Tab = 'robot' | 'tool' | 'joints'
+type Tab = 'add' | 'robot' | 'tool' | 'joints'
 const tabs: { id: Tab; label: string }[] = [
+  { id: 'add', label: 'Add' },
   { id: 'robot', label: 'Robot' },
   { id: 'tool', label: 'Tool' },
   { id: 'joints', label: 'Joints' },
@@ -19,15 +24,30 @@ const tabs: { id: Tab; label: string }[] = [
 export function ControlPanel() {
   const [tab, setTab] = useState<Tab>('robot')
   const started = useStudio((s) => s.started)
+  const selected = useCell((s) => s.selected)
+  // The selected object takes over the panel. On a phone, a tab brings the rest back.
+  const [covered, setCovered] = useState(false)
+  useEffect(() => setCovered(selected !== null), [selected])
   return (
-    <aside className="panel" data-tab={tab} aria-label="Controls" inert={!started}>
+    <aside className="panel" data-tab={covered ? 'item' : tab} aria-label="Controls" inert={!started}>
       <div className="tabs" role="group" aria-label="Controls to show">
         {tabs.map((t) => (
-          <button key={t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
+          <button
+            key={t.id}
+            aria-pressed={!covered && tab === t.id}
+            onClick={() => {
+              setTab(t.id)
+              setCovered(false)
+            }}
+          >
             {t.label}
           </button>
         ))}
       </div>
+      <Inspector />
+      <section className="section section-add">
+        <Palette />
+      </section>
       <RobotSection />
       <ToolSection />
       <JointSection />
@@ -47,7 +67,8 @@ function RobotSection() {
 }
 
 function ToolSection() {
-  const { gizmo, set, lockAngle, setLockAngle, pointDown, target } = useStudio()
+  const { gizmo, set, lockAngle, setLockAngle, pointDown, target, moveTool } = useStudio()
+  const { gripper, setGripper, closed, setClosed } = useStudio()
   return (
     <section className="section section-tool">
       <div className="section-head">
@@ -63,10 +84,23 @@ function ToolSection() {
       </div>
       <div className="fields">
         {(['X', 'Y', 'Z'] as const).map((name, i) => (
-          <PositionField key={name} name={name} axis={i} value={target.pos[i]} />
+          <NumberField
+            key={name}
+            label={name}
+            name={`${name} position of the tool in millimetres`}
+            className={`field-${name.toLowerCase()}`}
+            value={Math.round(target.pos[i] * 1000)}
+            min={-5000}
+            max={5000}
+            onChange={(v) => {
+              const pos = [...useStudio.getState().target.pos] as Vec3
+              pos[i] = v / 1000
+              moveTool(pos)
+            }}
+          />
         ))}
       </div>
-      <p className="note-small">Millimetres from the centre of the robot base.</p>
+      <p className="note-small">Millimetres from the centre of the robot base to {gripper ? 'the point between the fingers' : 'the flange'}.</p>
       <div className="row">
         <label className="switch">
           <input type="checkbox" checked={lockAngle} onChange={(e) => setLockAngle(e.target.checked)} />
@@ -76,47 +110,32 @@ function ToolSection() {
           Point down
         </button>
       </div>
+      <div className="row">
+        <label className="switch">
+          <input type="checkbox" checked={gripper} onChange={(e) => setGripper(e.target.checked)} />
+          <span>Gripper 2F-85</span>
+        </label>
+        {gripper && (
+          <div className="segmented" role="group" aria-label="Gripper fingers">
+            <button aria-pressed={!closed} onClick={() => setClosed(false)}>
+              Open
+            </button>
+            <button aria-pressed={closed} onClick={() => setClosed(true)}>
+              Close
+            </button>
+          </div>
+        )}
+      </div>
+      {gripper && (
+        <p className="note-small">
+          Robotiq, opens {gripperSpecs.stroke.value} mm, carries {gripperSpecs.payload.value} kg, weighs{' '}
+          {gripperSpecs.weight.value} kg.{' '}
+          <a href={gripperSpecs.stroke.source} target="_blank" rel="noreferrer">
+            Source
+          </a>
+        </p>
+      )}
     </section>
-  )
-}
-
-function PositionField({ name, axis, value }: { name: string; axis: number; value: number }) {
-  const shown = String(Math.round(value * 1000))
-  const [draft, setDraft] = useState<string | null>(null)
-  useEffect(() => setDraft(null), [shown])
-
-  const move = (mm: number) => {
-    const { target, moveTool } = useStudio.getState()
-    const pos = [...target.pos] as Vec3
-    pos[axis] = mm / 1000
-    moveTool(pos)
-  }
-  const commit = () => {
-    const mm = draft === null ? NaN : Number(draft.replace(',', '.'))
-    if (draft !== null && draft.trim() !== '' && Number.isFinite(mm)) move(Math.max(-5000, Math.min(5000, mm)))
-    setDraft(null)
-  }
-  return (
-    <label className={`field field-${name.toLowerCase()}`}>
-      <span>{name}</span>
-      <input
-        inputMode="numeric"
-        aria-label={`${name} position in millimetres`}
-        value={draft ?? shown}
-        onFocus={(e) => e.target.select()}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit()
-          if (e.key === 'Escape') setDraft(null)
-          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-            e.preventDefault()
-            const step = (e.shiftKey ? 1 : 10) * (e.key === 'ArrowUp' ? 1 : -1)
-            move(Number(shown) + step)
-          }
-        }}
-      />
-    </label>
   )
 }
 
@@ -124,6 +143,8 @@ function JointSection() {
   const { robotId, goal, setJoint, resetPose, set } = useStudio()
   const model = models[robotId]
   const limited = limitedJoints({ robotId, goal })
+  const notes = catalog[robotId].jointNotes ?? {}
+  const [open, setOpen] = useState<number | null>(null)
   return (
     <section className="section section-joints">
       <div className="section-head">
@@ -149,6 +170,16 @@ function JointSection() {
                 <span className="joint-index">{i + 1}</span>
                 <span>{label}</span>
                 {limited.includes(i) && <em>At limit</em>}
+                {notes[i] && (
+                  <button
+                    className="info"
+                    aria-expanded={open === i}
+                    aria-label={`About the limit of ${label}`}
+                    onClick={() => setOpen(open === i ? null : i)}
+                  >
+                    i
+                  </button>
+                )}
                 <output>{Math.round(value) || 0}°</output>
               </div>
               <input
@@ -171,6 +202,7 @@ function JointSection() {
                   setJoint(i, toRad(value + way * (e.shiftKey ? 10 : 1)))
                 }}
               />
+              {notes[i] && (open === i || limited.includes(i)) && <p className="note-small joint-note">{notes[i]}</p>}
             </li>
           )
         })}

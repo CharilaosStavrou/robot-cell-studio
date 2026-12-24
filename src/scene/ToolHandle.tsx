@@ -7,8 +7,10 @@ import type { Group, PerspectiveCamera } from 'three'
 import { toolPose } from '../kinematics/fk.ts'
 import { quatFromAxisAngle, quatMul } from '../kinematics/math.ts'
 import type { Quat, Vec3 } from '../kinematics/math.ts'
-import { models } from '../robots/models.ts'
-import { STAND_HEIGHT, useStudio } from '../state/store.ts'
+import { armModel } from '../robots/models.ts'
+import { useCell } from '../state/cell.ts'
+import { useStudio } from '../state/store.ts'
+import { baseToWorld, dirToWorld, worldToBase } from './frames.ts'
 import { motion } from './motion.ts'
 import { GUIDE_LAYER, colors } from './theme.ts'
 
@@ -18,10 +20,6 @@ const AXES: { dir: Vec3; color: string; turn: [number, number, number] }[] = [
   { dir: [0, 1, 0], color: colors.y, turn: [0, 0, 0] },
   { dir: [0, 0, 1], color: colors.z, turn: [Math.PI / 2, 0, 0] },
 ]
-/** Robot base frame (Z up) to world (Y up), and back. */
-const toWorld = (p: Vec3) => new Vector3(p[0], p[2] + STAND_HEIGHT, -p[1])
-const dirToWorld = (p: Vec3) => new Vector3(p[0], p[2], -p[1])
-const toBase = (v: Vector3): Vec3 => [v.x, -v.z, v.y - STAND_HEIGHT]
 
 /**
  * The handle on the tool. The ball moves freely in the plane of the screen, the arrows
@@ -53,22 +51,23 @@ export function ToolHandle() {
     // While held, or when the target is out of reach, the handle shows the request.
     // Otherwise it rides on the arm.
     const onTarget = now.dragging || now.status === 'out-of-reach' || now.status === 'angle-locked'
-    const pos = onTarget ? now.target.pos : toolPose(models[now.robotId], motion.q).pos
+    const pos = onTarget ? now.target.pos : toolPose(armModel(now.robotId, now.gripper), motion.q).pos
     root.current.position.set(...pos)
     const cam = camera as PerspectiveCamera
-    const distance = cam.position.distanceTo(toWorld(pos))
+    const distance = cam.position.distanceTo(baseToWorld(pos, useCell.getState().place))
     root.current.scale.setScalar(distance * Math.tan((cam.fov * Math.PI) / 360))
   }, -1)
 
   const grab = useCallback(
     (part: Part) => (e: ThreeEvent<PointerEvent>) => {
-      if (e.button !== 0) return
+      if (e.button !== 0 || useCell.getState().view === '2d') return
       e.stopPropagation()
       const store = useStudio.getState()
       const { pos, quat } = store.target
-      const origin = toWorld(pos)
+      const { place } = useCell.getState()
+      const origin = baseToWorld(pos, place)
       const turning = store.gizmo === 'rotate' && part !== 'ball'
-      const axis = part === 'ball' ? null : dirToWorld(AXES[part].dir)
+      const axis = part === 'ball' ? null : dirToWorld(AXES[part].dir, place)
       const view = camera.getWorldDirection(new Vector3())
       // The plane the pointer moves in: the screen, the ring, or the one that holds the arrow.
       const normal =
@@ -98,7 +97,7 @@ export function ToolHandle() {
         } else {
           const delta = p.sub(first)
           if (axis) delta.copy(axis.clone().multiplyScalar(delta.dot(axis)))
-          request.current = { pos: toBase(origin.clone().add(delta)) }
+          request.current = { pos: worldToBase(origin.clone().add(delta), place) }
         }
         motion.active = true
         invalidate()
@@ -209,7 +208,7 @@ function TargetLine({ scaleOf }: { scaleOf: RefObject<Group | null> }) {
     if (!ref.current || !scaleOf.current || motion.q.length === 0) return
     const s = useStudio.getState()
     line.from.set(...s.target.pos)
-    line.to.set(...toolPose(models[s.robotId], motion.q).pos).sub(line.from)
+    line.to.set(...toolPose(armModel(s.robotId, s.gripper), motion.q).pos).sub(line.from)
     const length = line.to.length() / scaleOf.current.scale.x
     ref.current.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), line.to.normalize())
     const dots = ref.current.children

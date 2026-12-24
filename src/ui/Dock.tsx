@@ -11,7 +11,7 @@ export function Dock() {
       {robotIds.map((id) => (
         <button key={id} className="dock-item" aria-pressed={id === current} onClick={() => void selectRobot(id)}>
           <img src={`/thumbs/${id}.webp`} alt="" width="160" height="160" />
-          <span>{catalog[id].name}</span>
+          <span>{catalog[id].short ?? catalog[id].name}</span>
         </button>
       ))}
       <button className="dock-more" onClick={() => set({ dialog: 'gallery' })}>

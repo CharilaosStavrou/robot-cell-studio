@@ -1,0 +1,119 @@
+/** Cells as JSON: what gets saved in the browser and what "Export" writes. */
+import { clamp } from '../kinematics/math.ts'
+import { models, robotIds } from '../robots/models.ts'
+import type { RobotId } from '../robots/models.ts'
+import type { ArmState, Place } from './check.ts'
+import { kindIds, kinds, nextId, wrapTurn } from './items.ts'
+import type { Item, Kind } from './items.ts'
+import { FLOOR } from './place.ts'
+
+export interface Cell {
+  name: string
+  robot: ArmState & Place
+  items: Item[]
+}
+
+const FORMAT = 'robot-cell-studio'
+const VERSION = 1
+const MAX_ITEMS = 300
+export const MAX_FILE = 2_000_000
+
+/** Lengths are metres and `turn` is degrees; joint angles are radians. */
+export const writeCell = (cell: Cell) => JSON.stringify({ format: FORMAT, version: VERSION, ...cell }, null, 2)
+
+export type ReadResult = { ok: true; cell: Cell } | { ok: false; message: string }
+
+/** Thrown inside the reader only; its text is meant for the user. */
+class Problem extends Error {}
+
+type Fields = Record<string, unknown>
+const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+function numberIn(v: unknown, low: number, high: number, what: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Problem(`${what} is missing or is not a number.`)
+  if (v < low || v > high) throw new Problem(`${what} is ${v}, but it must be between ${low} and ${high}.`)
+  return v
+}
+
+function readRobot(v: unknown): Cell['robot'] {
+  if (!isFields(v)) throw new Problem('The robot is missing.')
+  if (!robotIds.includes(v.model as RobotId)) {
+    throw new Problem(`It uses a robot this app does not have: "${String(v.model).slice(0, 40)}".`)
+  }
+  const model = v.model as RobotId
+  const { joints } = models[model]
+  if (!Array.isArray(v.joints) || v.joints.length !== joints.length) {
+    throw new Problem(`The robot needs ${joints.length} joint angles.`)
+  }
+  return {
+    model,
+    gripper: v.gripper !== false,
+    closed: v.closed === true,
+    joints: v.joints.map((q, i) => clamp(numberIn(q, -100, 100, `Joint ${i + 1}`), joints[i].min, joints[i].max)),
+    x: numberIn(v.x, -FLOOR, FLOOR, 'The robot position X'),
+    y: numberIn(v.y, -FLOOR, FLOOR, 'The robot position Y'),
+    turn: wrapTurn(numberIn(v.turn, -3600, 3600, 'The robot rotation')),
+  }
+}
+
+function readItem(v: unknown, n: number, before: Item[]): Item {
+  const at = `Object ${n + 1}`
+  if (!isFields(v)) throw new Problem(`${at} is not readable.`)
+  if (!kindIds.includes(v.kind as Kind)) {
+    throw new Problem(`${at} is of a type this app does not know: "${String(v.kind).slice(0, 40)}".`)
+  }
+  const kind = v.kind as Kind
+  const { range, size, label } = kinds[kind]
+  const what = `${at} (${label.toLowerCase()})`
+  if (range && (!Array.isArray(v.size) || v.size.length !== 3)) throw new Problem(`${what} needs a width, depth and height.`)
+  const own = typeof v.id === 'string' && new RegExp(`^${kind}-[1-9]\\d{0,4}$`).test(v.id) && !before.some((i) => i.id === v.id)
+  return {
+    id: own ? (v.id as string) : nextId(kind, before),
+    kind,
+    x: numberIn(v.x, -FLOOR, FLOOR, `${what}: position X`),
+    y: numberIn(v.y, -FLOOR, FLOOR, `${what}: position Y`),
+    z: numberIn(v.z ?? 0, 0, 10, `${what}: height above the floor`),
+    turn: wrapTurn(numberIn(v.turn, -3600, 3600, `${what}: rotation`)),
+    size: range
+      ? ((v.size as unknown[]).map((s, k) =>
+          numberIn(s, range[0][k], range[1][k], `${what}: ${['width', 'depth', 'height'][k]}`),
+        ) as Item['size'])
+      : [...size],
+  }
+}
+
+/** Reads a cell. It never throws: a bad file gives a message for the user instead. */
+export function readCell(text: string): ReadResult {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return { ok: false, message: 'This file is not valid JSON. It may be damaged or only partly downloaded.' }
+  }
+  try {
+    if (!isFields(data) || data.format !== FORMAT) {
+      throw new Problem('This is not a cell file from Robot Cell Studio.')
+    }
+    if (typeof data.version !== 'number') throw new Problem('The file does not say which version it is.')
+    if (data.version > VERSION) throw new Problem('This file comes from a newer version of the app.')
+    if (!Array.isArray(data.items)) throw new Problem('The list of objects is missing.')
+    if (data.items.length > MAX_ITEMS) throw new Problem(`It has more than ${MAX_ITEMS} objects.`)
+    const items: Item[] = []
+    data.items.forEach((v, n) => items.push(readItem(v, n, items)))
+    return {
+      ok: true,
+      cell: {
+        name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 60) : 'My cell',
+        robot: readRobot(data.robot),
+        items,
+      },
+    }
+  } catch (e) {
+    if (e instanceof Problem) return { ok: false, message: e.message }
+    throw e
+  }
+}
+
+export const fileName = (name: string) =>
+  `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'cell'}.json`
+

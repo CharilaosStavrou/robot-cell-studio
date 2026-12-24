@@ -1,19 +1,19 @@
 import { create } from 'zustand'
-import { lowestPoint, toolPose } from '../kinematics/fk.ts'
+import { toolPose } from '../kinematics/fk.ts'
 import type { Pose } from '../kinematics/fk.ts'
-import { jointsAtLimit, solveTarget } from '../kinematics/ik.ts'
+import { jointsAtLimit, solveAnyPosture, solveTarget } from '../kinematics/ik.ts'
 import type { ReachStatus } from '../kinematics/ik.ts'
 import { aimDown, clamp } from '../kinematics/math.ts'
 import type { Quat, Vec3 } from '../kinematics/math.ts'
-import { loadRobot } from '../robots/load.ts'
-import { models, robotIds } from '../robots/models.ts'
+import { STAND_HEIGHT } from '../cell/check.ts'
+import { loadRobot, loadedRobot } from '../robots/load.ts'
+import { armModel, models, robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
 import type { QualityChoice, QualityLevel } from './quality.ts'
 
-/** Height of the steel stand the robot is bolted to, in metres. */
-export const STAND_HEIGHT = 0.5
+export { STAND_HEIGHT }
 
-export type Dialog = null | 'gallery' | 'credits'
+export type Dialog = null | 'gallery' | 'credits' | 'cells'
 
 interface Studio {
   robotId: RobotId
@@ -30,7 +30,12 @@ interface Studio {
   status: ReachStatus
   gap: number
   tilt: number
-  touchesFloor: boolean
+  /** True when the last move had to swing the arm into another posture. */
+  postureChanged: boolean
+
+  /** Is the gripper on the arm, and are its fingers closed? */
+  gripper: boolean
+  closed: boolean
 
   lockAngle: boolean
   gizmo: 'move' | 'rotate'
@@ -44,8 +49,14 @@ interface Studio {
 
   quality: QualityChoice
   autoLevel: QualityLevel
+  showFps: boolean
 
-  selectRobot: (id: RobotId) => Promise<void>
+  /** Loads a robot and shows it, in its start pose unless one is given. */
+  selectRobot: (id: RobotId, joints?: number[]) => Promise<void>
+  /** Sets the arm exactly, as undo and opening a cell need it. */
+  setArm: (joints: number[], gripper: boolean, closed: boolean) => void
+  setGripper: (on: boolean) => void
+  setClosed: (on: boolean) => void
   moveTool: (pos: Vec3, quat?: Quat) => void
   setJoint: (index: number, angle: number) => void
   resetPose: () => void
@@ -54,18 +65,22 @@ interface Studio {
   pointDown: () => void
   setLockAngle: (on: boolean) => void
   set: (patch: Partial<Pick<Studio,
-    'gizmo' | 'showReach' | 'dragging' | 'activeJoint' | 'dialog' | 'autoLevel' | 'hint'>>) => void
+    'gizmo' | 'showReach' | 'dragging' | 'activeJoint' | 'dialog' | 'autoLevel' | 'hint'
+  >>) => void
+  /** Finds another posture that holds the tool angle, when there is one. */
+  straighten: () => boolean
   setQuality: (q: QualityChoice) => void
+  setShowFps: (on: boolean) => void
   resetView: () => void
 }
 
-const poseState = (id: RobotId, goal: number[]) => ({
+const poseState = (id: RobotId, gripper: boolean, goal: number[]) => ({
   goal,
-  target: toolPose(models[id], goal),
+  target: toolPose(armModel(id, gripper), goal),
   status: 'ok' as ReachStatus,
   gap: 0,
   tilt: 0,
-  touchesFloor: lowestPoint(models[id], goal) < -STAND_HEIGHT,
+  postureChanged: false,
 })
 
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
@@ -74,11 +89,19 @@ const asQuality = (v: string | null) =>
   ['auto', 'low', 'medium', 'high'].includes(v ?? '') ? (v as QualityChoice) : null
 
 const QUALITY_KEY = 'rcs-quality'
-const storedQuality = () => {
+const FPS_KEY = 'rcs-fps'
+const stored = (key: string) => {
   try {
-    return localStorage.getItem(QUALITY_KEY)
+    return localStorage.getItem(key)
   } catch {
     return null // storage can be blocked
+  }
+}
+const store = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Not saved, but the choice still applies to this visit.
   }
 }
 const firstRobot = asRobot(params.get('robot')) ?? 'ur5e'
@@ -88,7 +111,9 @@ export const useStudio = create<Studio>((set, get) => ({
   loading: null,
   loadError: null,
   started: false,
-  ...poseState(firstRobot, models[firstRobot].ready),
+  gripper: true,
+  closed: false,
+  ...poseState(firstRobot, true, models[firstRobot].ready),
 
   lockAngle: false,
   gizmo: 'move',
@@ -99,24 +124,35 @@ export const useStudio = create<Studio>((set, get) => ({
   dialog: null,
   viewReset: 0,
 
-  quality: asQuality(params.get('quality')) ?? asQuality(storedQuality()) ?? 'auto',
+  quality: asQuality(params.get('quality')) ?? asQuality(stored(QUALITY_KEY)) ?? 'auto',
   autoLevel: 'medium',
+  showFps: stored(FPS_KEY) === '1',
 
-  async selectRobot(id) {
+  async selectRobot(id, joints = models[id].ready) {
+    const show = () =>
+      set({ robotId: id, loading: null, started: true, activeJoint: null, ...poseState(id, get().gripper, joints) })
+    if (loadedRobot(id)) {
+      set({ loadError: null })
+      return show()
+    }
     set({ loading: { id, progress: 0 }, loadError: null })
     const wanted = () => get().loading?.id === id
     try {
       await loadRobot(id, (progress) => wanted() && set({ loading: { id, progress } }))
       if (!wanted()) return // another robot was picked meanwhile
-      set({ robotId: id, loading: null, started: true, activeJoint: null, ...poseState(id, models[id].ready) })
+      show()
     } catch {
       if (wanted()) set({ loading: null, loadError: id })
     }
   },
 
+  setArm: (joints, gripper, closed) => set({ gripper, closed, ...poseState(get().robotId, gripper, joints) }),
+  setGripper: (gripper) => set({ gripper, ...poseState(get().robotId, gripper, get().goal) }),
+  setClosed: (closed) => set({ closed }),
+
   moveTool(pos, quat) {
-    const { robotId, goal, target, lockAngle } = get()
-    const model = models[robotId]
+    const { robotId, gripper, goal, target, lockAngle } = get()
+    const model = armModel(robotId, gripper)
     const next = {
       pos: [pos[0], pos[1], Math.max(pos[2], -STAND_HEIGHT)] as Vec3,
       quat: quat ?? target.quat,
@@ -128,18 +164,18 @@ export const useStudio = create<Studio>((set, get) => ({
       status: r.status,
       gap: r.gap,
       tilt: r.tilt,
-      touchesFloor: lowestPoint(model, r.q) < -STAND_HEIGHT,
+      postureChanged: r.postureChanged,
     })
   },
 
   setJoint(index, angle) {
-    const { robotId, goal } = get()
+    const { robotId, gripper, goal } = get()
     const { min, max } = models[robotId].joints[index]
-    set(poseState(robotId, goal.map((v, i) => (i === index ? clamp(angle, min, max) : v))))
+    set(poseState(robotId, gripper, goal.map((v, i) => (i === index ? clamp(angle, min, max) : v))))
   },
 
-  resetPose: () => set(poseState(get().robotId, models[get().robotId].ready)),
-  recall: () => set(poseState(get().robotId, get().goal)),
+  resetPose: () => set(poseState(get().robotId, get().gripper, models[get().robotId].ready)),
+  recall: () => set(poseState(get().robotId, get().gripper, get().goal)),
   pointDown: () => {
     const { target, moveTool } = get()
     moveTool(target.pos, aimDown(target.quat))
@@ -151,11 +187,17 @@ export const useStudio = create<Studio>((set, get) => ({
   set: (patch) => set(patch),
   setQuality: (quality) => {
     set({ quality })
-    try {
-      localStorage.setItem(QUALITY_KEY, quality)
-    } catch {
-      // Not saved, but the choice still applies to this visit.
-    }
+    store(QUALITY_KEY, quality)
+  },
+  setShowFps: (showFps) => {
+    set({ showFps })
+    store(FPS_KEY, showFps ? '1' : '0')
+  },
+  straighten() {
+    const { robotId, gripper, goal, target } = get()
+    const q = solveAnyPosture(armModel(robotId, gripper), goal, target)
+    if (q) set({ goal: q, status: 'ok', gap: 0, tilt: 0, postureChanged: true })
+    return q !== null
   },
   resetView: () => set({ viewReset: get().viewReset + 1 }),
 }))

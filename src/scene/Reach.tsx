@@ -2,14 +2,16 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { Color, ShaderMaterial } from 'three'
 import type { Mesh } from 'three'
-import { models } from '../robots/models.ts'
+import { armModel } from '../robots/models.ts'
+import { useCell } from '../state/cell.ts'
 import { STAND_HEIGHT, useStudio } from '../state/store.ts'
 import { reducedMotion } from './motion.ts'
 import { GUIDE_LAYER, colors } from './theme.ts'
 
 /** A thin bubble at the largest distance the flange can have from the shoulder. */
 export function Reach() {
-  const model = useStudio((s) => models[s.robotId])
+  const model = useStudio((s) => armModel(s.robotId, s.gripper))
+  const place = useCell((s) => s.place)
   const mesh = useRef<Mesh>(null)
   const material = useMemo(
     () =>
@@ -58,7 +60,7 @@ export function Reach() {
     <mesh
       ref={mesh}
       layers={GUIDE_LAYER}
-      position={[0, STAND_HEIGHT + model.reach.center[2], 0]}
+      position={[place.x, STAND_HEIGHT + model.reach.center[2], -place.y]}
       scale={model.reach.radius}
       material={material}
       renderOrder={5}

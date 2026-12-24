@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join, basename, extname } from 'node:path'
 import { XMLParser } from 'fast-xml-parser'
+import { add, rotate, sub } from '../../src/kinematics/math.ts'
+import { readObj, readStl } from './mesh.mjs'
 
 const nums = (s) => s.trim().split(/\s+/).map(Number)
 const wxyzToXyzw = ([w, x, y, z]) => {
@@ -19,7 +21,7 @@ const toNode = (raw) => {
 }
 
 /**
- * Reads the parts of MJCF that describe a serial arm: bodies, hinge joints, visual
+ * Reads the parts of MJCF that describe an arm or a gripper: bodies, hinge joints, visual
  * mesh geoms, materials, sites and default classes. Anything it does not understand
  * that would change the kinematics is an error, never a guess.
  */
@@ -48,7 +50,7 @@ export function readMjcf(file, { tool }) {
     return { ...classes[name][node.tag], ...node.attrs }
   }
 
-  const materials = {}
+  const materials = { default: [0.5, 0.5, 0.5, 1] } // MuJoCo's own default
   const meshes = {}
   for (const asset of all('asset')) {
     for (const n of asset.children) {
@@ -56,8 +58,10 @@ export function readMjcf(file, { tool }) {
       if (n.tag === 'material') materials[a.name] = nums(a.rgba ?? '1 1 1 1')
       if (n.tag === 'mesh') {
         meshes[a.name ?? basename(a.file, extname(a.file))] = {
-          file: join(meshDir, a.file),
-          scale: a.scale ? nums(a.scale) : [1, 1, 1],
+          load: () => {
+            const read = /\.stl$/i.test(a.file) ? readStl : readObj
+            return read(join(meshDir, a.file), a.scale ? nums(a.scale) : [1, 1, 1])
+          },
         }
       }
     }
@@ -74,17 +78,24 @@ export function readMjcf(file, { tool }) {
   const joints = []
   const geoms = []
   let toolFrame = null
-  const visit = (body, parent, childClass) => {
+  /** `shift` moves the origin of a link onto its hinge when the source puts the hinge elsewhere. */
+  const visit = (body, parent, childClass, parentShift = [0, 0, 0]) => {
     const cls = body.attrs.childclass ?? childClass
     const index = links.length
     const link = { name: body.attrs.name, parent, ...frame(body.attrs, body.attrs.name), joint: null }
+    const hinge = body.children.filter((n) => n.tag === 'joint').map((n) => resolve(n, cls))[0]
+    const shift = hinge?.pos ? nums(hinge.pos) : [0, 0, 0]
+    link.pos = sub(add(link.pos, rotate(link.quat, shift)), parentShift)
+    const own = (a, what) => {
+      const f = frame(a, what)
+      return { ...f, pos: sub(f.pos, shift) }
+    }
     links.push(link)
     for (const n of body.children) {
       const a = resolve(n, cls)
       if (n.tag === 'joint' || n.tag === 'freejoint') {
         if (link.joint !== null) throw new Error(`${link.name}: more than one joint`)
         if ((a.type ?? 'hinge') !== 'hinge' || n.tag === 'freejoint') throw new Error(`${link.name}: not a hinge`)
-        if (a.pos && nums(a.pos).some((v) => v !== 0)) throw new Error(`${link.name}: offset joint`)
         if (!a.range) throw new Error(`${a.name}: no joint limits in the source`)
         const axis = nums(a.axis ?? '0 0 1')
         const len = Math.hypot(...axis)
@@ -93,11 +104,11 @@ export function readMjcf(file, { tool }) {
         joints.push({ name: a.name, axis: axis.map((v) => v / len), min, max })
       }
       if (n.tag === 'geom' && a.type === 'mesh' && a.contype === '0') {
-        geoms.push({ link: index, mesh: a.mesh, material: a.material, ...frame(a, a.mesh) })
+        geoms.push({ link: index, mesh: a.mesh, material: a.material ?? 'default', ...own(a, a.mesh) })
       }
-      if (n.tag === 'site' && a.name === tool) toolFrame = { link: index, ...frame(a, a.name) }
+      if (n.tag === 'site' && a.name === tool) toolFrame = { link: index, ...own(a, a.name) }
     }
-    for (const n of body.children) if (n.tag === 'body') visit(n, index, cls)
+    for (const n of body.children) if (n.tag === 'body') visit(n, index, cls, shift)
   }
   for (const n of all('worldbody').flatMap((w) => w.children)) if (n.tag === 'body') visit(n, -1)
   if (!toolFrame) throw new Error(`${file}: site "${tool}" not found`)

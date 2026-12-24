@@ -1,13 +1,16 @@
 /**
- * Inverse kinematics: bounded Levenberg-Marquardt with a multi-start fallback.
+ * Inverse kinematics: bounded Levenberg-Marquardt, followed along the way to the target.
  *
  * Every candidate is clamped to the joint limits, so a returned pose is always one
- * the arm is allowed to take. When the local solver fails, other starting poses are
- * tried before the target is called out of reach.
+ * the arm is allowed to take. The arm walks to the target in small steps, each inside a
+ * box around the pose before it, so it keeps its posture. Only when that fails are other
+ * postures tried, and only when those fail too is the target called out of reach.
  */
 import { linkPoses, toolPoseFrom } from './fk.ts'
 import type { Pose } from './fk.ts'
-import { clamp, cross, distance, norm, rotate, rotationError, sub } from './math.ts'
+import {
+  add, clamp, cross, distance, norm, quatFromAxisAngle, quatMul, rotate, rotationError, scale, sub,
+} from './math.ts'
 import type { Vec3 } from './math.ts'
 import type { RobotModel } from './model.ts'
 
@@ -55,6 +58,8 @@ export function solveLocal(
   target: Pose,
   angleWeight = HOLD_ANGLE,
   maxIterations = 60,
+  /** Largest change allowed for any joint, in radians. */
+  box = Infinity,
 ): IkResult {
   const n = model.joints.length
   const w = angleWeight
@@ -74,6 +79,8 @@ export function solveLocal(
     return { poses, tool, ep, er, cost }
   }
 
+  const low = model.joints.map(({ min }, i) => Math.max(min, start[i] - box))
+  const high = model.joints.map(({ max }, i) => Math.min(max, start[i] + box))
   let q = start.map((v, i) => clamp(v, model.joints[i].min, model.joints[i].max))
   let state = evaluate(q)
   let lambda = 1e-3
@@ -96,8 +103,7 @@ export function solveLocal(
     // A joint resting on a limit and pushed outward is frozen for this step.
     const free: number[] = []
     for (let i = 0; i < n; i++) {
-      const { min, max } = model.joints[i]
-      if ((q[i] <= min && grad[i] < 0) || (q[i] >= max && grad[i] > 0)) continue
+      if ((q[i] <= low[i] && grad[i] < 0) || (q[i] >= high[i] && grad[i] > 0)) continue
       free.push(i)
     }
     if (free.length === 0) break
@@ -118,14 +124,14 @@ export function solveLocal(
         continue
       }
       const biggest = Math.max(...dq.map(Math.abs))
-      const scale = biggest > MAX_STEP ? MAX_STEP / biggest : 1
+      const shorten = biggest > MAX_STEP ? MAX_STEP / biggest : 1
       const next = q.slice()
       free.forEach((i, r) => {
-        next[i] = clamp(q[i] + dq[r] * scale, model.joints[i].min, model.joints[i].max)
+        next[i] = clamp(q[i] + dq[r] * shorten, low[i], high[i])
       })
       const trial = evaluate(next)
       if (trial.cost < state.cost) {
-        stepSize = biggest * scale
+        stepSize = biggest * shorten
         q = next
         state = trial
         lambda = Math.max(lambda / 5, 1e-9)
@@ -183,35 +189,91 @@ export interface TargetSolution {
   gap: number
   /** Radians between the tool angle and the wanted angle. */
   tilt: number
+  /** True when no solution near the current pose existed and the arm had to swing round. */
+  postureChanged: boolean
 }
 
 const SEEDS = 14
+/** One step of the walk to the target: tool travel, tool turn, and joint travel allowed. */
+const STEP_METRES = 0.02
+const STEP_RADIANS = 0.12
+export const STEP_JOINT = 0.25
+const MAX_STEPS = 60
+/** More than this for one step of the tool counts as a change of posture. */
+export const POSTURE_CHANGE = 0.4
 
-/** Best result over the current pose and the seeds; keeps the current arm shape when it can. */
-function solveGlobal(
+/** Solves near `start` only: the wanted angle if it can be held, otherwise the smallest tilt. */
+function solveNear(model: RobotModel, start: readonly number[], target: Pose): IkResult {
+  const exact = solveLocal(model, start, target, HOLD_ANGLE, 40, STEP_JOINT)
+  if (poseOk(exact)) return exact
+  const tilted = solveLocal(model, start, target, PREFER_ANGLE, 40, STEP_JOINT)
+  if (positionOk(tilted)) return tilted
+  const left = STEP_JOINT - travel(tilted.q, start)
+  return solveLocal(model, tilted.q, target, IGNORE_ANGLE, 30, Math.max(left, 0.02))
+}
+
+/**
+ * While the tool moves, its travel sets the number of steps, so a tilted tool straightens
+ * up gradually. Only a turn on the spot is counted by its angle.
+ */
+function stepsTo(from: Pose, target: Pose): number {
+  const d = distance(from.pos, target.pos)
+  const far = d > POSITION_TOLERANCE ? d / STEP_METRES : norm(rotationError(from.quat, target.quat)) / STEP_RADIANS
+  return clamp(Math.ceil(far), 1, MAX_STEPS)
+}
+
+/** Walks the tool from where it is to the target in small steps, keeping the arm's posture. */
+function walk(model: RobotModel, current: readonly number[], target: Pose): IkResult {
+  const from = toolPoseFrom(model, linkPoses(model, current))
+  const move = sub(target.pos, from.pos)
+  const turn = rotationError(from.quat, target.quat)
+  const angle = norm(turn)
+  const steps = stepsTo(from, target)
+  let q = current as number[]
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    q = solveNear(model, q, {
+      pos: add(from.pos, scale(move, t)),
+      quat: angle < 1e-9 ? target.quat : quatMul(quatFromAxisAngle(scale(turn, 1 / angle), angle * t), from.quat),
+    }).q
+  }
+  return solveNear(model, q, target)
+}
+
+/**
+ * The success closest to the current pose, over all seeds. A new posture that starts on a
+ * joint limit is soon a dead end again, so it costs extra.
+ */
+function closest(
   model: RobotModel,
   current: readonly number[],
   target: Pose,
   weight: number,
   done: (r: IkResult) => boolean,
-): IkResult {
-  const local = solveLocal(model, current, target, weight)
-  if (done(local)) return local
-  let best = local
-  let bestDone = false
-  for (const seed of seedPoses(model, SEEDS)) {
+): IkResult | null {
+  let best: IkResult | null = null
+  let least = Infinity
+  for (const seed of [current, ...seedPoses(model, SEEDS)]) {
     const r = solveLocal(model, seed, target, weight)
-    if (done(r)) {
-      if (!bestDone || travel(r.q, current) < travel(best.q, current)) best = r
-      bestDone = true
-    } else if (!bestDone && r.positionError < best.positionError - 0.002) best = r
+    if (!done(r)) continue
+    const swing = travel(r.q, current)
+    const cost = swing + (swing > POSTURE_CHANGE && jointsAtLimit(model, r.q).length > 0 ? 1 : 0)
+    if (cost < least) [best, least] = [r, cost]
   }
   return best
 }
 
+const report = (status: ReachStatus, r: IkResult, postureChanged = false): TargetSolution => ({
+  status,
+  q: r.q,
+  gap: r.positionError,
+  tilt: status === 'ok' ? 0 : r.rotationError,
+  postureChanged,
+})
+
 /**
- * Find the pose for a tool target. `lockAngle` refuses to tilt the tool; otherwise the
- * tool keeps the wanted angle where possible and tilts as little as it can elsewhere.
+ * Find the pose for a tool target. The order is: keep the posture and the tool angle; keep
+ * the posture and tilt the tool; change posture. `lockAngle` forbids the tilt.
  */
 export function solveTarget(
   model: RobotModel,
@@ -222,32 +284,30 @@ export function solveTarget(
   const { center, radius } = model.reach
   // Cheap, certain rejection: beyond the largest distance the flange can ever have.
   const certainlyTooFar = distance(target.pos, center) > radius + 0.002
+  const near = certainlyTooFar ? null : walk(model, current, target)
 
-  if (!certainlyTooFar) {
-    const local = solveLocal(model, current, target, HOLD_ANGLE)
-    if (poseOk(local)) return { status: 'ok', q: local.q, gap: local.positionError, tilt: 0 }
-    // Position alone is the easier question, so a "no" here settles it.
-    const loose = solveGlobal(model, current, target, IGNORE_ANGLE, positionOk)
-    if (!positionOk(loose)) {
-      return { status: 'out-of-reach', q: loose.q, gap: loose.positionError, tilt: loose.rotationError }
+  if (near && poseOk(near)) return report('ok', near)
+  if (near && positionOk(near) && !lockAngle) return report('tilted', near)
+  if (near) {
+    // No way to get there in this posture. Take the closest one that works, and hold the
+    // tool angle too unless that costs a much bigger swing than the tilt it saves.
+    // Position alone is the easier question, so a "no" there settles it.
+    const loose = positionOk(near) ? near : closest(model, current, target, IGNORE_ANGLE, positionOk)
+    const exact = loose && closest(model, current, target, HOLD_ANGLE, poseOk)
+    if (exact && (lockAngle || travel(exact.q, current) < travel(loose.q, current) + 0.5 + loose.rotationError)) {
+      return report('ok', exact, travel(exact.q, current) > POSTURE_CHANGE)
     }
-    const exact = solveGlobal(model, current, target, HOLD_ANGLE, poseOk)
-    if (poseOk(exact)) return { status: 'ok', q: exact.q, gap: exact.positionError, tilt: 0 }
-    if (lockAngle) {
-      return { status: 'angle-locked', q: current.slice(), gap: 0, tilt: loose.rotationError }
-    }
-    // Tilt as little as possible, but do not swing the whole arm round to save a few degrees.
-    const effort = (r: IkResult) => r.rotationError + 0.15 * travel(r.q, current)
-    const options = [local.q, exact.q, loose.q]
-      .map((q) => solveLocal(model, q, target, PREFER_ANGLE))
-      .map((r) => solveLocal(model, r.q, target, IGNORE_ANGLE))
-      .filter(positionOk)
-      .sort((a, b) => effort(a) - effort(b))
-    const pick = options[0] ?? loose
-    return { status: 'tilted', q: pick.q, gap: pick.positionError, tilt: pick.rotationError }
+    if (loose && lockAngle) return { ...report('angle-locked', loose), q: current.slice(), gap: 0 }
+    if (loose) return report('tilted', loose, travel(loose.q, current) > POSTURE_CHANGE)
   }
-  const nearest = solveLocal(model, current, target, IGNORE_ANGLE)
-  return { status: 'out-of-reach', q: nearest.q, gap: nearest.positionError, tilt: nearest.rotationError }
+  // Out of reach: stretch toward the target without changing posture.
+  const box = STEP_JOINT * stepsTo(toolPoseFrom(model, linkPoses(model, current)), target)
+  return report('out-of-reach', solveLocal(model, current, target, IGNORE_ANGLE, 60, box))
+}
+
+/** The pose that holds the wanted tool angle, in any posture. Null when there is none. */
+export function solveAnyPosture(model: RobotModel, current: readonly number[], target: Pose): number[] | null {
+  return closest(model, current, target, HOLD_ANGLE, poseOk)?.q ?? null
 }
 
 /** Joints that sit on one of their limits. */

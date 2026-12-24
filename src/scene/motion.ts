@@ -4,6 +4,8 @@
  */
 export const motion = {
   q: [] as number[],
+  /** Angle of the gripper driver on screen. */
+  grip: 0,
   /** Set by anything that will need another frame; read by the frame watch. */
   active: false,
 }

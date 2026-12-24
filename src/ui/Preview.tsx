@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Group } from 'three'
 import { loadRobot, loadedRobot } from '../robots/load.ts'
+import { highestPoint } from '../kinematics/fk.ts'
 import { models } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
 import { reducedMotion } from '../scene/motion.ts'
@@ -43,7 +44,8 @@ export function Preview({ id, turning, onReady }: { id: RobotId; turning: boolea
       <PerspectiveCamera makeDefault fov={24} position={[1.5, 1.05, 2]} onUpdate={(c) => c.lookAt(0, 0.38, 0)} />
       <StudioLight intensity={0.85} />
       <directionalLight position={[2.2, 4.6, 2.4]} intensity={2.2} />
-      <group ref={table}>
+      {/* Larger arms are shown smaller, so that all of them fit. */}
+      <group ref={table} scale={Math.min(1, 0.95 / models[id].reach.radius, 0.74 / highestPoint(models[id], models[id].ready))}>
         <group position={[-0.22, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           {rig && <primitive object={rig.base} />}
         </group>

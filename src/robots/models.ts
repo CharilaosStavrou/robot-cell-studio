@@ -1,9 +1,50 @@
-import type { RobotModel } from '../kinematics/model.ts'
-import crx5ia from './data/crx5ia.json'
-import iiwa14 from './data/iiwa14.json'
-import ur5e from './data/ur5e.json'
+import { linkPoses, toolPoseFrom } from '../kinematics/fk.ts'
+import { add, quatMul, rotate } from '../kinematics/math.ts'
+import type { GripperModel, PartModel, RobotModel } from '../kinematics/model.ts'
+import crx5iaData from './data/crx5ia.json'
+import gripperData from './data/gripper2f85.json'
+import iiwa14Data from './data/iiwa14.json'
+import irb1200Data from './data/irb1200.json'
+import mir250Data from './data/mir250.json'
+import pandaData from './data/panda.json'
+import ur10eData from './data/ur10e.json'
+import ur5eData from './data/ur5e.json'
 
-export type RobotId = 'ur5e' | 'iiwa14' | 'crx5ia'
+export type RobotId = 'ur5e' | 'ur10e' | 'iiwa14' | 'crx5ia' | 'panda' | 'irb1200'
+/** Everything that ships as a converted 3D model. */
+export type ModelId = RobotId | 'gripper2f85' | 'mir250'
 
-export const models = { ur5e, iiwa14, crx5ia } as unknown as Record<RobotId, RobotModel>
-export const robotIds: RobotId[] = ['ur5e', 'iiwa14', 'crx5ia']
+export const models = {
+  ur5e: ur5eData,
+  ur10e: ur10eData,
+  iiwa14: iiwa14Data,
+  crx5ia: crx5iaData,
+  panda: pandaData,
+  irb1200: irb1200Data,
+} as unknown as Record<RobotId, RobotModel>
+export const robotIds = Object.keys(models) as RobotId[]
+export const gripper = gripperData as unknown as GripperModel
+export const mobile = mir250Data as unknown as PartModel
+export const parts: Record<ModelId, PartModel> = { ...models, gripper2f85: gripper, mir250: mobile }
+
+/** Driver angle that closes the fingers. Zero is fully open. */
+export const GRIPPER_CLOSED = 0.8
+export const gripperAngles = (driver: number) => gripper.follow.map((f) => f * driver)
+
+const grip = toolPoseFrom(gripper, linkPoses(gripper, gripperAngles(0)))
+const flanged = Object.fromEntries(
+  robotIds.map((id) => {
+    const { tool, reach } = models[id]
+    return [
+      id,
+      {
+        ...models[id],
+        tool: { link: tool.link, pos: add(tool.pos, rotate(tool.quat, grip.pos)), quat: quatMul(tool.quat, grip.quat) },
+        reach: { ...reach, radius: reach.gripperRadius },
+      },
+    ]
+  }),
+) as Record<RobotId, RobotModel>
+
+/** The arm as the solver sees it: the tool point is the flange, or between the fingers. */
+export const armModel = (id: RobotId, withGripper: boolean): RobotModel => (withGripper ? flanged[id] : models[id])

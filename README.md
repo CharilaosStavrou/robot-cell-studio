@@ -1,20 +1,42 @@
 # Robot Cell Studio
 
-Try real robot arms in 3D, in the browser. Drag the tool and the arm follows.
+Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, and see what it can reach.
 
-![The studio with the UR5e](docs/phase-1.png)
+![A cell with a UR5e, a conveyor, a table, a pallet and a CNC machine](docs/phase-2.png)
 
-**Status: phase 1 of 4.** This version has the scene, the robot gallery and the arm controls. The cell editor, task teaching and cycle-time estimates are not built yet.
+**Status: phase 2 of 4.** This version has the scene, six robot arms, a gripper, a mobile robot and the cell editor. Task teaching and cycle-time estimates are not built yet.
 
 Not affiliated with the robot manufacturers. This is not a safety assessment.
 
 ## What works now
 
-- Three robots with real geometry: Universal Robots UR5e, KUKA LBR iiwa 14, FANUC CRX-5iA. One click swaps them.
-- Drag the tool with a mouse or finger, move it along one axis, turn it, or type a position.
-- Joint sliders with the limits from the source models.
-- Plain messages when a point is out of reach, needs another tool angle, or puts the arm on the floor.
-- Graphics quality: low, medium, high, or automatic.
+- Six arms with real geometry, swapped with one click, each with or without the Robotiq 2F-85 gripper:
+
+  | Arm | Payload | Reach | Weight |
+  | --- | --- | --- | --- |
+  | Universal Robots UR5e | 5 kg | 850 mm | 20.7 kg |
+  | Universal Robots UR10e | 12.5 kg | 1300 mm | 33.3 kg |
+  | KUKA LBR iiwa 14 | 14 kg | 820 mm | 29.9 kg |
+  | FANUC CRX-5iA | 5 kg | 994 mm | 25 kg |
+  | Franka Emika Panda | 3 kg | 855 mm | about 18 kg |
+  | ABB IRB 1200-5/0.9 | 5 kg | 901 mm | 54 kg |
+
+  The app links the manufacturer document next to each set of values.
+- Drag the tool with a mouse or finger and the arm follows. Joint sliders show the limits.
+- Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine and a MiR250 into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
+- One button flies between 3D and a 2D plan with dimensions and reach circles.
+- Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
+- The cell is kept in the browser. Save several by name, or export and import them as JSON.
+- Graphics quality low, medium, high or automatic, and an optional frame rate counter in the settings.
+
+| Key | What it does |
+| --- | --- |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
+| Ctrl+D | Duplicate |
+| Delete | Delete |
+| R, Shift+R | Turn by 15° |
+| Arrow keys, with Shift | Move by 50 mm, by 1 mm |
+| Esc | Clear the selection |
 
 ## Run it
 
@@ -27,16 +49,16 @@ npm run dev
 
 ## Where the robots come from
 
-The meshes and joint data come from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), at a pinned commit. The license texts are in [`public/licenses`](public/licenses) and on the Credits page of the app.
+The UR5e, UR10e, iiwa 14, CRX-5iA, Panda and 2F-85 come from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), the IRB 1200 from [ros-industrial/abb](https://github.com/ros-industrial/abb) and the MiR250 from [DFKI-NI/mir_robot](https://github.com/DFKI-NI/mir_robot), each at a pinned commit. The license texts are in [`public/licenses`](public/licenses) and on the Credits page of the app.
 
-An offline script turns each MJCF model into one compressed GLB and one JSON file with links, joints, axes, limits and the tool frame:
+An offline script turns each MJCF or URDF model into one compressed GLB and one JSON file with links, joints, axes, limits, the tool frame and simplified shapes:
 
 ```bash
 tools/fetch-sources.sh
 npm run robots:convert
 ```
 
-What the script changes: it removes triangles while staying within 0.15 mm, adds surface finish values, and trims brand lettering flush with the part it sits on (about half a millimetre high on the CRX). Nothing else about the shape changes.
+What the script changes: it removes triangles while staying within 0.15 mm, adds surface finish values, and removes brand lettering: raised letters are removed (half a millimetre high on the CRX, up to 8 mm on the IRB 1200), engraved ones on the UR joint caps are filled (at most 0.5 mm deep), flush ones take the colour of the part around them. Nothing else about the shape changes.
 
 **Check against the source.** `tools/reference_fk.py` loads the untouched models in MuJoCo and writes 24 poses per robot: zero, start pose, all joints at their lower limits, all at their upper limits, and 20 random ones. The tests compare them with the converted files:
 
@@ -44,20 +66,30 @@ What the script changes: it removes triangles while staying within 0.15 mm, adds
 | --- | --- |
 | Position of every link and the tool, 24 poses | 0.001 mm |
 | Rotation of every link and the tool, 24 poses | 0.000001 rad |
-| Bounding box of every link mesh in the GLB, 6 poses | 1 mm |
+| Bounding box of every link mesh in the GLB, 6 poses | 1 mm (9 mm on the IRB 1200 forearm, where the logo was) |
 
 ## How the arm follows the tool
 
-The app solves the joint angles numerically (damped least squares with every step held inside the joint limits). If that fails from the current pose, it tries 14 other starting poses. It keeps the tool angle when it can, tilts it as little as it can when it must, and reports "out of reach" when no attempt gets the tool there.
+The app solves the joint angles numerically (damped least squares with every step held inside the joint limits). It starts from the present pose and keeps that posture as long as the tool can stay on the path, tilting it a little if needed. Only when the present posture is at a dead end does it try 14 other starting poses, and then it takes the closest one and says so.
+
+`tests/drag.test.ts` drags every arm along six paths of 1.1 m, out and back, in 9 mm steps, and prints the largest joint change between two steps. While the posture is kept, that is 20° at most. A change of posture happened on 3 of the 36 paths.
+
+## How collisions are found
+
+Every link is replaced by a few convex shapes with at most a few dozen corners, and every object by boxes. The app checks which of them overlap in the pose you see (GJK distance). Two links that are more than two apart count as touching from 5 mm.
+
+Compared with the exact source meshes in 300 random poses per arm (python-fcl), the simplified shapes found 92 of 94 real self-collisions on the UR5e and UR10e and all 47 on the other four arms. They also gave 8 early warnings, with at most 15 mm of air left.
 
 ## Limits
 
-- Except for points beyond the maximum flange distance, "out of reach" is a numerical result, not a proof.
-- The arm is checked against the floor only. It can pass through itself and through the stand.
-- The UR5e elbow is limited to ±180° because the source model says so. The datasheet gives ±360°.
+- This is not a safety assessment. The simplified shapes can miss a light touch, and only the pose you see is checked, not the way there.
+- Except for points beyond the maximum distance, "out of reach" is a numerical result, not a proof.
+- The elbow of the UR5e and UR10e stops at ±180° here, although the datasheet allows ±360°. The source model and the ROS driver from Universal Robots use ±180°, because beyond that the elbow runs into the shoulder.
 - The UR5e source model rounds some link lengths, by up to 1 mm against the datasheet drawing.
-- The reach bubble is the largest distance from the shoulder to the flange, computed from the model. Datasheet reach can be measured to another point.
-- Payload, reach and weight are copied from the manufacturer documents linked next to them.
+- The reach circles are computed from the model. The solid one is the farthest the tool can get. The dashed one is for a tool that points straight down at the height shown. Datasheet reach can be measured to another point.
+- The gripper is mounted without the adapter plate some robots need. Its weight is not taken off the payload.
+- The MiR250 model is 352 mm high, the datasheet says 300 mm. The app uses the model.
+- Tables, conveyor, pallet, fence and CNC machine are generic shapes, not products.
 
 ## Lighting
 

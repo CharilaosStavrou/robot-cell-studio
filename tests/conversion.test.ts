@@ -10,23 +10,25 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import { MeshoptDecoder } from 'meshoptimizer'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { armSolids, selfHits } from '../src/collision/arm.ts'
 import { linkPoses, toolPose } from '../src/kinematics/fk.ts'
 import { distance, norm, quatFromAxisAngle, quatMul, rotationError } from '../src/kinematics/math.ts'
 import type { Quat, Vec3 } from '../src/kinematics/math.ts'
-import { models, robotIds } from '../src/robots/models.ts'
+import { gripper, gripperAngles, models, parts, robotIds } from '../src/robots/models.ts'
+import type { ModelId } from '../src/robots/models.ts'
 
 interface Frame {
   pos: Vec3
   quat_wxyz: Quat
 }
 interface Fixture {
-  joints: { name: string; axis: Vec3; range: [number, number] }[]
-  poses: { q: number[]; links: Record<string, Frame>; tool: Frame; boxes?: Record<string, [Vec3, Vec3]> }[]
+  joints: { name: string; axis: Vec3; range: [number, number] | null }[]
+  poses: { q: number[]; links: Record<string, Frame>; tool?: Frame; open_loop?: number; boxes?: Record<string, [Vec3, Vec3]> }[]
 }
 const xyzw = ([w, x, y, z]: Quat): Quat => [x, y, z, w]
 
-describe.each(robotIds)('%s', (id) => {
-  const model = models[id]
+describe.each(Object.keys(parts) as ModelId[])('%s', (id) => {
+  const model = parts[id]
   const fixture: Fixture = JSON.parse(readFileSync(`tests/fixtures/${id}.json`, 'utf8'))
   const file = `public/robots/${id}.glb`
   let robot: Node
@@ -44,21 +46,25 @@ describe.each(robotIds)('%s', (id) => {
     expect(model.joints.map((j) => j.name)).toEqual(fixture.joints.map((j) => j.name))
     model.joints.forEach((j, i) => {
       j.axis.forEach((v, k) => expect(v).toBeCloseTo(fixture.joints[i].axis[k], 8))
-      expect(j.min).toBeCloseTo(fixture.joints[i].range[0], 8)
-      expect(j.max).toBeCloseTo(fixture.joints[i].range[1], 8)
+      const { range } = fixture.joints[i] // a wheel turns without end
+      if (!range) return expect([j.min, j.max]).toEqual([null, null])
+      expect(j.min).toBeCloseTo(range[0], 8)
+      expect(j.max).toBeCloseTo(range[1], 8)
     })
   })
 
-  it('puts every link and the tool where MuJoCo puts them, in 24 poses', () => {
-    expect(fixture.poses.length).toBe(24)
+  it('puts every link and the tool where MuJoCo puts them, in every pose', () => {
+    expect(fixture.poses.length).toBe(id === 'gripper2f85' ? 9 : 24)
     for (const pose of fixture.poses) {
       const got = linkPoses(model, pose.q)
       model.links.forEach((link, i) => {
         const ref = pose.links[link.name]
-        expect(distance(got[i].pos, ref.pos)).toBeLessThan(1e-6)
+        // The converter moves the origin of the gripper's followers onto their hinge.
+        if (!link.name.endsWith('_follower')) expect(distance(got[i].pos, ref.pos)).toBeLessThan(1e-6)
         expect(norm(rotationError(got[i].quat, xyzw(ref.quat_wxyz)))).toBeLessThan(1e-6)
       })
-      const tool = toolPose(model, pose.q)
+      if (!pose.tool) continue
+      const tool = toolPose(id in models ? models[id as 'ur5e'] : gripper, pose.q)
       expect(distance(tool.pos, pose.tool.pos)).toBeLessThan(1e-6)
       expect(norm(rotationError(tool.quat, xyzw(pose.tool.quat_wxyz)))).toBeLessThan(1e-6)
     }
@@ -95,8 +101,10 @@ describe.each(robotIds)('%s', (id) => {
             }
           }
           const [lo, hi] = pose.boxes![node.getName().replace('visual_', '')]
-          expect(min.distanceTo(new Vector3(...lo))).toBeLessThan(1e-3)
-          expect(max.distanceTo(new Vector3(...hi))).toBeLessThan(1e-3)
+          // The raised logo on the ABB forearm was 8 mm high and is gone now.
+          const allowed = id === 'irb1200' && node.getName() === 'visual_link_4' ? 9e-3 : 1e-3
+          expect(min.distanceTo(new Vector3(...lo))).toBeLessThan(allowed)
+          expect(max.distanceTo(new Vector3(...hi))).toBeLessThan(allowed)
           boxes++
         }
         node.listChildren().forEach((c) => walk(c, world))
@@ -104,7 +112,9 @@ describe.each(robotIds)('%s', (id) => {
       // Skip the Y-up root so the result is in the source frame.
       robot.listChildren().forEach((c) => walk(c, new Matrix4()))
     }
-    expect(boxes).toBe(6 * model.links.length)
+    const checked = fixture.poses.filter((p) => p.boxes).length
+    expect(boxes).toBe(checked * model.links.filter((l) => l.shapes.length > 0).length)
+    expect(boxes).toBeGreaterThan(40)
   })
 
   it('stays small enough to load on a phone', () => {
@@ -133,6 +143,38 @@ function rims(positions: Float32Array, index: ArrayLike<number>) {
   }
   return [...uses].filter(([, n]) => n === 1).map(([key]) => key.split(',').map((i) => points[Number(i)]))
 }
+
+describe('gripper', () => {
+  it('follows one driver angle, and its linkage stays closed within 1 mm', () => {
+    const fixture: Fixture = JSON.parse(readFileSync('tests/fixtures/gripper2f85.json', 'utf8'))
+    for (const pose of fixture.poses) {
+      gripperAngles(pose.q[0]).forEach((v, i) => expect(v).toBeCloseTo(pose.q[i], 6))
+      expect(pose.open_loop).toBeLessThan(0.001)
+    }
+  })
+})
+
+describe('simplified shapes', () => {
+  interface Reference {
+    collisions: { q: number[]; hit: [string, string] | null; distance: number }[]
+  }
+  it.each(robotIds)('%s finds the self collisions that the exact meshes have', (id) => {
+    const fixture: Reference = JSON.parse(readFileSync(`tests/fixtures/${id}.json`, 'utf8'))
+    const real = fixture.collisions.filter((c) => c.hit)
+    const clear = fixture.collisions.filter((c) => !c.hit)
+    const warns = (q: number[]) => selfHits(models[id], armSolids(models[id], q, null)).length > 0
+    const found = real.filter((c) => warns(c.q)).length
+    const early = clear.filter((c) => warns(c.q))
+    const closest = Math.max(0, ...early.map((c) => c.distance)) * 1000
+    console.log(
+      `${id}: found ${found} of ${real.length} real collisions, ` +
+        `${early.length} early warnings in ${clear.length} clear poses (at most ${closest.toFixed(0)} mm away)`,
+    )
+    expect(found).toBeGreaterThanOrEqual(real.length * 0.95)
+    expect(early.length).toBeLessThanOrEqual(clear.length * 0.02)
+    expect(closest).toBeLessThan(20)
+  })
+})
 
 describe('brand lettering', () => {
   it('leaves no letter-shaped holes in the CRX-5iA forearm', async () => {

@@ -1,0 +1,101 @@
+import { ROBOT, STAND_HEIGHT } from '../cell/check.ts'
+import { itemName, kinds } from '../cell/items.ts'
+import type { Item } from '../cell/items.ts'
+import { FLOOR, TURN_STEP, supportOf } from '../cell/place.ts'
+import { mirSpecs } from '../robots/catalog.ts'
+import { useCell } from '../state/cell.ts'
+import { NumberField } from './NumberField.tsx'
+import { SpecValue } from './SpecCard.tsx'
+
+/** Position, size and actions of the selected thing. */
+export function Inspector() {
+  const { selected, items, place, set, duplicate, remove } = useCell()
+  const item = items.find((i) => i.id === selected)
+  if (!item && selected !== ROBOT) return null
+  const id = selected!
+  const it = item ?? place
+  const { move, turn } = useCell.getState()
+  // Typed positions are meant exactly, so they do not snap.
+  const put = (x: number, y: number) => {
+    const { snapping } = useCell.getState()
+    useCell.setState({ snapping: false })
+    move(id, x, y, 0)
+    useCell.setState({ snapping })
+  }
+  const under = item && supportOf(item, items)
+  return (
+    <section className="section section-item" aria-label="Selected object">
+      <div className="section-head">
+        <h3>{item ? itemName(item) : 'Robot stand'}</h3>
+        <button className="link" onClick={() => set({ selected: null })}>
+          Done
+        </button>
+      </div>
+      <div className="fields">
+        <NumberField label="X" name="X position in millimetres" className="field-x" value={it.x * 1000} min={-FLOOR * 1000} max={FLOOR * 1000} onChange={(v) => put(v / 1000, it.y)} />
+        <NumberField label="Y" name="Y position in millimetres" className="field-y" value={it.y * 1000} min={-FLOOR * 1000} max={FLOOR * 1000} onChange={(v) => put(it.x, v / 1000)} />
+        <NumberField label="Turn" name="Rotation in degrees" unit="°" step={TURN_STEP} value={it.turn} onChange={(v) => turn(id, v)} />
+      </div>
+      {item ? <Size item={item} /> : <p className="note-small">The stand is {STAND_HEIGHT * 1000} mm high. The arm moves with it.</p>}
+      {item && (
+        <p className="note-small">
+          {under ? `Stands on ${itemName(under)}, ${Math.round(item.z * 1000)} mm above the floor.` : 'Stands on the floor.'}
+          {item.kind === 'cnc' && ' A generic shape, not a real machine.'}
+        </p>
+      )}
+      {item?.kind === 'mir' && (
+        <div className="specs">
+          <dl>
+            <div>
+              <dt>Payload</dt>
+              <dd><SpecValue spec={mirSpecs.payload} /></dd>
+            </div>
+            <div>
+              <dt>Weight</dt>
+              <dd><SpecValue spec={mirSpecs.weight} /></dd>
+            </div>
+          </dl>
+          <a href={mirSpecs.payload.source} target="_blank" rel="noreferrer">
+            Source: Mobile Industrial Robots
+          </a>
+        </div>
+      )}
+      {item && (
+        <div className="item-actions">
+          <button className="button" onClick={() => duplicate(id)}>
+            Duplicate
+          </button>
+          <button className="button button-bad" onClick={() => remove(id)}>
+            Delete
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Size({ item }: { item: Item }) {
+  const resize = useCell((s) => s.resize)
+  const { range } = kinds[item.kind]
+  if (!range) {
+    return <p className="note-small">Fixed size: {item.size.map((v) => Math.round(v * 1000)).join(' × ')} mm.</p>
+  }
+  const names = ['Width', 'Depth', 'Height']
+  return (
+    <div className="fields fields-size">
+      {names.map((name, k) =>
+        range[0][k] === range[1][k] ? null : (
+          <NumberField
+            key={name}
+            label={name}
+            name={`${name} in millimetres`}
+            value={item.size[k] * 1000}
+            min={range[0][k] * 1000}
+            max={range[1][k] * 1000}
+            onChange={(v) => resize(item.id, item.size.map((s, i) => (i === k ? v / 1000 : s)) as Item['size'])}
+          />
+        ),
+      )}
+    </div>
+  )
+}

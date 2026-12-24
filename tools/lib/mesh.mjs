@@ -1,36 +1,197 @@
 import { readFileSync } from 'node:fs'
+import { XMLParser } from 'fast-xml-parser'
 import { MeshoptSimplifier } from 'meshoptimizer'
-import { ShapeUtils, Vector2 } from 'three'
+import { Box3, ShapeUtils, Vector2, Vector3 } from 'three'
+import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
-/** Reads an OBJ and welds it by position. Source normals are dropped and rebuilt later. */
-export function readObj(file, scale = [1, 1, 1]) {
-  const raw = []
-  const index = []
-  const remap = []
-  const seen = new Map()
+/** Collects triangles and joins points that share a position. Source normals are rebuilt later. */
+function welder() {
   const positions = []
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (line.startsWith('v ')) {
-      const p = line.trim().split(/\s+/).slice(1, 4).map((v, i) => Number(v) * scale[i])
-      raw.push(p)
-      const key = p.map((v) => Math.round(v * 1e6)).join(',')
-      if (!seen.has(key)) {
-        seen.set(key, positions.length / 3)
-        positions.push(...p)
-      }
-      remap.push(seen.get(key))
-    } else if (line.startsWith('f ')) {
-      const face = line.trim().split(/\s+/).slice(1).map((t) => {
-        const i = Number(t.split('/')[0])
-        return remap[i < 0 ? raw.length + i : i - 1]
-      })
-      for (let k = 2; k < face.length; k++) {
-        const t = [face[0], face[k - 1], face[k]]
+  const index = []
+  const seen = new Map()
+  const point = (p) => {
+    const key = p.map((v) => Math.round(v * 1e6)).join(',')
+    if (!seen.has(key)) {
+      seen.set(key, positions.length / 3)
+      positions.push(...p)
+    }
+    return seen.get(key)
+  }
+  return {
+    point,
+    /** A flat polygon, given by the ids of its corners. */
+    face(ids) {
+      for (let k = 2; k < ids.length; k++) {
+        const t = [ids[0], ids[k - 1], ids[k]]
         if (t[0] !== t[1] && t[1] !== t[2] && t[0] !== t[2]) index.push(...t)
       }
+    },
+    done: () => ({ positions: new Float32Array(positions), index: new Uint32Array(index) }),
+  }
+}
+
+export function readObj(file, scale = [1, 1, 1]) {
+  const weld = welder()
+  const ids = []
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const parts = line.trim().split(/\s+/)
+    if (parts[0] === 'v') ids.push(weld.point(parts.slice(1, 4).map((v, i) => Number(v) * scale[i])))
+    else if (parts[0] === 'f') {
+      weld.face(
+        parts.slice(1).map((t) => {
+          const i = Number(t.split('/')[0])
+          return ids[i < 0 ? ids.length + i : i - 1]
+        }),
+      )
     }
   }
-  return { positions: new Float32Array(positions), index: new Uint32Array(index) }
+  return weld.done()
+}
+
+/** Binary STL. */
+export function readStl(file, scale = [1, 1, 1]) {
+  const data = readFileSync(file)
+  const count = data.readUInt32LE(80)
+  if (data.length !== 84 + 50 * count) throw new Error(`${file}: not a binary STL`)
+  const weld = welder()
+  for (let t = 0; t < count; t++) {
+    const at = 84 + 50 * t + 12
+    weld.face([0, 1, 2].map((c) => weld.point([0, 1, 2].map((k) => data.readFloatLE(at + 12 * c + 4 * k) * scale[k]))))
+  }
+  return weld.done()
+}
+
+const list = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v])
+const numbers = (v) => String(v['#text'] ?? v).trim().split(/\s+/).map(Number)
+
+/** COLLADA, as Blender writes it: one geometry in metres, Z up. Returns one part per material. */
+export function readDae(file, scale = [1, 1, 1]) {
+  const doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', parseTagValue: false }).parse(
+    readFileSync(file, 'utf8'),
+  ).COLLADA
+  if (doc.asset.up_axis !== 'Z_UP' || Number(doc.asset.unit.meter) !== 1) throw new Error(`${file}: other axes or units`)
+  const shown = list(doc.library_visual_scenes.visual_scene.node).filter((n) => n.instance_geometry)
+  const geometries = list(doc.library_geometries.geometry)
+  if (shown.length !== 1 || geometries.length !== 1) throw new Error(`${file}: expected one geometry`)
+  const matrix = numbers(shown[0].matrix)
+  if (matrix.some((v, i) => v !== (i % 5 === 0 ? 1 : 0))) throw new Error(`${file}: the geometry is moved in its scene`)
+
+  const { mesh } = geometries[0]
+  const position = list(mesh.vertices.input).find((i) => i.semantic === 'POSITION').source.slice(1)
+  const xyz = numbers(list(mesh.source).find((s) => s.id === position).float_array)
+  const parts = {}
+  for (const group of [...list(mesh.polylist), ...list(mesh.triangles)]) {
+    parts[group.material] = () => {
+      const inputs = list(group.input)
+      const stride = Math.max(...inputs.map((i) => Number(i.offset))) + 1
+      const offset = Number(inputs.find((i) => i.semantic === 'VERTEX').offset)
+      const p = numbers(group.p)
+      const sizes = group.vcount ? numbers(group.vcount) : Array(Number(group.count)).fill(3)
+      const weld = welder()
+      let at = 0
+      for (const size of sizes) {
+        const ids = []
+        for (let k = 0; k < size; k++, at++) {
+          const v = p[at * stride + offset]
+          ids.push(weld.point([0, 1, 2].map((c) => xyz[3 * v + c] * scale[c])))
+        }
+        weld.face(ids)
+      }
+      return weld.done()
+    }
+  }
+  return parts
+}
+
+/** Closed cylinder along Z, centred on the origin. */
+export function cylinder(radius, length, sides = 64) {
+  const weld = welder()
+  const ring = (z) =>
+    Array.from({ length: sides }, (_, i) => {
+      const a = (i / sides) * 2 * Math.PI
+      return weld.point([radius * Math.cos(a), radius * Math.sin(a), z])
+    })
+  const [low, high] = [ring(-length / 2), ring(length / 2)]
+  low.forEach((id, i) => weld.face([id, low[(i + 1) % sides], high[(i + 1) % sides], high[i]]))
+  weld.face(high)
+  weld.face([...low].reverse())
+  return weld.done()
+}
+
+/**
+ * Pushes raised letters down to the surface around them. The points of the letters move from
+ * one level to the other, in the part as well, so the walls of the letters close up.
+ */
+export function pressLetters(part, letters, { axis, levels }) {
+  const at = (m, i) => [...m.positions.subarray(3 * i, 3 * i + 3)].map((v) => Math.round(v * 1e5)).join()
+  const raised = new Set(letters.flatMap((m) => Array.from({ length: m.positions.length / 3 }, (_, i) => at(m, i))))
+  return [part, ...letters].map((m) => {
+    const positions = m.positions.slice()
+    for (let i = 0; i < positions.length / 3; i++) {
+      const level = levels.find(([from]) => Math.abs(positions[3 * i + axis] - from) < 2e-4)
+      if (level && raised.has(at(m, i))) positions[3 * i + axis] = level[1]
+    }
+    return { positions, index: m.index }
+  })
+}
+
+/** Removes loose pieces that lie completely inside a box, such as letters stuck onto a part. */
+export function dropPieces(part, [lo, hi]) {
+  const inside = (i) => [0, 1, 2].every((k) => part.positions[3 * i + k] > lo[k] && part.positions[3 * i + k] < hi[k])
+  const pieces = islands(part.index)
+  const keep = pieces.filter((piece) => !piece.every((t) => t.every(inside)))
+  if (keep.length === pieces.length) throw new Error('no loose piece lies inside the box')
+  return { positions: part.positions, index: new Uint32Array(keep.flat(2)) }
+}
+
+/**
+ * Lifts shallow engravings (up to 1 mm) in the `faces` largest flat faces of a part back to
+ * the face. `inner` is how much of the face, from its centre, can hold an engraving.
+ */
+export function fillEngravings(part, faces = 1, inner = 0.92) {
+  const positions = part.positions.slice()
+  const at = (i) => new Vector3().fromArray(part.positions, 3 * i)
+  const triangles = []
+  for (let i = 0; i < part.index.length; i += 3) {
+    const ids = [...part.index.subarray(i, i + 3)]
+    const [a, b, c] = ids.map(at)
+    const normal = b.clone().sub(a).cross(c.clone().sub(a))
+    const area = normal.length() / 2
+    if (area > 1e-12) triangles.push({ ids, a, normal: normal.normalize(), area })
+  }
+  triangles.sort((s, t) => t.area - s.area)
+  let left = triangles
+  for (let n = 0; n < faces; n++) {
+    let best = { area: 0 }
+    for (const { a, normal } of left.slice(0, 60)) {
+      const flat = left.filter((t) => t.normal.dot(normal) > 0.9998 && t.ids.every((i) => Math.abs(at(i).sub(a).dot(normal)) < 6e-5))
+      const area = flat.reduce((sum, t) => sum + t.area, 0)
+      if (area > best.area) best = { area, flat, normal, a }
+    }
+    const { flat, normal, a } = best
+    const corners = [...new Set(flat.flatMap((t) => t.ids))].map(at)
+    const centre = new Box3().setFromPoints(corners).getCenter(new Vector3())
+    centre.addScaledVector(normal, -centre.clone().sub(a).dot(normal))
+    const radius = Math.max(...corners.map((p) => p.distanceTo(centre)))
+    for (let i = 0; i < positions.length / 3; i++) {
+      const p = at(i)
+      const depth = a.clone().sub(p).dot(normal)
+      const aside = p.clone().addScaledVector(normal, depth).distanceTo(centre)
+      if (depth > 0 && depth < 1e-3 && aside < radius * inner) p.addScaledVector(normal, depth).toArray(positions, 3 * i)
+    }
+    left = left.filter((t) => t.a.distanceTo(centre) > radius * 1.5)
+  }
+  return { positions, index: part.index }
+}
+
+/** Joins meshes into one, so that they share one material. */
+export function joinMeshes(meshes) {
+  const weld = welder()
+  for (const { positions, index } of meshes) {
+    const ids = Array.from({ length: positions.length / 3 }, (_, i) => weld.point([...positions.subarray(3 * i, 3 * i + 3)]))
+    for (let t = 0; t < index.length; t += 3) weld.face([ids[index[t]], ids[index[t + 1]], ids[index[t + 2]]])
+  }
+  return weld.done()
 }
 
 /**
@@ -195,15 +356,20 @@ export function withCreaseNormals(mesh, creaseDeg = 32) {
   return { positions: new Float32Array(outP), normals: new Float32Array(outN), index: outI }
 }
 
-/** The points of a cloud that stick out furthest in 62 evenly spread directions. */
-export function extremePoints(points) {
-  const picked = new Set()
-  const N = 62
-  for (let i = 0; i < N; i++) {
-    const z = 1 - (2 * (i + 0.5)) / N
+const spread = (count) =>
+  Array.from({ length: count }, (_, i) => {
+    const z = 1 - (2 * (i + 0.5)) / count
     const r = Math.sqrt(1 - z * z)
     const a = i * Math.PI * (3 - Math.sqrt(5))
-    const d = [r * Math.cos(a), r * Math.sin(a), z]
+    return [r * Math.cos(a), r * Math.sin(a), z]
+  })
+const FINE = spread(160)
+const COARSE = spread(48)
+
+/** The points of a cloud that stick out furthest in a set of evenly spread directions. */
+function extremePoints(points, directions) {
+  const picked = new Set()
+  for (const d of directions) {
     let best = -Infinity
     let at = 0
     points.forEach((p, k) => {
@@ -212,5 +378,85 @@ export function extremePoints(points) {
     })
     picked.add(at)
   }
-  return [...picked].map((k) => points[k].map((v) => Math.round(v * 1e5) / 1e5))
+  return [...picked].map((k) => points[k])
+}
+
+function hullVolume(points) {
+  const hull = new ConvexHull().setFromPoints(extremePoints(points, FINE).map((p) => new Vector3(...p)))
+  let volume = 0
+  for (const face of hull.faces) {
+    let edge = face.edge
+    const [a, b, c] = [0, 1, 2].map(() => {
+      const p = edge.head().point
+      edge = edge.next
+      return p
+    })
+    volume += a.dot(new Vector3().crossVectors(b, c)) / 6
+  }
+  return Math.abs(volume)
+}
+
+/** Cuts triangles at a plane. Returns the points on each side; both sides keep the cut. */
+function cut(triangles, axis, at) {
+  const sides = [[], []]
+  for (const t of triangles) {
+    const below = t.filter((p) => p[axis] <= at)
+    if (below.length === 3) sides[0].push(t)
+    else if (below.length === 0) sides[1].push(t)
+    else {
+      const polygons = [[], []]
+      t.forEach((p, i) => {
+        const q = t[(i + 1) % 3]
+        polygons[p[axis] <= at ? 0 : 1].push(p)
+        if (p[axis] <= at !== q[axis] <= at) {
+          const k = (at - p[axis]) / (q[axis] - p[axis])
+          const m = p.map((v, n) => v + (q[n] - v) * k)
+          polygons[0].push(m)
+          polygons[1].push(m)
+        }
+      })
+      polygons.forEach((poly, s) => {
+        for (let k = 2; k < poly.length; k++) sides[s].push([poly[0], poly[k - 1], poly[k]])
+      })
+    }
+  }
+  return sides
+}
+
+/**
+ * Simplified shapes for collision checks: a link becomes a few convex pieces, cut where
+ * that removes the most empty space. Each piece is stored as its extreme points.
+ */
+export function convexPieces(triangles, { most = 5, gain = 0.06 } = {}) {
+  const piece = (t) => ({ t, volume: hullVolume(t.flat()) })
+  const pieces = [piece(triangles)]
+  const total = pieces[0].volume
+  const splitOf = new Map()
+  const bestSplit = (p) => {
+    if (splitOf.has(p)) return splitOf.get(p)
+    let best = { saved: 0 }
+    for (const axis of [0, 1, 2]) {
+      const values = p.t.flat().map((v) => v[axis])
+      const [lo, hi] = [values.reduce((a, b) => Math.min(a, b)), values.reduce((a, b) => Math.max(a, b))]
+      if (hi - lo < 0.02) continue
+      for (let k = 1; k < 12; k++) {
+        const sides = cut(p.t, axis, lo + ((hi - lo) * k) / 12)
+        if (sides.some((s) => s.length < 4)) continue
+        const halves = sides.map(piece)
+        const saved = p.volume - halves[0].volume - halves[1].volume
+        if (saved > best.saved) best = { saved, halves }
+      }
+    }
+    splitOf.set(p, best)
+    return best
+  }
+  while (pieces.length < most) {
+    const at = pieces.map((p) => bestSplit(p).saved).reduce((m, v, i, all) => (v > all[m] ? i : m), 0)
+    const { saved, halves } = bestSplit(pieces[at])
+    if (!halves || saved < gain * total) break
+    pieces.splice(at, 1, ...halves)
+  }
+  return pieces.map((p) =>
+    extremePoints(p.t.flat(), COARSE).map((q) => q.map((v) => Math.round(v * 1e4) / 1e4)),
+  )
 }

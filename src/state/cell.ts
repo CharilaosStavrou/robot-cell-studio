@@ -1,0 +1,386 @@
+/**
+ * The cell being edited, its undo history and what is kept in the browser. The arm's pose
+ * lives in the studio store; a snapshot joins the two, so undo covers both.
+ */
+import { create } from 'zustand'
+import { ROBOT, armHits, itemsOverlap, overlaps, overlapsRobot } from '../cell/check.ts'
+import type { ArmHits, Place } from '../cell/check.ts'
+import { readCell, writeCell } from '../cell/file.ts'
+import type { Cell } from '../cell/file.ts'
+import { itemName, kinds, nextId, surfaces, wrapTurn } from '../cell/items.ts'
+import type { Item, Kind } from '../cell/items.ts'
+import { freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
+import type { Guide } from '../cell/place.ts'
+import { useStudio } from './store.ts'
+
+const CELL_KEY = 'rcs-cell'
+const BROKEN_KEY = 'rcs-cell-unreadable'
+const SAVED_KEY = 'rcs-saved-cells'
+const MAX_UNDO = 100
+
+export interface SavedCell {
+  name: string
+  /** ISO time of the last save. */
+  saved: string
+  cell: Cell
+}
+
+interface CellState {
+  name: string
+  items: Item[]
+  place: Place
+  /** Id of the selected item, or ROBOT for the robot with its stand. */
+  selected: string | null
+  view: '3d' | '2d'
+  snapping: boolean
+  /** Lines shown while something snaps into place. */
+  guides: Guide[]
+  /** Id of what is being dragged. */
+  moving: string | null
+  past: Cell[]
+  future: Cell[]
+  /** A short message for the user; `n` makes every one new. */
+  toast: { text: string; bad: boolean; n: number } | null
+
+  add: (kind: Kind) => void
+  /** Puts a new item under the pointer and returns its id. */
+  drop: (kind: Kind, x: number, y: number) => string
+  move: (id: string, x: number, y: number, pull: number) => void
+  turn: (id: string, turn: number) => void
+  resize: (id: string, size: Item['size']) => void
+  duplicate: (id: string) => void
+  remove: (id: string) => void
+  commit: () => void
+  undo: () => void
+  redo: () => void
+  open: (cell: Cell) => void
+  clear: () => void
+  importText: (text: string) => boolean
+  rename: (name: string) => void
+  say: (text: string, bad?: boolean) => void
+  set: (patch: Partial<Pick<CellState, 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast'>>) => void
+}
+
+const HOME: Place = { x: 0, y: 0, turn: 0 }
+
+/** Everything undo has to bring back. */
+function capture(): Cell {
+  const { name, items, place } = useCell.getState()
+  const { robotId, gripper, closed, goal } = useStudio.getState()
+  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place } }
+}
+const key = ({ items, robot }: Cell) => JSON.stringify([items, robot])
+
+function restore({ name, items, robot }: Cell) {
+  const { selected } = useCell.getState()
+  const keep = selected === ROBOT || items.some((i) => i.id === selected)
+  useCell.setState({
+    name,
+    items,
+    place: { x: robot.x, y: robot.y, turn: robot.turn },
+    selected: keep ? selected : null,
+    guides: [],
+    moving: null,
+  })
+  const studio = useStudio.getState()
+  studio.setArm(studio.robotId === robot.model ? robot.joints : studio.goal, robot.gripper, robot.closed)
+  if (studio.robotId !== robot.model) void studio.selectRobot(robot.model, robot.joints)
+}
+
+const read = (k: string) => {
+  try {
+    return localStorage.getItem(k)
+  } catch {
+    return null // storage can be blocked
+  }
+}
+const write = (k: string, text: string) => {
+  try {
+    localStorage.setItem(k, text)
+    return true
+  } catch {
+    return false
+  }
+}
+/** Keeps the open cell, so that closing the page loses nothing. */
+const autosave = (cell: Cell) => write(CELL_KEY, writeCell(cell))
+
+/** The state the next change is compared with. */
+let committed: Cell | null = null
+
+export const useCell = create<CellState>((set, get) => {
+  const fits = (candidate: Item, others: readonly Item[]) =>
+    !overlapsRobot(candidate, get().place) && !others.some((o) => itemsOverlap(candidate, o))
+  /** Applies one finished change. */
+  const finish = (patch: Partial<CellState>) => {
+    get().commit()
+    set(patch)
+    get().commit()
+  }
+
+  return {
+    name: 'My cell',
+    items: [],
+    place: HOME,
+    selected: null,
+    view: '3d',
+    snapping: true,
+    guides: [],
+    moving: null,
+    past: [],
+    future: [],
+    toast: null,
+
+    add(kind) {
+      const { items, place, selected } = get()
+      const item: Item = { id: nextId(kind, items), kind, x: place.x + 0.75, y: place.y, z: 0, turn: 0, size: [...kinds[kind].size] }
+      if (kind === 'fence') item.y = place.y - 1.2
+      if (kind === 'box') {
+        // A part belongs on something: the selected item, or the first one that can hold it.
+        const holds = (i: Item) => i.kind !== 'box' && surfaces(i).length > 0
+        const under = items.find((i) => i.id === selected && holds(i)) ?? items.find(holds)
+        if (under) Object.assign(item, { x: under.x, y: under.y, turn: under.turn })
+      }
+      const placed = freeSpot(item, items, (c) => fits(c, items))
+      finish({ items: [...items, placed], selected: placed.id })
+    },
+
+    drop(kind, x, y) {
+      get().commit()
+      const { items } = get()
+      const item: Item = { id: nextId(kind, items), kind, x: onFloor(x), y: onFloor(y), z: 0, turn: 0, size: [...kinds[kind].size] }
+      item.z = restHeight(item, items)
+      set({ items: [...items, item], selected: item.id })
+      return item.id
+    },
+
+    move(id, x, y, pull) {
+      const { items, place, snapping } = get()
+      const item = items.find((i) => i.id === id)
+      const riders = ridersOf(id, items)
+      const robot = { x: place.x, y: place.y, half: [0.25, 0.25] as [number, number] }
+      const others = items.filter((i) => i.id !== id && !riders.has(i.id)).map(rectOf)
+      const mine = item ? { ...rectOf(item), x, y } : { ...robot, x, y }
+      const to = snapping ? snap(mine, item ? [...others, robot] : others, pull) : { x, y, guides: [] }
+      if (item) set({ items: moveItem(items, id, to), guides: to.guides })
+      else if (id === ROBOT) set({ place: { ...place, x: onFloor(to.x), y: onFloor(to.y) }, guides: to.guides })
+    },
+
+    turn(id, turn) {
+      const { items, place } = get()
+      if (id === ROBOT) set({ place: { ...place, turn: wrapTurn(turn) } })
+      else set({ items: moveItem(items, id, { turn }) })
+    },
+
+    resize: (id, size) => set({ items: resizeItem(get().items, id, size) }),
+
+    duplicate(id) {
+      const { items } = get()
+      const source = items.find((i) => i.id === id)
+      if (!source) return
+      const copy = { ...source, id: nextId(source.kind, items) }
+      const placed = freeSpot(copy, items, (c) => fits(c, items) && Math.abs(c.z - source.z) < 0.002)
+      finish({ items: [...items, placed], selected: placed.id })
+    },
+
+    remove(id) {
+      const { items } = get()
+      if (!items.some((i) => i.id === id)) return
+      finish({ items: removeItem(items, id), selected: null, guides: [], moving: null })
+    },
+
+    commit() {
+      if (useStudio.getState().loading) return // the robot of this cell is not there yet
+      const now = capture()
+      if (committed && key(now) === key(committed)) return
+      if (committed) set({ past: [...get().past.slice(1 - MAX_UNDO), committed], future: [] })
+      committed = now
+      autosave(now)
+    },
+
+    undo() {
+      get().commit()
+      const { past, future } = get()
+      const back = past.at(-1)
+      if (!back || !committed) return
+      set({ past: past.slice(0, -1), future: [committed, ...future] })
+      committed = back
+      restore(back)
+      autosave(back)
+    },
+
+    redo() {
+      get().commit()
+      const { past, future } = get()
+      const next = future[0]
+      if (!next || !committed) return
+      set({ past: [...past, committed], future: future.slice(1) })
+      committed = next
+      restore(next)
+      autosave(next)
+    },
+
+    open(cell) {
+      get().commit()
+      if (committed) set({ past: [...get().past.slice(1 - MAX_UNDO), committed], future: [] })
+      committed = cell
+      restore(cell)
+      autosave(cell)
+      set({ selected: null })
+      useStudio.getState().resetView()
+    },
+
+    clear() {
+      const { robot } = capture()
+      get().open({ name: 'My cell', items: [], robot: { ...robot, ...HOME } })
+    },
+
+    importText(text) {
+      const result = readCell(text)
+      if (!result.ok) {
+        get().say(`${result.message} Your cell has not changed.`, true)
+        return false
+      }
+      get().open(result.cell)
+      get().say(`Opened "${result.cell.name}"`)
+      return true
+    },
+
+    rename(name) {
+      set({ name: name.trim().slice(0, 60) || 'My cell' })
+      const now = capture()
+      if (committed) committed = { ...committed, name: now.name }
+      autosave(now)
+    },
+
+    say: (text, bad = false) => set({ toast: { text, bad, n: (get().toast?.n ?? 0) + 1 } }),
+    set: (patch) => set(patch),
+  }
+})
+
+/** The current cell, ready to be written to a file. */
+export function currentCell(): Cell {
+  useCell.getState().commit()
+  return capture()
+}
+
+/** Cells saved by name in this browser. An entry that cannot be read is left out. */
+export function savedCells(): SavedCell[] {
+  try {
+    const list: unknown = JSON.parse(read(SAVED_KEY) ?? '[]')
+    if (!Array.isArray(list)) return []
+    return list.flatMap((entry) => {
+      const result = readCell(JSON.stringify(entry?.cell ?? null))
+      return result.ok ? [{ name: result.cell.name, saved: String(entry.saved), cell: result.cell }] : []
+    })
+  } catch {
+    return []
+  }
+}
+const keepSaved = (list: SavedCell[]) =>
+  write(SAVED_KEY, JSON.stringify(list.map((s) => ({ saved: s.saved, cell: JSON.parse(writeCell(s.cell)) }))))
+
+/** Saves under the name of the cell, replacing one with the same name. False when the browser refuses. */
+export function saveCell(cell: Cell): boolean {
+  const others = savedCells().filter((s) => s.name !== cell.name)
+  return keepSaved([{ name: cell.name, saved: new Date().toISOString(), cell }, ...others])
+}
+export const forgetCell = (name: string) => keepSaved(savedCells().filter((s) => s.name !== name))
+
+/** Brings back the cell of the last visit. Returns the robot to load. */
+export function resumeCell() {
+  const text = read(CELL_KEY)
+  const result = text === null ? null : readCell(text)
+  if (result?.ok) restoreFirst(result.cell)
+  else if (text !== null) {
+    write(BROKEN_KEY, text)
+    useCell.getState().say('Your last cell could not be read, so this is a new one.', true)
+  }
+}
+function restoreFirst(cell: Cell) {
+  const { robot } = cell
+  useCell.setState({ name: cell.name, items: cell.items, place: { x: robot.x, y: robot.y, turn: robot.turn } })
+  useStudio.setState({ robotId: robot.model })
+  useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)
+}
+/** Starts the history from what is on screen now. */
+export function startHistory() {
+  committed = capture()
+  useCell.setState({ past: [], future: [] })
+}
+
+/**
+ * Turns whatever the user does into undo steps: a step ends when nothing has changed for a
+ * moment and no button is held.
+ */
+export function watchHistory(): () => void {
+  let timer = 0
+  let held = false
+  const later = () => {
+    clearTimeout(timer)
+    timer = window.setTimeout(() => !held && useCell.getState().commit(), 350)
+  }
+  const down = () => {
+    held = true
+  }
+  const up = () => {
+    held = false
+    later()
+  }
+  const stop = [useCell.subscribe(later), useStudio.subscribe(later)]
+  const leave = () => useCell.getState().commit()
+  window.addEventListener('pointerdown', down, true)
+  window.addEventListener('pointerup', up, true)
+  window.addEventListener('pointercancel', up, true)
+  window.addEventListener('pagehide', leave)
+  return () => {
+    clearTimeout(timer)
+    stop.forEach((s) => s())
+    window.removeEventListener('pointerdown', down, true)
+    window.removeEventListener('pointerup', up, true)
+    window.removeEventListener('pointercancel', up, true)
+    window.removeEventListener('pagehide', leave)
+  }
+}
+
+export interface Problems {
+  overlaps: [string, string][]
+  arm: ArmHits
+  /** Every item (and ROBOT for the stand) that has something to do with a problem. */
+  bad: Set<string>
+  /** Links of the arm that touch something; the gripper is one past the last link. */
+  links: Set<number>
+}
+
+let last: { from: unknown[]; found: Problems } | null = null
+/** What is wrong right now. Computed once per change, however many places ask. */
+export function problems(): Problems {
+  const { items, place } = useCell.getState()
+  const { robotId, gripper, closed, goal } = useStudio.getState()
+  const from = [items, place, robotId, gripper, closed, goal]
+  if (last && from.every((v, i) => v === last!.from[i])) return last.found
+  const pairs = overlaps(items, place)
+  const arm = armHits({ model: robotId, gripper, closed, joints: goal }, place, items)
+  const found = {
+    overlaps: pairs,
+    arm,
+    bad: new Set([...pairs.flat(), ...arm.items.map((i) => i.id), ...(arm.stand.length ? [ROBOT] : [])]),
+    links: new Set([...arm.self.flat(), ...arm.floor, ...arm.stand, ...arm.items.flatMap((i) => i.links)]),
+  }
+  last = { from, found }
+  return found
+}
+/** Re-renders the caller when the cell or the arm changes. */
+export function useProblems(): Problems {
+  useCell((s) => s.items)
+  useCell((s) => s.place)
+  useStudio((s) => s.goal)
+  useStudio((s) => s.closed)
+  useStudio((s) => s.gripper)
+  return problems()
+}
+export const nameOf = (id: string) => {
+  if (id === ROBOT) return 'the robot stand'
+  const item = useCell.getState().items.find((i) => i.id === id)
+  return item ? itemName(item) : ''
+}

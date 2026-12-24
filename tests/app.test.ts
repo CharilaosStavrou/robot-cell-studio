@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { toolPose } from '../src/kinematics/fk.ts'
 import { distance, rotate } from '../src/kinematics/math.ts'
-import { catalog } from '../src/robots/catalog.ts'
+import { catalog, extras } from '../src/robots/catalog.ts'
 import { models, robotIds } from '../src/robots/models.ts'
 import { stepPose } from '../src/scene/motion.ts'
 import { FrameWatch, guessQuality, lower } from '../src/state/quality.ts'
@@ -10,7 +10,7 @@ import { STAND_HEIGHT, useStudio } from '../src/state/store.ts'
 
 describe('store', () => {
   beforeEach(() => {
-    useStudio.setState({ robotId: 'iiwa14', lockAngle: false })
+    useStudio.setState({ robotId: 'iiwa14', lockAngle: false, gripper: false })
     useStudio.getState().resetPose()
   })
   const s = () => useStudio.getState()
@@ -49,14 +49,15 @@ describe('store', () => {
     expect(s().target.pos[2]).toBe(-STAND_HEIGHT)
   })
 
-  it('warns when a joint pushes the arm into the floor', () => {
-    useStudio.setState({ robotId: 'ur5e' })
-    s().resetPose()
-    s().setJoint(2, 0)
-    s().setJoint(1, Math.PI / 2) // straight down
-    expect(s().touchesFloor).toBe(true)
-    s().resetPose()
-    expect(s().touchesFloor).toBe(false)
+  it('moves the tool point to the fingers when the gripper goes on, without moving the arm', () => {
+    const before = s().goal
+    const flange = s().target.pos
+    s().setGripper(true)
+    expect(s().goal).toEqual(before)
+    // The point between the fingers sits 0.156 m in front of the flange.
+    expect(distance(s().target.pos, flange)).toBeCloseTo(0.1558, 3)
+    s().setGripper(false)
+    expect(distance(s().target.pos, flange)).toBeLessThan(1e-12)
   })
 
   it('points the tool straight down on request', () => {
@@ -102,11 +103,15 @@ describe('automatic quality', () => {
 })
 
 describe('credits', () => {
+  it.each(['gripper2f85', 'mir250'] as const)('%s ships its license text', (id) => {
+    expect(readFileSync(`public${extras[id].license.text}`, 'utf8').length).toBeGreaterThan(1000)
+  })
   it.each(robotIds)('%s ships its license text, thumbnail and joint names', (id) => {
     const entry = catalog[id]
     expect(readFileSync(`public${entry.license.text}`, 'utf8').length).toBeGreaterThan(1000)
     expect(existsSync(`public/thumbs/${id}.webp`)).toBe(true)
     expect(entry.joints.length).toBe(models[id].joints.length)
+    expect(entry.parts.length).toBe(models[id].joints.length)
     for (const spec of Object.values(entry.specs)) if (spec) expect(spec.source).toMatch(/^https:\/\//)
   })
 })

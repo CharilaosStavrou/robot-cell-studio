@@ -31,9 +31,10 @@ export function Specs({ robot }: { robot: CatalogEntry }) {
           <dd><SpecValue spec={weight} /></dd>
         </div>
       </dl>
+      {robot.specNote && <p className="note-small spec-note">{robot.specNote}</p>}
       {sources.map((url, i) => (
         <a key={url} href={url} target="_blank" rel="noreferrer">
-          {i === 0 ? `Source: ${robot.maker}` : `Source ${i + 1}`}
+          {i === 0 ? `Source: ${robot.maker} data sheet` : `Source ${i + 1}`}
         </a>
       ))}
     </div>

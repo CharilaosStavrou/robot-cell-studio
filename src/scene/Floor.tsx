@@ -73,10 +73,10 @@ export function Floor({ reflection }: { reflection: QualitySettings['reflection'
           key={reflection}
           {...maps}
           resolution={reflection}
-          blur={[320, 90]}
-          mixBlur={1.1}
-          mixStrength={0.9}
-          mirror={0.35}
+          blur={[420, 160]}
+          mixBlur={1.4}
+          mixStrength={0.4}
+          mirror={0.3}
           depthScale={0.9}
           minDepthThreshold={0.2}
           maxDepthThreshold={1.3}

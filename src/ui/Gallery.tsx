@@ -21,7 +21,7 @@ export default function Gallery() {
         ))}
       </div>
       <p className="note-small">
-        Figures come from the manufacturer pages linked on each card. This site is not affiliated with the manufacturers.
+        Figures come from the manufacturer documents linked on each card. This site is not affiliated with the manufacturers.
       </p>
       <Canvas
         className="gallery-canvas"
