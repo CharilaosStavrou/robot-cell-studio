@@ -41,8 +41,8 @@ const UR10_SHEET =
 /** Mobile robotics brochure, page 8: table "LBR iiwa 14 R820". */
 const KUKA_BROCHURE =
   'https://www.kuka.com/-/media/kuka-corporate/countries/nordic/documents/amr---autonomous-mobile-robotics.pdf?rev=b6ea2923797c4df2b6c6c1a4d031f65c'
-/** Product page of the LBR iiwa 14 R820, "Speed with rated payload". */
-const KUKA_AXES = 'https://my.kuka.com/s/product/lbr-iiwa-14-r820/01t58000002hnktAAA?language=en_US'
+/** Product page of the LBR iiwa 14 R820, article 246833, table "Speed with rated payload". */
+const KUKA_PAGE = 'https://my.kuka.com/s/product/lbr-iiwa-14-r820/01t58000002hnktAAA?language=en_US'
 /** Product page, "General attributes": Robot Payload, Robot Reach, Mechanical weight. */
 const FANUC_PAGE = 'https://www.fanuc.eu/eu-en/product/robot/crx-5ia'
 
@@ -116,7 +116,7 @@ export const catalog: Record<RobotId, CatalogEntry> = {
       reach: { value: 820, unit: 'mm', source: KUKA_BROCHURE },
       weight: { value: 29.9, unit: 'kg', source: KUKA_BROCHURE },
     },
-    speeds: { value: [85, 85, 100, 75, 130, 135, 135], source: KUKA_AXES },
+    speeds: { value: [85, 85, 100, 75, 130, 135, 135], source: KUKA_PAGE },
     joints: ['Base', 'Shoulder', 'Upper arm', 'Elbow', 'Forearm', 'Wrist', 'Flange'],
     parts: ['shoulder', 'lower upper arm', 'upper arm', 'elbow', 'forearm', 'wrist', 'flange'],
     license: {

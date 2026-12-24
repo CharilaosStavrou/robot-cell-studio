@@ -4,6 +4,8 @@ import { models, robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
 import type { ArmState, Place } from './check.ts'
 import type { Task } from './fit.ts'
+import { MAX_MOVES, validMoves } from './job.ts'
+import type { Job, Move } from './job.ts'
 import { WEIGHT_RANGE, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
 import { FLOOR, settleLoose } from './place.ts'
@@ -14,6 +16,8 @@ export interface Cell {
   items: Item[]
   /** The question last asked in "Which robot fits?". */
   task?: Task | null
+  /** What the arm was taught. Files from before that have none. */
+  job?: Job
 }
 
 const FORMAT = 'robot-cell-studio'
@@ -24,7 +28,8 @@ export const MAX_FILE = 2_000_000
 /** Lengths are metres, weights kilograms and `turn` is degrees; joint angles are radians. */
 export const writeCell = (cell: Cell) => JSON.stringify({ format: FORMAT, version: VERSION, ...cell }, null, 2)
 
-export type ReadResult = { ok: true; cell: Cell } | { ok: false; message: string }
+/** `lost` counts steps of the task that did not match the cell and were left out. */
+export type ReadResult = { ok: true; cell: Cell; lost: number } | { ok: false; message: string }
 
 /** Thrown inside the reader only; its text is meant for the user. */
 class Problem extends Error {}
@@ -100,6 +105,19 @@ function readTask(v: unknown, items: Item[]): Task | null {
   return { part: part.id, to: to?.id ?? null, x: at(v.x), y: at(v.y) }
 }
 
+/** The taught moves. One without its part or destination is left out, because it could not be played. */
+function readJob(v: unknown, items: Item[]): { job: Job; lost: number } {
+  const list = isFields(v) && Array.isArray(v.moves) ? v.moves : []
+  const at = (n: unknown) => (typeof n === 'number' && Math.abs(n) <= FLOOR ? n : 0)
+  const moves = list.slice(0, MAX_MOVES).flatMap((m): Move[] =>
+    isFields(m) && typeof m.part === 'string' && typeof m.to === 'string'
+      ? [{ part: m.part, to: m.to, x: at(m.x), y: at(m.y), turn: m.turn === 90 ? 90 : 0 }]
+      : [],
+  )
+  const good = validMoves(moves, items)
+  return { job: { moves: good }, lost: list.length - good.length }
+}
+
 /** Reads a cell. It never throws: a bad file gives a message for the user instead. */
 export function readCell(text: string): ReadResult {
   let data: unknown
@@ -118,13 +136,16 @@ export function readCell(text: string): ReadResult {
     if (data.items.length > MAX_ITEMS) throw new Problem(`It has more than ${MAX_ITEMS} objects.`)
     const items: Item[] = []
     data.items.forEach((v, n) => items.push(readItem(v, n, items)))
+    const { job, lost } = readJob(data.job, items)
     return {
       ok: true,
+      lost,
       cell: {
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 60) : 'My cell',
         robot: readRobot(data.robot),
         items: settleLoose(items),
         task: readTask(data.task, items),
+        job,
       },
     }
   } catch (e) {

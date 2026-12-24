@@ -12,7 +12,10 @@ import { armSolids } from '../collision/arm.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
 import { installViewport, pointAt, startDrag, startTurn } from '../scene/drag.ts'
 import { MAX_SCALE, MIN_SCALE, bounds, pictureShift, usePlan } from '../scene/plan.ts'
+import { itemsAfter } from '../cell/job.ts'
+import { toDeg } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
+import { isPlaying, useFrameNow, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 
 type Px = [number, number]
@@ -125,10 +128,26 @@ function usePanAndZoom(ref: React.RefObject<SVGSVGElement | null>, active: boole
 function Drawing({ size }: { size: Px }) {
   const view = usePlan()
   const { scale } = view
-  const { items, place, selected, guides, moving, fitOpen, task } = useCell()
+  const cell = useCell()
+  const { place, guides, moving, fitOpen, task, teachOpen, job, draft } = cell
+  // While the task plays, the parts are where it has put them.
+  const frame = useFrameNow()
+  const plan = usePlay((s) => (s.outdated ? null : s.plan))
+  const blocker = usePlay((s) => (s.outdated ? null : s.failure?.blocker))
+  const selected = frame ? null : cell.selected
+  const items = frame
+    ? frame.items.map((i) => {
+        if (i.id !== frame.held?.id) return i
+        const { pos, quat } = frame.held
+        const turn = toDeg(2 * Math.atan2(quat[2], quat[3]))
+        return { ...i, x: pos[0], y: pos[1], z: pos[2], turn }
+      })
+    : cell.items
   const robot = useStudio((s) => s.robotId)
   const gripper = useStudio((s) => s.gripper)
-  const { bad, links } = useProblems()
+  const found = useProblems()
+  const links = frame ? new Set<number>() : found.links
+  const bad = frame ? new Set<string>() : new Set([...found.bad, ...(teachOpen && blocker ? [blocker] : [])])
   const reach = useStudio((s) => armModel(s.robotId, s.gripper).reach.radius)
   const [cx, cy] = middle(...size)
   const px = (x: number, y: number): Px => [cx + (x - view.x) * scale, cy - (y - view.y) * scale]
@@ -136,7 +155,7 @@ function Drawing({ size }: { size: Px }) {
   const chosen = items.find((i) => i.id === selected)
   const [part, to] = [task?.part, task?.to].map((id) => (fitOpen ? items.find((i) => i.id === id) : undefined))
   const goal = part && to && placedPart(part, to, task!.x, task!.y)
-  const all = bounds(items, place, STAND_RADIUS)
+  const all = bounds(cell.items, place, STAND_RADIUS)
   const [left, top] = px(all.x0, all.y1)
   const [right, bottom] = px(all.x1, all.y0)
   return (
@@ -205,6 +224,32 @@ function Drawing({ size }: { size: Px }) {
           <Outline item={goal} px={px} />
         </g>
       )}
+      {teachOpen && !frame && (
+        <g className="plan-goal" pointerEvents="none">
+          {job.moves.map((m, i) => {
+            const at = itemsAfter(items, job.moves, i + 1).find((o) => o.id === m.part)
+            if (!at) return null
+            const [x, y] = px(at.x, at.y)
+            return (
+              <g key={i}>
+                <Outline item={at} px={px} />
+                <text x={x} y={y + 4}>
+                  {i + 1}
+                </text>
+              </g>
+            )
+          })}
+          {items.filter((i) => i.id === draft).map((i) => (
+            <Outline key={i.id} item={i} px={px} />
+          ))}
+        </g>
+      )}
+      {teachOpen && plan && (
+        <g className="plan-path" pointerEvents="none">
+          <polyline points={plan.steps.flatMap((s) => s.path.map((p) => px(p[0], p[1]).map((v) => v.toFixed(1)).join())).join(' ')} />
+          {frame && <polyline className="plan-path-now" points={plan.steps[frame.step].path.map((p) => px(p[0], p[1]).map((v) => v.toFixed(1)).join()).join(' ')} />}
+        </g>
+      )}
       {chosen && <Selected item={chosen} px={px} scale={scale} busy={moving !== null} />}
       {selected === ROBOT && <TurnKnob id={ROBOT} at={px(place.x, place.y)} turn={place.turn} radius={STAND_RADIUS * scale + 30} />}
     </>
@@ -224,7 +269,8 @@ const topOf = (item: Item) => {
 
 const press = (e: ReactPointerEvent, id: string) => {
   if (e.button !== 0) return
-  const { selected, set, picking, pick } = useCell.getState()
+  const { selected, set, picking, pick, say } = useCell.getState()
+  if (isPlaying()) return say('The task is playing. Press Reset to change the cell.')
   if (picking) {
     e.preventDefault()
     const at = pointAt(e.clientX, e.clientY)
@@ -395,12 +441,15 @@ function Symbol({ item, k }: { item: Item; k: number }) {
 
 /** The robot from above: its stand, and the outline of every link in its present pose. */
 function Arm({ at, scale, standBad, links }: { at: Px; scale: number; standBad: boolean; links: Set<number> }) {
-  const { robotId, goal, gripper, closed } = useStudio()
+  const { robotId, gripper, closed, goal: still } = useStudio()
+  const frame = useFrameNow()
+  const goal = frame?.joints ?? still
+  const grip = frame?.grip ?? (closed ? GRIPPER_CLOSED : 0)
   const place = useCell((s) => s.place)
   const chosen = useCell((s) => s.selected === ROBOT)
   const pieces = useMemo(() => {
     const model = models[robotId]
-    const arm = armSolids(model, goal, gripper ? (closed ? GRIPPER_CLOSED : 0) : null)
+    const arm = armSolids(model, goal, gripper ? grip : null)
     const all = [
       ...arm.links.flatMap((ps, link) => ps.map((p) => ({ p, link }))),
       ...arm.gripper.map((p) => ({ p, link: model.links.length })),
@@ -408,7 +457,7 @@ function Arm({ at, scale, standBad, links }: { at: Px; scale: number; standBad: 
     return all
       .sort((a, b) => a.p.center[2] - b.p.center[2])
       .map(({ p, link }) => ({ link, shape: outline(p.points.map((q) => [q[0], q[1]] as const)) }))
-  }, [robotId, goal, gripper, closed])
+  }, [robotId, goal, gripper, grip])
   const turned = { x: 0, y: 0, turn: place.turn }
   return (
     <g transform={`translate(${at.join()})`} onPointerDown={(e) => press(e, ROBOT)} className="plan-robot" data-selected={chosen}>

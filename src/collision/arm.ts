@@ -4,7 +4,7 @@
  */
 import { linkPoses, toolPoseFrom } from '../kinematics/fk.ts'
 import type { Pose } from '../kinematics/fk.ts'
-import { add, distance, quatMul, rotate } from '../kinematics/math.ts'
+import { add, distance, rotate } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import type { PartModel, RobotModel } from '../kinematics/model.ts'
 import { gripper, gripperAngles } from '../robots/models.ts'
@@ -35,10 +35,44 @@ export const solidsTouch = (a: Solid, b: Solid, margin = 0) =>
 const SELF_MARGIN = 0.005
 const marginFor = (a: number, b: number) => (b - a > 2 ? SELF_MARGIN : 0)
 
+/** A piece that moves. Most checks end at the ball around it, so its points are placed only when asked for. */
+class Moved implements Solid {
+  readonly center: Vec3
+  readonly radius: number
+  private readonly rest: Solid
+  private readonly pose: Pose
+  private placed: Vec3[] | null = null
+  constructor(rest: Solid, pose: Pose) {
+    this.rest = rest
+    this.pose = pose
+    this.radius = rest.radius
+    this.center = add(pose.pos, rotate(pose.quat, rest.center))
+  }
+  get points(): Vec3[] {
+    return (this.placed ??= this.rest.points.map((p) => add(this.pose.pos, rotate(this.pose.quat, p))))
+  }
+}
+
+/** The pieces of a part, each in the frame of its link. */
+const resting = new WeakMap<PartModel, Solid[][]>()
+function piecesOf(part: PartModel): Solid[][] {
+  const pieces = resting.get(part) ?? part.links.map((l) => l.shapes.map(solid))
+  resting.set(part, pieces)
+  return pieces
+}
 const placeLinks = (part: PartModel, poses: Pose[]): Solid[][] =>
-  part.links.map((link, i) =>
-    link.shapes.map((piece) => solid(piece.map((p) => add(poses[i].pos, rotate(poses[i].quat, p))))),
-  )
+  piecesOf(part).map((pieces, i) => pieces.map((p) => new Moved(p, poses[i])))
+
+/** The gripper at a finger angle, in the frame of the flange. Only a few angles are ever used at a time. */
+const hands = new Map<number, Solid[]>()
+function handAt(grip: number): Solid[] {
+  const known = hands.get(grip)
+  if (known) return known
+  if (hands.size > 40) hands.clear()
+  const pieces = placeLinks(gripper, linkPoses(gripper, gripperAngles(grip))).flat()
+  hands.set(grip, pieces)
+  return pieces
+}
 
 export interface ArmSolids {
   /** Pieces of each link, in the robot base frame. */
@@ -52,14 +86,10 @@ export function armSolids(flange: RobotModel, q: readonly number[], grip: number
   const poses = linkPoses(flange, q)
   if (grip === null) return { links: placeLinks(flange, poses), gripper: [] }
   const mount = toolPoseFrom(flange, poses)
-  const inHand = linkPoses(gripper, gripperAngles(grip)).map((p) => ({
-    pos: add(mount.pos, rotate(mount.quat, p.pos)),
-    quat: quatMul(mount.quat, p.quat),
-  }))
-  return { links: placeLinks(flange, poses), gripper: placeLinks(gripper, inHand).flat() }
+  return { links: placeLinks(flange, poses), gripper: handAt(grip).map((p) => new Moved(p, mount)) }
 }
 
-const anyTouch = (a: Solid[], b: Solid[], margin = 0) => a.some((x) => b.some((y) => solidsTouch(x, y, margin)))
+export const anyTouch = (a: Solid[], b: Solid[], margin = 0) => a.some((x) => b.some((y) => solidsTouch(x, y, margin)))
 
 /** Index used for the gripper in the results, after the last link. */
 export const gripperIndex = (model: PartModel) => model.links.length
@@ -77,9 +107,15 @@ export function selfHits(model: RobotModel, arm: ArmSolids): [number, number][] 
   return hits
 }
 
+/** Links that a part in the gripper touches. The ones that hold the gripper are left out. */
+export function linksTouchingLoad(model: RobotModel, arm: ArmSolids, load: Solid[]): number[] {
+  const last = model.links.findLastIndex((l) => l.joint !== null)
+  return model.links.flatMap((_, i) => (i < last - 1 && anyTouch(arm.links[i], load, SELF_MARGIN) ? [i] : []))
+}
+
 /** Links (and the gripper) that touch any of the given solids. The fixed base is left out. */
-export function linksTouching(model: RobotModel, arm: ArmSolids, obstacle: Solid[]): number[] {
-  const hits = model.links.flatMap((l, i) => (l.parent >= 0 && anyTouch(arm.links[i], obstacle) ? [i] : []))
-  if (anyTouch(arm.gripper, obstacle)) hits.push(gripperIndex(model))
+export function linksTouching(model: RobotModel, arm: ArmSolids, obstacle: Solid[], margin = 0): number[] {
+  const hits = model.links.flatMap((l, i) => (l.parent >= 0 && anyTouch(arm.links[i], obstacle, margin) ? [i] : []))
+  if (anyTouch(arm.gripper, obstacle, margin)) hits.push(gripperIndex(model))
   return hits
 }

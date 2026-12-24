@@ -1,0 +1,372 @@
+import { useState } from 'react'
+import { itemName, surfaces, weightOf } from '../cell/items.ts'
+import type { Item } from '../cell/items.ts'
+import { MAX_MOVES, gridMoves, gridRoom, gridShape, itemsAfter, stepWords } from '../cell/job.ts'
+import type { Move } from '../cell/job.ts'
+import type { Fix } from '../cell/fixes.ts'
+import { checkPart, kg } from '../cell/load.ts'
+import type { Failure } from '../cell/planner.ts'
+import { onSurface } from '../cell/fit.ts'
+import { SPEED } from '../cell/swing.ts'
+import { ASSUMED } from '../cell/track.ts'
+import { catalog } from '../robots/catalog.ts'
+import { useCell } from '../state/cell.ts'
+import { shownFrame, usePlay } from '../state/play.ts'
+import { useStudio } from '../state/store.ts'
+import { NumberField } from './NumberField.tsx'
+
+const holds = (i: Item) => surfaces(i).length > 0
+
+export function TeachPanel() {
+  const { items, job, picking, draft, set, closeTeach, add } = useCell()
+  const [open, setOpen] = useState<number | null>(null)
+  const [grid, setGrid] = useState(false)
+  const boxes = items.filter((i) => i.kind === 'box')
+  const places = items.filter((i) => i.kind !== 'box' && holds(i))
+  const teaching = picking === 'job-part' || picking === 'job-spot'
+  const { moves } = job
+  const swap = (a: number, b: number) => {
+    const next = moves.slice()
+    ;[next[a], next[b]] = [next[b], next[a]]
+    useCell.getState().setMoves(next)
+    if (open === a) setOpen(b)
+  }
+  return (
+    <section className="section section-teach" aria-label="Teach a task">
+      <div className="section-head">
+        <h3>Teach a task</h3>
+        <button className="link" onClick={closeTeach}>
+          Done
+        </button>
+      </div>
+      {boxes.length === 0 || places.length === 0 ? (
+        <>
+          <p className="blurb">
+            {boxes.length === 0 ? 'The arm needs something to pick up.' : 'The part needs somewhere to go: a table, a conveyor or a pallet.'}
+          </p>
+          <button
+            className="button fit-open"
+            onClick={() => {
+              add(boxes.length === 0 ? 'box' : 'pallet')
+              set({ selected: null })
+            }}
+          >
+            {boxes.length === 0 ? 'Add a box' : 'Add a pallet'}
+          </button>
+        </>
+      ) : (
+        <>
+          {moves.length === 0 && (
+            <p className="blurb">Click a box in the view, then click where it should go. The app works out every movement in between.</p>
+          )}
+          <Trouble />
+          {moves.length > 0 && (
+            <ol className="moves">
+              {moves.map((m, i) => (
+                <MoveRow
+                  key={`${i} ${m.part}`}
+                  move={m}
+                  index={i}
+                  open={open === i}
+                  toggle={() => setOpen(open === i ? null : i)}
+                  up={i > 0 ? () => swap(i, i - 1) : undefined}
+                  down={i < moves.length - 1 ? () => swap(i, i + 1) : undefined}
+                  remove={() => {
+                    useCell.getState().setMoves(moves.filter((_, k) => k !== i))
+                    setOpen(null)
+                  }}
+                />
+              ))}
+            </ol>
+          )}
+          <div className="teach-add">
+            <button
+              className={`button${moves.length === 0 ? ' button-main' : ''}`}
+              aria-pressed={teaching}
+              disabled={moves.length >= MAX_MOVES}
+              onClick={() => {
+                usePlay.getState().reset()
+                set(teaching ? { picking: null, draft: null } : { picking: 'job-part', draft: null })
+              }}
+            >
+              {!teaching ? (moves.length ? 'Add another part' : 'Pick a part') : draft ? 'Now click its destination' : 'Click a part now'}
+            </button>
+            {!grid && (
+              <button
+                className="button"
+                onClick={() => {
+                  setGrid(true)
+                  set({ picking: null, draft: null })
+                }}
+              >
+                Fill in a grid
+              </button>
+            )}
+          </div>
+          {grid && <GridForm boxes={boxes} places={places} close={() => setGrid(false)} />}
+          {moves.length > 0 && <Method />}
+        </>
+      )}
+    </section>
+  )
+}
+
+function applyFix(fix: Fix) {
+  const cell = useCell.getState()
+  const studio = useStudio.getState()
+  if ('items' in fix && fix.items) cell.setItems(fix.items)
+  if (fix.kind === 'robot') {
+    studio.setGripper(true)
+    void studio.selectRobot(fix.robot)
+  }
+  if (fix.kind === 'moves') cell.setMoves(fix.moves)
+  if (fix.kind === 'gripper') studio.setGripper(true)
+  if (fix.kind === 'ready') {
+    studio.setClosed(false)
+    studio.resetPose()
+  }
+}
+
+const ADVICE: Partial<Record<Failure['cause'], string>> = {
+  load: 'Use a lighter or narrower part, or bring its table closer so that a stronger arm can reach it.',
+  reach: 'Move the table closer to the robot, or choose another place for the part.',
+  start: 'Move the arm to a free pose first, or move what it touches.',
+}
+
+/** Why the task cannot be done, and what would change that. */
+function Trouble() {
+  const { failure, fixes, outdated } = usePlay()
+  if (!failure || outdated || failure.cause === 'empty') return null
+  return (
+    <div className="trouble" role="alert">
+      <strong>This does not work yet</strong>
+      <p>{failure.why}</p>
+      {fixes === null ? (
+        <p className="trouble-wait">Looking for a way to make it work</p>
+      ) : fixes.length === 0 ? (
+        <p>No simple fix was found. {ADVICE[failure.cause] ?? 'Move things farther apart, or choose another place for the part.'}</p>
+      ) : (
+        <ul>
+          {fixes.map((f) => (
+            <li key={f.button}>
+              <span>{f.text}</span>
+              <button className="button" onClick={() => applyFix(f)}>
+                {f.button}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+const seconds = (s: number) => `${s.toFixed(1)} s`
+
+function MoveRow({ move, index, open, toggle, up, down, remove }: {
+  move: Move
+  index: number
+  open: boolean
+  toggle: () => void
+  up?: () => void
+  down?: () => void
+  remove: () => void
+}) {
+  const { items, job, setMoves } = useCell()
+  const robot = useStudio((s) => s.robotId)
+  const plan = usePlay((s) => (s.outdated ? null : s.plan))
+  const failed = usePlay((s) => !s.outdated && s.failure?.move === index && s.failure.cause !== 'empty' && s.failure.cause !== 'start')
+  const now = usePlay((s) => shownFrame(s)?.step ?? -1)
+  const seek = usePlay((s) => s.seek)
+  const [part, to] = [move.part, move.to].map((id) => items.find((i) => i.id === id))
+  if (!part || !to) return null
+  const steps = plan?.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.move === index) ?? []
+  const current = plan?.steps[now]?.move === index
+  const edit = (patch: Partial<Move>) => {
+    const next = { ...move, ...patch }
+    const target = items.find((i) => i.id === next.to)!
+    const [x, y] = onSurface(part, target, next.x, next.y, next.turn)
+    setMoves(job.moves.map((m, i) => (i === index ? { ...next, x, y } : m)))
+  }
+  const name = itemName(part)
+  return (
+    <li className="move" data-failed={failed} data-now={current}>
+      <div className="move-head">
+        <button className="move-title" aria-expanded={open} onClick={toggle}>
+          <i>{index + 1}</i>
+          <span>
+            <strong>{name}</strong> to {itemName(to)}
+          </span>
+          <em>{failed ? 'Does not work' : steps.length ? seconds(steps.reduce((sum, { s }) => sum + s.seconds, 0)) : ''}</em>
+        </button>
+        <span className="move-tools">
+          <button aria-label={`Do ${name} earlier`} title="Earlier" disabled={!up} onClick={up}>
+            <Arrow way="up" />
+          </button>
+          <button aria-label={`Do ${name} later`} title="Later" disabled={!down} onClick={down}>
+            <Arrow way="down" />
+          </button>
+          <button aria-label={`Take ${name} out of the task`} title="Delete" onClick={remove}>
+            <Arrow way="out" />
+          </button>
+        </span>
+      </div>
+      {open && (
+        <div className="move-body">
+          <label className="move-to">
+            <span>Goes to</span>
+            <select
+              value={move.to}
+              onChange={(e) => {
+                const target = items.find((i) => i.id === e.target.value)!
+                const { at } = surfaces(target)[0]
+                edit({ to: target.id, x: at[0], y: at[1] })
+              }}
+            >
+              {items.filter((i) => i.id !== part.id && holds(i)).map((i) => (
+                <option key={i.id} value={i.id}>
+                  {itemName(i)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="move-fields">
+            <NumberField label="X" name="Distance from the middle along the width, in millimetres" value={move.x * 1000} digits={0} onChange={(v) => edit({ x: v / 1000 })} />
+            <NumberField label="Y" name="Distance from the middle along the depth, in millimetres" value={move.y * 1000} digits={0} onChange={(v) => edit({ y: v / 1000 })} />
+            <button className="button" onClick={() => edit({ turn: move.turn === 90 ? 0 : 90 })}>
+              Turn 90°
+            </button>
+          </div>
+          <p className="note-small">Millimetres from the middle of {itemName(to)}. {checkPart(part, robot).text}.</p>
+          {steps.length > 0 && (
+            <ul className="steps">
+              {steps.map(({ s, i }) => (
+                <li key={s.kind}>
+                  <button aria-current={now === i} onClick={() => seek(s.start + 1e-3)}>
+                    <strong>{stepWords[s.kind].label}</strong>
+                    <em>{seconds(s.seconds)}</em>
+                    <span>{stepWords[s.kind].text}</span>
+                    {s.note && <span className="step-note">{s.note}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}
+
+const ways = { up: 'M4 10L8 6L12 10', down: 'M4 6L8 10L12 6', out: 'M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5' }
+const Arrow = ({ way }: { way: keyof typeof ways }) => (
+  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+    <path d={ways[way]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+)
+
+/** Lays out all boxes of one size in rows on a pallet or a table. */
+function GridForm({ boxes, places, close }: { boxes: Item[]; places: Item[]; close: () => void }) {
+  const { items, place, job, setMoves, say } = useCell()
+  const used = new Set(job.moves.map((m) => m.part))
+  const left = boxes.filter((b) => !used.has(b.id))
+  const sizes = [...new Map(left.map((b) => [b.size.join(), b])).values()]
+  const [size, setSize] = useState(sizes[0]?.size.join())
+  const [toId, setTo] = useState((places.find((p) => p.kind === 'pallet') ?? places[0]).id)
+  const [shape, setShape] = useState<{ columns: number; rows: number } | null>(null)
+  const to = places.find((p) => p.id === toId) ?? places[0]
+  const world = itemsAfter(items, job.moves)
+  const parts = left.filter((b) => b.size.join() === size && !world.some((w) => w.id === b.id && Math.abs(w.z - to.z - surfaces(to)[0].z) < 0.002 && near(w, to)))
+  if (!parts.length) {
+    return (
+      <div className="grid-form">
+        <p className="note-small">Every box that could go to {itemName(to)} is already in the task or stands there. Add or duplicate boxes first.</p>
+        <button className="link" onClick={close}>
+          Close
+        </button>
+      </div>
+    )
+  }
+  const room = gridRoom(parts[0], to)
+  const { columns, rows } = shape ?? gridShape(parts.length, room)
+  const grid = { columns: Math.min(columns, room.columns), rows: Math.min(rows, room.rows) }
+  const next = gridMoves(parts, to, grid, place, world)
+  const spots = grid.columns * grid.rows
+  return (
+    <div className="grid-form">
+      <label className="move-to">
+        <span>Boxes</span>
+        <select value={size} onChange={(e) => (setSize(e.target.value), setShape(null))}>
+          {sizes.map((b) => (
+            <option key={b.id} value={b.size.join()}>
+              {b.size.map((v) => Math.round(v * 1000)).join(' × ')} mm, {kg(weightOf(b))}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="move-to">
+        <span>Onto</span>
+        <select value={to.id} onChange={(e) => (setTo(e.target.value), setShape(null))}>
+          {places.map((p) => (
+            <option key={p.id} value={p.id}>
+              {itemName(p)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="move-fields">
+        <NumberField label="Columns" name="Columns" value={grid.columns} step={1} min={1} max={room.columns} digits={0} onChange={(v) => setShape({ ...grid, columns: Math.round(v) })} />
+        <NumberField label="Rows" name="Rows" value={grid.rows} step={1} min={1} max={room.rows} digits={0} onChange={(v) => setShape({ ...grid, rows: Math.round(v) })} />
+      </div>
+      <p className="note-small">
+        {spots} {spots === 1 ? 'spot' : 'spots'}, {parts.length} {parts.length === 1 ? 'box' : 'boxes'} free. Up to {room.columns} by {room.rows} fit, with
+        room for the fingers between them.
+      </p>
+      <div className="teach-add">
+        <button
+          className="button button-main"
+          disabled={!next.length || job.moves.length + next.length > MAX_MOVES}
+          onClick={() => {
+            setMoves([...job.moves, ...next])
+            useCell.getState().set({ picking: null, draft: null })
+            if (next.length < Math.min(parts.length, spots)) say('Some spots were taken, so they were left out.')
+            close()
+          }}
+        >
+          Add {next.length} {next.length === 1 ? 'part' : 'parts'}
+        </button>
+        <button className="button" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+const near = (a: Item, b: Item) => Math.abs(a.x - b.x) <= b.size[0] / 2 + b.size[1] / 2 && Math.abs(a.y - b.y) <= b.size[0] / 2 + b.size[1] / 2
+
+function Method() {
+  const speeds = useStudio((s) => catalog[s.robotId].speeds)
+  const name = useStudio((s) => catalog[s.robotId].name)
+  const { rampUp, travel, near: slow, fingers, settle } = ASSUMED
+  return (
+    <details className="method">
+      <summary>How the time is estimated</summary>
+      <ul>
+        <li>
+          Every joint of the {name} stays at or below {SPEED * 100}% of its highest speed, {speeds.value.join(', ')}°/s, from the{' '}
+          <a href={speeds.source} target="_blank" rel="noreferrer">
+            manufacturer
+          </a>
+          .
+        </li>
+        <li>
+          Assumed, because the datasheets do not say: a joint needs {rampUp} s to get to that speed. The tool moves at up to {travel} m/s,
+          and {slow} m/s straight down to a part and up again. The grip takes {settle} s to build up or let go.
+        </li>
+        <li>The fingers move at {fingers * 1000} mm/s. The manual of the 2F-85 allows 20 to 150 mm/s.</li>
+        <li>Not included: delays in the controller, cameras, and waiting for parts.</li>
+      </ul>
+      <p>Collisions are checked with simplified shapes. This is not a safety assessment.</p>
+    </details>
+  )
+}

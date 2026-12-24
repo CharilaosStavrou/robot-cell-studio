@@ -12,6 +12,7 @@ import { FitPanel } from './FitPanel.tsx'
 import { Inspector } from './Inspector.tsx'
 import { NumberField } from './NumberField.tsx'
 import { Palette } from './Palette.tsx'
+import { TeachPanel } from './TeachPanel.tsx'
 
 type Tab = 'add' | 'robot' | 'tool' | 'joints'
 const tabs: { id: Tab; label: string }[] = [
@@ -29,11 +30,13 @@ export function ControlPanel() {
   // The selected object takes over the panel. On a phone, a tab brings the rest back.
   const [covered, setCovered] = useState(false)
   const fitOpen = useCell((s) => s.fitOpen)
+  const teachOpen = useCell((s) => s.teachOpen)
   useEffect(() => {
     setCovered(selected !== null)
     if (selected !== null) useCell.getState().set({ fitOpen: false, picking: null })
   }, [selected])
-  const shown = fitOpen ? 'fit' : covered ? 'item' : tab
+  const teaching = teachOpen && !fitOpen && selected === null
+  const shown = fitOpen ? 'fit' : teaching ? 'teach' : covered ? 'item' : tab
   const panel = useRef<HTMLElement>(null)
   useEffect(() => {
     panel.current?.scrollTo(0, 0)
@@ -49,13 +52,14 @@ export function ControlPanel() {
               setTab(t.id)
               setCovered(false)
               useCell.getState().set({ fitOpen: false, picking: null })
+              useCell.getState().closeTeach()
             }}
           >
             {t.label}
           </button>
         ))}
       </div>
-      {fitOpen ? <FitPanel /> : <Inspector />}
+      {fitOpen ? <FitPanel /> : teaching ? <TeachPanel /> : <Inspector />}
       <section className="section section-add">
         <Palette />
       </section>

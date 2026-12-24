@@ -10,7 +10,7 @@ import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
 import { STAND_HEIGHT, armHits, itemsOverlap } from './check.ts'
 import type { ArmHits, Place } from './check.ts'
-import { surfaces, toCell, toItem } from './items.ts'
+import { halfExtent, surfaces, toCell, toItem, wrapTurn } from './items.ts'
 import type { Item } from './items.ts'
 import { checkPart, fitsFingers, percent } from './load.ts'
 import type { PartCheck } from './load.ts'
@@ -25,29 +25,31 @@ export interface Task {
 }
 
 /** The part as it would stand at the destination. */
-export function placedPart(part: Item, to: Item, x: number, y: number): Item {
+export function placedPart(part: Item, to: Item, x: number, y: number, turn = 0): Item {
   const [cx, cy] = toCell(to, x, y)
-  return { ...part, x: cx, y: cy, z: to.z + surfaces(to)[0].z, turn: to.turn }
+  return { ...part, x: cx, y: cy, z: to.z + surfaces(to)[0].z, turn: wrapTurn(to.turn + turn) }
 }
 
 /** Keeps a part inside the surface it is put on, as far as it fits. */
-export function onSurface(part: Item, to: Item, x: number, y: number): [number, number] {
+export function onSurface(part: Item, to: Item, x: number, y: number, turn = 0): [number, number] {
   const { at, half } = surfaces(to)[0]
+  const own = halfExtent(turn, part.size[0], part.size[1])
   const keep = (v: number, k: 0 | 1) => {
-    const room = Math.max(0, half[k] - part.size[k] / 2)
+    const room = Math.max(0, half[k] - own[k])
     return at[k] + Math.min(room, Math.max(-room, v - at[k]))
   }
   return [keep(x, 0), keep(y, 1)]
 }
 
-/** The free spot closest to the middle of a surface, or the middle when it is full. */
-export function freeSpotOn(part: Item, to: Item, items: readonly Item[]): [number, number] {
-  const { at, half } = surfaces(to)[0]
+/** The free spot closest to a point of a surface (its middle, if none is given), or that point when it is full. */
+export function freeSpotOn(part: Item, to: Item, items: readonly Item[], want?: [number, number]): [number, number] {
+  const { at: middle, half } = surfaces(to)[0]
+  const at = want ?? middle
   const others = items.filter((i) => i.id !== part.id && i.id !== to.id)
   const step = 0.05
   const [nx, ny] = [0, 1].map((k) => Math.floor(Math.max(0, half[k] - part.size[k] / 2) / step))
-  const spots: [number, number][] = []
-  for (let i = -nx; i <= nx; i++) for (let j = -ny; j <= ny; j++) spots.push([at[0] + i * step, at[1] + j * step])
+  const spots: [number, number][] = want ? [want] : []
+  for (let i = -nx; i <= nx; i++) for (let j = -ny; j <= ny; j++) spots.push([middle[0] + i * step, middle[1] + j * step])
   spots.sort((a, b) => Math.hypot(a[0] - at[0], a[1] - at[1]) - Math.hypot(b[0] - at[0], b[1] - at[1]))
   return spots.find(([x, y]) => !others.some((o) => itemsOverlap(placedPart(part, to, x, y), o))) ?? [at[0], at[1]]
 }
@@ -69,13 +71,17 @@ const AIR = 0.003
 export const gripHeight = (part: Pick<Item, 'size'>) =>
   Math.max(TIP + AIR, part.size[2] - Math.min(GRIP_DEPTH, part.size[2] / 2))
 
+/** The sides of a part the fingers can close across, the narrower one first. */
+export function gripSides({ size }: Pick<Item, 'size'>): (0 | 1)[] {
+  const narrow = size[0] < size[1] ? 0 : 1
+  return ([narrow, 1 - narrow] as (0 | 1)[]).filter((k, i) => i === 0 || fitsFingers(size[k]))
+}
+
 /** Every way to take a part from above, in the robot base frame: across each side that fits, both ways round. */
 export function gripPoses(part: Item, place: Place): Pose[] {
   const [x, y] = toItem(place, part.x, part.y)
   const pos: Vec3 = [x, y, part.z + gripHeight(part) - STAND_HEIGHT]
-  const narrow = part.size[0] < part.size[1] ? 0 : 1
-  const sides = [narrow, 1 - narrow].filter((k, i) => i === 0 || fitsFingers(part.size[k]))
-  return sides.flatMap((k) =>
+  return gripSides(part).flatMap((k) =>
     [0, 180].map((flip): Pose => {
       // The fingers close along Y of the tool, and Z of the tool points down.
       const yaw = toRad(part.turn - place.turn + (k === 1 ? 0 : 90) + flip)
@@ -96,7 +102,7 @@ export interface Reach {
 }
 
 /** More starting poses than while dragging, because a wrong "no" is worse here than a short wait. */
-const SEEDS = 40
+export const SEEDS = 40
 const touching = (h: ArmHits) => h.self.length + h.floor.length + h.stand.length + h.items.length
 
 /** Can the arm hold the part here, with the gripper pointing straight down? */

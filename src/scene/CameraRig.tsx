@@ -19,16 +19,17 @@ const FLIGHT = 0.95 // seconds
 
 /** Camera position and look-at point that show the whole cell. Tall screens need more distance. */
 function homeView(aspect: number): [number, number, number, number, number, number] {
-  const { items, place } = useCell.getState()
+  const { items, place, teachOpen } = useCell.getState()
   const b = bounds(items, place)
   const size = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2
   const { robotId } = useStudio.getState()
   const top = highestPoint(models[robotId], models[robotId].ready)
   const grow = Math.max(1, size / 1.25, 1 + (top - 0.72) * 0.7)
-  const k = (aspect < 0.9 ? 1.45 : aspect < 1.4 ? 1.15 : 1) * grow
+  const k = (aspect < 0.9 ? 1.45 : aspect < 1.4 ? 1.15 : 1) * grow * (teachOpen ? 1.16 : 1)
   const middle = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]
   const t = Math.min(1, Math.max(0, size / 1.25 - 1) * 2) // slide from the robot to the middle of a larger cell
-  const look = [place.x + 0.2 + (middle[0] - place.x - 0.2) * t, 0.62 - 0.12 * t + Math.max(0, top - 0.72) * 0.35, -(place.y + (middle[1] - place.y) * t)]
+  const look = [place.x + 0.2 + (middle[0] - place.x - 0.2) * t, 0.62 - 0.12 * t + Math.max(0, top - 0.72) * 0.35 - (teachOpen ? 0.16 * k : 0), // the timeline covers the lower edge
+    -(place.y + (middle[1] - place.y) * t)]
   const from = [2.12 * k, (0.8 + 0.75 * t) * k, 2.72 * k]
   return [look[0] + from[0], look[1] + from[1], look[2] + from[2], look[0], look[1], look[2]]
 }

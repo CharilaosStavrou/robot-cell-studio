@@ -14,7 +14,7 @@ export function SpecValue({ spec }: { spec: Spec | null }) {
 
 export function Specs({ robot }: { robot: CatalogEntry }) {
   const { payload, reach, weight } = robot.specs
-  const sources = [...new Set([payload, reach, weight].flatMap((s) => (s ? [s.source] : [])))]
+  const sources = [...new Set([payload, reach, weight, robot.speeds].flatMap((s) => (s ? [s.source] : [])))]
   return (
     <div className="specs">
       <dl>
@@ -31,6 +31,9 @@ export function Specs({ robot }: { robot: CatalogEntry }) {
           <dd><SpecValue spec={weight} /></dd>
         </div>
       </dl>
+      <p className="note-small spec-speeds">
+        Highest joint speed: {[...new Set([Math.min(...robot.speeds.value), Math.max(...robot.speeds.value)])].join(' to ')}°/s
+      </p>
       {robot.specNote && <p className="note-small spec-note">{robot.specNote}</p>}
       {sources.map((url, i) => (
         <a key={url} href={url} target="_blank" rel="noreferrer">

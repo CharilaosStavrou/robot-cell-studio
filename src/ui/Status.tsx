@@ -6,6 +6,7 @@ import { armPhrases, upper } from '../cell/words.ts'
 import { catalog } from '../robots/catalog.ts'
 import { armModel } from '../robots/models.ts'
 import { nameOf, useCell, useProblems } from '../state/cell.ts'
+import { usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import type { Change } from '../state/store.ts'
 import { stopSwing } from '../state/swing.ts'
@@ -14,12 +15,14 @@ const mm = (m: number) => `${Math.max(1, Math.round(m * 1000))} mm`
 
 /** Tells the user, in plain words, what is wrong or worth knowing right now. */
 export function Status() {
+  // While the task plays, notes about the cell at rest would only confuse.
+  const playing = usePlay((s) => s.mode !== 'off')
   return (
     <div className="status" role="status" aria-live="polite">
       <Toast />
       <PickPrompt />
-      <ArmMessage />
-      <ProblemNotes />
+      {!playing && <ArmMessage />}
+      {!playing && <ProblemNotes />}
     </div>
   )
 }
@@ -72,8 +75,8 @@ function PickPrompt() {
   if (!picking) return null
   return (
     <div className="note note-small-action note-pick">
-      <span>{picking === 'part' ? 'Click the box to pick up' : 'Click where the part should go'}</span>
-      <button className="link" onClick={() => set({ picking: null })}>
+      <span>{picking === 'part' || picking === 'job-part' ? 'Click the box to pick up' : 'Click where the part should go'}</span>
+      <button className="link" onClick={() => set({ picking: null, draft: null })}>
         Cancel
       </button>
     </div>
@@ -158,7 +161,7 @@ function ArmMessage() {
   const say = useCell((c) => c.say)
   const quiet = useCell((c) => c.moving !== null)
   const trouble = useProblems().bad.size > 0
-  const busy = useCell((c) => c.fitOpen || c.selected !== null)
+  const busy = useCell((c) => c.fitOpen || c.teachOpen || c.selected !== null)
   if (!s.started) return null
   if (s.change) return <ChangeMessage change={s.change} />
   const name = catalog[s.robotId].name

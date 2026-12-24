@@ -9,6 +9,8 @@ import { readCell, writeCell } from '../cell/file.ts'
 import type { Cell } from '../cell/file.ts'
 import { freeSpotOn, onSurface } from '../cell/fit.ts'
 import type { Task } from '../cell/fit.ts'
+import { MAX_MOVES, itemsAfter, spotNear, validMoves } from '../cell/job.ts'
+import type { Job, Move } from '../cell/job.ts'
 import { newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
 import { freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
@@ -48,7 +50,12 @@ interface CellState {
   task: Task | null
   /** Is that panel open, and does it wait for a click in the view? */
   fitOpen: boolean
-  picking: 'part' | 'spot' | null
+  picking: 'part' | 'spot' | 'job-part' | 'job-spot' | null
+  /** What the arm was taught, and the part of the next move while its destination is still open. */
+  job: Job
+  draft: string | null
+  /** Is the task panel with its timeline open? */
+  teachOpen: boolean
 
   add: (kind: Kind) => void
   /** Puts a new item under the pointer and returns its id. */
@@ -74,21 +81,29 @@ interface CellState {
   setDestination: (id: string, point?: [number, number]) => void
   /** Answers a click while the panel waits for one. */
   pick: (id: string, point: [number, number]) => void
-  set: (patch: Partial<Pick<CellState, 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
+  openTeach: () => void
+  closeTeach: () => void
+  /** Changes the taught moves as one undo step. */
+  setMoves: (moves: Move[]) => void
+  /** Teaches one more move: a part, and a point of the cell on what it goes to. */
+  teach: (part: string, to: string, point?: [number, number]) => void
+  /** Puts other items in the cell as one undo step. */
+  setItems: (items: Item[]) => void
+  set: (patch: Partial<Pick<CellState, 'draft' | 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
 }
 
 const HOME: Place = { x: 0, y: 0, turn: 0 }
 
 /** Everything undo has to bring back. */
 function capture(): Cell {
-  const { name, items, place, task } = useCell.getState()
+  const { name, items, place, task, job } = useCell.getState()
   const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task }
+  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job }
 }
-// The task is not part of an undo step: undo should not change the question.
-const key = ({ items, robot }: Cell) => JSON.stringify([items, robot])
+// The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
+const key = ({ items, robot, job }: Cell) => JSON.stringify([items, robot, job?.moves ?? []])
 
-function restore({ name, items, robot, task: kept }: Cell) {
+function restore({ name, items, robot, task: kept, job }: Cell) {
   const { selected, task } = useCell.getState()
   const keep = selected === ROBOT || items.some((i) => i.id === selected)
   useCell.setState({
@@ -97,6 +112,8 @@ function restore({ name, items, robot, task: kept }: Cell) {
     place: { x: robot.x, y: robot.y, turn: robot.turn },
     selected: keep ? selected : null,
     task: items.some((i) => i.id === task?.part) ? task : (kept ?? null),
+    job: job ?? { moves: [] },
+    draft: null,
     guides: [],
     moving: null,
   })
@@ -151,6 +168,9 @@ export const useCell = create<CellState>((set, get) => {
     task: null,
     fitOpen: false,
     picking: null,
+    job: { moves: [] },
+    draft: null,
+    teachOpen: false,
 
     add(kind) {
       const { items, place, selected } = get()
@@ -213,7 +233,12 @@ export const useCell = create<CellState>((set, get) => {
     remove(id) {
       const { items } = get()
       if (!items.some((i) => i.id === id)) return
-      finish({ items: removeItem(items, id), selected: null, guides: [], moving: null })
+      const { job, say } = get()
+      const left = removeItem(items, id)
+      const moves = validMoves(job.moves, left)
+      const gone = job.moves.length - moves.length
+      finish({ items: left, selected: null, guides: [], moving: null, ...(gone > 0 && { job: { moves } }) })
+      if (gone > 0) say(`${gone === 1 ? '1 part was' : `${gone} parts were`} taken out of the task too. Undo brings back both.`)
     },
 
     commit() {
@@ -253,7 +278,7 @@ export const useCell = create<CellState>((set, get) => {
       committed = cell
       restore(cell)
       autosave(cell)
-      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null })
+      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, teachOpen: Boolean(cell.job?.moves.length) })
       useStudio.getState().resetView()
     },
 
@@ -269,7 +294,8 @@ export const useCell = create<CellState>((set, get) => {
         return false
       }
       get().open(result.cell)
-      get().say(`Opened "${result.cell.name}"`)
+      const { lost } = result
+      get().say(`Opened "${result.cell.name}"${lost ? `. ${lost} ${lost === 1 ? 'step' : 'steps'} of its task did not match the cell and ${lost === 1 ? 'was' : 'were'} left out` : ''}`)
       return true
     },
 
@@ -288,7 +314,7 @@ export const useCell = create<CellState>((set, get) => {
       const boxes = items.filter((i) => i.kind === 'box')
       const known = boxes.some((b) => b.id === task?.part)
       const first = part ?? boxes.find((b) => b.id === selected)?.id ?? (known ? task!.part : boxes[0]?.id)
-      set({ fitOpen: true, picking: null })
+      set({ fitOpen: true, teachOpen: false, picking: null })
       if (first) get().setPart(first)
     },
 
@@ -310,16 +336,42 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     pick(id, point) {
-      const { picking, items, say, setPart, setDestination, task } = get()
+      const { picking, items, say, setPart, setDestination, task, draft, teach } = get()
       const item = items.find((i) => i.id === id)
-      if (picking === 'part') {
-        if (item?.kind === 'box') setPart(id)
-        else say('Click a box. Only boxes can be picked up.')
-      } else if (picking === 'spot') {
+      const teaching = picking === 'job-part' || picking === 'job-spot'
+      if (picking === 'part' || picking === 'job-part') {
+        if (item?.kind !== 'box') say('Click a box. Only boxes can be picked up.')
+        else if (teaching) set({ draft: id, picking: 'job-spot' })
+        else setPart(id)
+      } else if (picking) {
         if (!item || !surfaces(item).length) say('Nothing can stand there. Click a table, a conveyor or a pallet.')
-        else if (id === task?.part) say('That is the part itself. Click where it should go.')
+        else if (id === (teaching ? draft : task?.part)) say('That is the part itself. Click where it should go.')
+        else if (teaching) teach(draft!, id, point)
         else setDestination(id, point)
       }
+    },
+
+    openTeach() {
+      const { items, job } = get()
+      const first = job.moves.length === 0 && items.some((i) => i.kind === 'box')
+      set({ teachOpen: true, fitOpen: false, selected: null, draft: null, picking: first ? 'job-part' : null })
+    },
+    closeTeach: () => set({ teachOpen: false, picking: null, draft: null }),
+
+    setMoves: (moves) => finish({ job: { moves: moves.slice(0, MAX_MOVES) } }),
+    setItems: (items) => finish({ items, guides: [], moving: null }),
+
+    teach(id, toId, point) {
+      const { items, job, say, setMoves } = get()
+      if (job.moves.length >= MAX_MOVES) return say(`A task can have up to ${MAX_MOVES} parts.`)
+      // By then the parts taught before are where they were taken.
+      const world = itemsAfter(items, job.moves)
+      const [part, to] = [id, toId].map((i) => world.find((o) => o.id === i))
+      if (!part || !to || part === to || !surfaces(to).length) return
+      const { at } = surfaces(to)[0]
+      const [x, y] = spotNear(part, to, ...(point ? toItem(to, ...point) : at), world)
+      setMoves([...job.moves, { part: id, to: toId, x: onFloor(x), y: onFloor(y), turn: 0 }])
+      set({ picking: null, draft: null, teachOpen: true })
     },
   }
 })
@@ -370,6 +422,8 @@ function restoreFirst(cell: Cell) {
     items: cell.items,
     place: { x: robot.x, y: robot.y, turn: robot.turn },
     task: cell.task ?? null,
+    job: cell.job ?? { moves: [] },
+    teachOpen: Boolean(cell.job?.moves.length),
   })
   useStudio.setState({ robotId: robot.model })
   useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)

@@ -1,6 +1,7 @@
 export const colors = {
   backdrop: '#d9dbdd',
   accent: '#2f62f0',
+  path: '#5b7396',
   bad: '#d8301f',
   x: '#e0443e',
   y: '#22965f',

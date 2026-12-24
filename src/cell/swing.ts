@@ -48,7 +48,7 @@ export function swingAt({ via, seconds }: Swing, time: number): number[] {
 export const CHECK_STEP = 0.02
 /** For each joint, a distance that no point it moves is farther away than. */
 const arms = new Map<RobotModel, number[]>()
-function leverOf(model: RobotModel): number[] {
+export function leverOf(model: RobotModel): number[] {
   const known = arms.get(model)
   if (known) return known
   // From the shapes of each link outward along the chain; the gripper sits on the last one.

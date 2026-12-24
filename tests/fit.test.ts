@@ -128,7 +128,7 @@ describe('destination', () => {
 describe.each(examples)('example "$title"', ({ cell }) => {
   it('is a valid cell without overlaps or collisions', () => {
     const r = readCell(writeCell(cell))
-    expect(r.ok && r.cell).toEqual(cell)
+    expect(r.ok && r.cell).toEqual({ ...cell, task: cell.task ?? null, job: cell.job ?? { moves: [] } })
     expect(overlaps(cell.items, cell.robot)).toEqual([])
     // Swapping the arm must not start with a collision either.
     for (const model of robotIds) {
@@ -136,7 +136,7 @@ describe.each(examples)('example "$title"', ({ cell }) => {
       expect(hits, model).toEqual({ self: [], floor: [], stand: [], items: [] })
     }
   })
-  it('is too heavy for the UR5e, which could reach it, and fine for another arm', () => {
+  it.runIf(cell.task)('is too heavy for the UR5e, which could reach it, and fine for another arm', () => {
     const { part: id, to, x, y } = cell.task!
     const [part, table] = [id, to].map((i) => cell.items.find((o) => o.id === i)!)
     const fits = rank(robotIds.map((r) => assess(r, part, placedPart(part, table, x, y), cell.robot, cell.items)))

@@ -1,10 +1,10 @@
 # Robot Cell Studio
 
-Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, and see what it can reach and carry.
+Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, see what it can reach and carry, and teach it a pick-and-place task without code.
 
-![Which robot fits: a 4.5 kg steel part, a conveyor and a table, with every arm ranked](docs/which-robot-fits.png)
+![A UR10e takes three metal parts from a table to a pallet, shown at four times the speed](docs/teach-and-play.gif)
 
-**Status: phase 2B, before phase 3 of 4.** This version has the scene, six robot arms, a gripper, a mobile robot, the cell editor and the payload check. Task teaching and cycle-time estimates are not built yet.
+**Status: phase 3A of 4.** This version has the scene, six robot arms, a gripper, the cell editor, the payload check, and teaching and playing a task with the arm. The mobile robot stands still for now: driving it comes next.
 
 Not affiliated with the robot manufacturers. This is not a safety assessment.
 
@@ -26,7 +26,9 @@ Not affiliated with the robot manufacturers. This is not a safety assessment.
 - Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine and a MiR250 into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
 - Every box has a weight, with three ready-made parts. A bar shows the load of gripper and part against the rated payload, and a part that cannot be picked says why.
 - "Which robot fits?" checks every arm for one part and one destination, ranks them with reasons, and swaps the arm in with one click.
-- A start screen with a ready-made example, where the UR5e fails on weight.
+- "Teach a task": click a part, then its destination. The app plans the whole movement, checks it for collisions and plays it on a timeline with an estimated cycle time. A grid fills a pallet with many parts.
+- When a task is impossible, the app says why and offers a fix that it has already planned to the end: another arm, a table that moves closer, a free spot, another order.
+- A start screen with two examples: a UR10e that fills a pallet, and a part that is too heavy for the UR5e.
 - One button flies between 3D and a 2D plan with dimensions and reach circles.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
@@ -81,7 +83,7 @@ The arm never jumps into another posture. It stops, says so, and waits until you
 
 ## How the payload check works
 
-`checkPart` in `src/cell/load.ts` is the only place that decides whether an arm can pick a part. The bar, the marks in the scene and the ranking use it, and task teaching in phase 3 has to use it too.
+`checkPart` in `src/cell/load.ts` is the only place that decides whether an arm can pick a part. The bar, the marks in the scene, the ranking and task teaching use it.
 
 - Load = weight of the 2F-85 (0.925 kg) + weight of the part. Up to 80 % of the rated payload is green, up to 100 % amber, above that red.
 - The gripper has limits of its own: 5 kg, and 85 mm between the fingers.
@@ -89,6 +91,32 @@ The arm never jumps into another posture. It stops, says so, and waits until you
 - Order: arms that fit with load to spare, arms above 80 %, arms that touch something, arms that fail. Within a group the smaller payload comes first, then the shorter reach. Among arms that fail, the nearest miss comes first.
 
 The metal part is a block of 120 × 80 × 60 mm in solid steel, which gives 4.5 kg. The weights of the carton and the crate are examples.
+
+## How a task is planned
+
+![Which robot fits: a 4.5 kg steel part, a conveyor and a table, with every arm ranked](docs/which-robot-fits.png)
+
+A task is a list of parts with a destination each. For every part the planner (`src/cell/planner.ts`) builds approach, grip, lift, move, place, release and retreat, and at the end the way back to the start.
+
+1. **Shared checks first.** Payload, gripper and reach use the same functions as the payload bar and "Which robot fits?".
+2. **Ways to hold the part.** Every way of gripping from above is tried with several postures of the arm. Postures close to the start pose come first.
+3. **Routes.** The direct way comes first. If it is blocked, the planner tries lifting 200, 350 and 500 mm, a straight line, over the top, around the robot on both sides, and through the start pose.
+4. **Collisions.** The whole way is checked in steps in which no point of the arm travels more than 20 mm, 5 mm close to a part. The carried part is checked too. While travelling, everything keeps 10 mm away from everything else. A plan that touches something is never played.
+5. **When nothing works,** the planner leaves out one object at a time. The one that makes the difference is named as what blocks the way.
+
+Each movement is one smooth curve through its joint poses, with no jump in position, speed or acceleration. Planning runs in a worker, so the page stays responsive. Any change of the cell marks the plan as outdated and starts a new one.
+
+**The cycle time is an estimate.** It rests on these values:
+
+| Value | Where it comes from |
+| --- | --- |
+| Joint speed: at most 50 % of the highest | Official datasheets and product pages. For the iiwa 14 it is KUKA's [product page](https://my.kuka.com/s/product/lbr-iiwa-14-r820/01t58000002hnktAAA?language=en_US), "Speed with rated payload" |
+| Time to get up to that speed: 0.5 s | Assumption. The datasheets give no joint acceleration |
+| Tool speed: 1 m/s, and 0.25 m/s straight up or down at a part | Assumption |
+| Finger speed: 100 mm/s | Assumption. The 2F-85 manual allows 20 to 150 mm/s |
+| Time for the grip to build up or let go: 0.3 s | Assumption |
+
+`tests/planner.test.ts` plays plans for all six arms in small time steps and checks limits, speeds, acceleration, collisions and the final position a second time, separately from the planner.
 
 ## How collisions are found
 
@@ -98,9 +126,13 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 
 ## Limits
 
-- This is not a safety assessment. The simplified shapes can miss a light touch. The way of a posture change is checked. When you drag the tool, only the pose you see is.
+- This is not a safety assessment. The simplified shapes can miss a light touch. The ways of a task and of a posture change are checked. When you drag the tool, only the pose you see is.
 - The payload check compares rated payload only. Centre of gravity, speed and acceleration also matter, so check the payload diagram of the manufacturer.
-- "Which robot fits?" checks the two end poses, not the way between them.
+- "Which robot fits?" checks the two end poses, not the way between them. "Teach a task" checks the way as well.
+- "No way found" means that none of the routes above works. It does not prove that there is none.
+- The cycle time leaves out delays in the controller, cameras, waiting for parts, and the effect of the load on speed.
+- Browsers round numbers slightly differently. When a way just keeps its 10 mm, one browser can take it and another a longer one, so the cycle time can differ a little.
+- Parts are gripped from above only, and turned by 0° or 90° against their destination.
 - Except for points beyond the maximum distance, "out of reach" is a numerical result, not a proof.
 - The elbow of the UR5e and UR10e stops at ±180° here, although the datasheet allows ±360°. The source model and the ROS driver from Universal Robots use ±180°, because beyond that the elbow runs into the shoulder.
 - The UR5e source model rounds some link lengths, by up to 1 mm against the datasheet drawing.

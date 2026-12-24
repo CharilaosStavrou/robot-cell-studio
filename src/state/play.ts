@@ -1,0 +1,210 @@
+/**
+ * The plan of the taught task and its playback. A plan belongs to one exact cell: as soon as
+ * anything it depends on changes, it is outdated, playback stops, and a new one is made in the
+ * background. Playing never changes the cell itself, so it leaves no undo steps.
+ */
+import { create } from 'zustand'
+import type { Fix } from '../cell/fixes.ts'
+import { MAX_MOVES } from '../cell/job.ts'
+import { runPlan } from '../cell/runPlan.ts'
+import type { PlanMessage } from '../cell/runPlan.ts'
+import { frameAt } from '../cell/planner.ts'
+import type { Failure, Frame, Plan, PlanInput } from '../cell/planner.ts'
+import { useCell } from './cell.ts'
+import { useStudio } from './store.ts'
+
+export const SPEEDS = [0.25, 0.5, 1, 2, 4]
+
+interface PlayState {
+  plan: Plan | null
+  failure: Failure | null
+  /** Null while they are still being looked for. */
+  fixes: Fix[] | null
+  /** The cell changed after this plan was made. */
+  outdated: boolean
+  planning: boolean
+  /** Moves planned so far. */
+  done: number
+  /** Off means that the cell is shown as it is. */
+  mode: 'off' | 'playing' | 'paused'
+  /** Seconds since the start, in the time of the robot. */
+  time: number
+  speed: number
+  /** Play as soon as the plan is there. */
+  wanted: boolean
+
+  play: () => void
+  pause: () => void
+  /** Puts the arm and every part back where they were. */
+  reset: () => void
+  seek: (time: number) => void
+  setSpeed: (speed: number) => void
+  playWhenReady: () => void
+}
+
+export const usePlay = create<PlayState>((set, get) => ({
+  plan: null,
+  failure: null,
+  fixes: null,
+  outdated: false,
+  planning: false,
+  done: 0,
+  mode: 'off',
+  time: 0,
+  speed: 1,
+  wanted: false,
+
+  play() {
+    const { plan, outdated, time } = get()
+    set({ wanted: false }) // first, because what follows wakes the watcher below
+    if (!plan || outdated) return
+    useStudio.getState().recall()
+    useCell.getState().set({ picking: null, draft: null })
+    set({ mode: 'playing', time: time >= plan.seconds ? 0 : time })
+  },
+  pause: () => get().mode === 'playing' && set({ mode: 'paused' }),
+  reset: () => set({ mode: 'off', time: 0, wanted: false }),
+  seek(time) {
+    const { plan, outdated, mode } = get()
+    if (!plan || outdated) return
+    set({ time: Math.min(plan.seconds, Math.max(0, time)), mode: mode === 'off' ? 'paused' : mode })
+  },
+  setSpeed: (speed) => set({ speed }),
+  playWhenReady: () => {
+    set({ wanted: true })
+    look()
+  },
+}))
+
+let last: { plan: Plan; time: number; frame: Frame } | null = null
+/** What to show instead of the cell, or null when nothing plays. */
+export function shownFrame({ mode, plan, time } = usePlay.getState()): Frame | null {
+  if (mode === 'off' || !plan) return null
+  if (last?.plan !== plan || last.time !== time) last = { plan, time, frame: frameAt(plan, time) }
+  return last.frame
+}
+export const useFrameNow = () => usePlay(shownFrame)
+export const isPlaying = () => usePlay.getState().mode !== 'off'
+
+/** Moves playback on. Returns false when there is nothing left to do. */
+export function advancePlay(dt: number): boolean {
+  const { mode, plan, time, speed } = usePlay.getState()
+  if (mode !== 'playing' || !plan) return false
+  const next = time + dt * speed
+  usePlay.setState(next < plan.seconds ? { time: next } : { time: plan.seconds, mode: 'paused' })
+  return next < plan.seconds
+}
+
+const inputNow = (): PlanInput => {
+  const { items, place, job } = useCell.getState()
+  const { robotId, gripper, closed, goal } = useStudio.getState()
+  return { robot: robotId, gripper, closed, joints: goal, place, items, moves: job.moves.slice(0, MAX_MOVES) }
+}
+
+let worker: Worker | null = null
+let busy = false
+let timer = 0
+let planned = ''
+let look = () => {}
+
+const hear = (message: PlanMessage) => {
+  if (message.kind === 'progress') return usePlay.setState({ done: message.done })
+  if (message.kind === 'fixes') {
+    busy = false
+    return usePlay.setState({ fixes: message.fixes })
+  }
+  const { result } = message
+  if (result.ok) busy = false
+  usePlay.setState({
+    planning: false,
+    outdated: false,
+    plan: result.ok ? result.plan : null,
+    failure: result.ok ? null : result,
+    fixes: null,
+  })
+  look()
+}
+
+function start(input: PlanInput) {
+  if (typeof Worker === 'undefined') return runPlan(input, hear)
+  // One that still works on an old cell cannot be told to stop, so it is replaced.
+  if (busy) {
+    worker?.terminate()
+    worker = null
+  }
+  if (!worker) {
+    worker = new Worker(new URL('../cell/plan.worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (e: MessageEvent<PlanMessage>) => hear(e.data)
+    worker.onerror = () => {
+      busy = false
+      worker = null
+      planned = ''
+      usePlay.setState({ planning: false, fixes: [], failure: { ok: false, cause: 'way', move: 0, blocker: null, why: 'Planning stopped because of an error in the app. Change something to try again.' } })
+    }
+  }
+  busy = true
+  worker.postMessage(input)
+}
+
+/** Keeps the plan in step with the cell, and playback running. */
+export function watchPlay(): () => void {
+  let frame = 0
+  let before = 0
+  const tick = (now: number) => {
+    const more = advancePlay(Math.min(0.1, (now - before) / 1000))
+    before = now
+    frame = more ? requestAnimationFrame(tick) : 0
+  }
+  let seen: unknown[] = []
+  look = () => {
+    const cell = useCell.getState()
+    const studio = useStudio.getState()
+    const now = [cell.items, cell.place, cell.job, studio.robotId, studio.gripper, studio.closed, studio.goal]
+    if (now.some((v, i) => v !== seen[i])) {
+      seen = now
+      const input = inputNow()
+      const key = JSON.stringify(input)
+      if (key !== planned) {
+        clearTimeout(timer)
+        planned = ''
+        if (!input.moves.length) {
+          planned = key
+          usePlay.setState({ plan: null, failure: null, fixes: null, outdated: false, planning: false, mode: 'off', time: 0 })
+        } else {
+          usePlay.setState({ outdated: true, planning: true, done: 0, mode: 'off', time: 0 })
+          const later = () => {
+            const { moving } = useCell.getState()
+            const { dragging, change, loading } = useStudio.getState()
+            // Wait until the user lets go and the arm stands still.
+            if (moving || dragging || change?.phase === 'moving' || change?.phase === 'waiting' || loading) {
+              timer = window.setTimeout(later, 200)
+              return
+            }
+            const latest = inputNow()
+            planned = JSON.stringify(latest)
+            start(latest)
+          }
+          timer = window.setTimeout(later, 250)
+        }
+      }
+    }
+    const { wanted, plan, outdated, mode, failure } = usePlay.getState()
+    if (wanted && plan && !outdated && !studio.loading && studio.started) usePlay.getState().play()
+    else if (wanted && failure && !outdated) usePlay.setState({ wanted: false })
+    if (usePlay.getState().mode === 'playing' && !frame) {
+      before = performance.now()
+      frame = requestAnimationFrame(tick)
+    } else if (mode === 'off' && frame) {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+  }
+  const stops = [useCell.subscribe(() => look()), useStudio.subscribe(() => look()), usePlay.subscribe(() => look())]
+  look()
+  return () => {
+    stops.forEach((s) => s())
+    cancelAnimationFrame(frame)
+    clearTimeout(timer)
+    look = () => {}
+  }
+}

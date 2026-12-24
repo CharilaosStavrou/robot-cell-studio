@@ -1,5 +1,5 @@
 import type { ThreeEvent } from '@react-three/fiber'
-import { useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { Html, Line } from '@react-three/drei'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -7,9 +7,11 @@ import type { Group } from 'three'
 import { ROBOT, STAND_HEIGHT, STAND_RADIUS } from '../cell/check.ts'
 import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
+import { itemsAfter } from '../cell/job.ts'
 import { checkPart } from '../cell/load.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
+import { isPlaying, shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { startDrag, startTurn } from './drag.ts'
 import { shapes } from './ItemShapes.tsx'
@@ -19,18 +21,80 @@ import { tint } from './tint.ts'
 export function Items() {
   const items = useCell((s) => s.items)
   const { bad } = useProblems()
+  const playing = usePlay((s) => s.mode !== 'off')
+  const blocker = usePlay((s) => (s.outdated ? null : (s.failure?.blocker ?? null)))
+  const teaching = useCell((s) => s.teachOpen)
   return (
     <>
       {items.map((item) => (
-        <Solid key={item.id} item={item} bad={bad.has(item.id)} />
+        <Solid key={item.id} item={item} bad={!playing && (bad.has(item.id) || (teaching && item.id === blocker))} />
       ))}
-      <Marks />
-      <Ghost />
-      <Guides />
-      <Selection />
+      <Played />
+      {!playing && (
+        <>
+          <Marks />
+          <Ghost />
+          <Goals />
+          <Guides />
+          <Selection />
+        </>
+      )}
     </>
   )
 }
+
+const groups = new Map<string, Group>()
+const rest = (group: Group, item: Item) => {
+  group.position.set(item.x, item.z, -item.y)
+  group.rotation.set(0, toRad(item.turn), 0)
+}
+/** While the task plays, parts stand where it has put them, and one rides in the gripper. */
+function Played() {
+  const moved = useRef<Set<string>>(new Set())
+  useFrame(() => {
+    const frame = shownFrame()
+    const plan = usePlay.getState().plan
+    if (!frame || !plan) {
+      if (moved.current.size === 0) return
+      for (const item of useCell.getState().items) if (moved.current.has(item.id)) rest(groups.get(item.id)!, item)
+      moved.current.clear()
+      return
+    }
+    for (const { id } of plan.loads) {
+      const group = groups.get(id)
+      const item = frame.items.find((i) => i.id === id)
+      if (!group || !item) continue
+      moved.current.add(id)
+      if (frame.held?.id !== id) {
+        rest(group, item)
+        continue
+      }
+      // From the cell, where Z is up, to the scene, where Y is up.
+      const { pos, quat } = frame.held
+      group.position.set(pos[0], pos[2], -pos[1])
+      group.quaternion.set(quat[0], quat[2], -quat[1], quat[3])
+    }
+  }, -1)
+  return null
+}
+
+/** Where the parts of the task will stand, and the part whose destination is being chosen. */
+function Goals() {
+  const open = useCell((s) => s.teachOpen)
+  const items = useCell((s) => s.items)
+  const moves = useCell((s) => s.job.moves)
+  const draft = useCell((s) => s.items.find((i) => i.id === s.draft))
+  if (!open) return null
+  const goals = moves.map((_, i) => itemsAfter(items, moves, i + 1).find((o) => o.id === moves[i].part))
+  return (
+    <>
+      {goals.map((g, i) => g && <Frame key={i} item={g} filled />)}
+      {draft && <Frame item={draft} />}
+    </>
+  )
+}
+
+export const LOCKED = 'The task is playing. Press Reset to change the cell.'
 
 /** Press to select, drag to move. With a finger, only what is selected moves, so the view can turn. */
 export function Grab({ id, children }: { id: string; children: ReactNode }) {
@@ -47,7 +111,7 @@ export function Grab({ id, children }: { id: string; children: ReactNode }) {
   return (
     <group
       onPointerDown={(e: ThreeEvent<PointerEvent>) => {
-        if (e.button !== 0 || flat()) return
+        if (e.button !== 0 || flat() || isPlaying()) return
         // The handle on the tool shows through everything, so it also comes first.
         if (e.intersections.some((i) => i.object.layers.isEnabled(GUIDE_LAYER))) return
         if (useCell.getState().picking) return
@@ -58,7 +122,8 @@ export function Grab({ id, children }: { id: string; children: ReactNode }) {
       onClick={(e) => {
         if (flat() || e.delta > 6) return
         e.stopPropagation()
-        const { picking, pick, set } = useCell.getState()
+        const { picking, pick, set, say } = useCell.getState()
+        if (isPlaying()) return say(LOCKED)
         if (picking) pick(id, [e.point.x, -e.point.z])
         else set({ selected: id })
       }}
@@ -82,6 +147,12 @@ const Solid = memo(function Solid({ item, bad }: { item: Item; bad: boolean }) {
     if (ref.current) tint(ref.current, bad)
     invalidate()
   })
+  useEffect(() => {
+    const group = ref.current
+    if (!group) return
+    groups.set(item.id, group)
+    return () => void groups.delete(item.id)
+  }, [item.id])
   return (
     <group ref={ref} position={[item.x, item.z, -item.y]} rotation={[0, toRad(item.turn), 0]}>
       <Grab id={item.id}>

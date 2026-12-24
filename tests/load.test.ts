@@ -93,7 +93,7 @@ describe('parts', () => {
 
   it('keeps weight and looks in a file', () => {
     const r = read(() => {})
-    expect(r.ok && r.cell).toEqual(base)
+    expect(r.ok && r.cell).toEqual({ ...base, job: { moves: [] } })
   })
   it('reads files from before parts had a weight', () => {
     const r = read((c) => {

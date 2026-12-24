@@ -8,13 +8,44 @@ export interface Example {
   id: string
   title: string
   text: string
+  /** Starts to play as soon as it is open. */
+  plays?: boolean
   cell: Cell
 }
 
 const table: Item = { id: 'table-1', kind: 'table', x: 0.05, y: 0.72, z: 0, turn: 0, size: [...kinds.table.size] }
 const conveyor: Item = { id: 'conveyor-1', kind: 'conveyor', x: 0.65, y: -1.05, z: 0, turn: 90, size: [1.6, 0.5, 0.75] }
 
+const metal = (n: number, x: number, y: number): Item => ({
+  id: `box-${n}`, kind: 'box', x, y, z: 0.75, turn: 0, size: [...presets.metal.size], weight: presets.metal.weight, make: 'metal',
+})
+
 export const examples: Example[] = [
+  {
+    id: 'pallet',
+    title: 'Three metal parts onto a pallet',
+    text: 'A UR10e takes steel blocks of 4.5 kg from a table and sets them down on a pallet. Every movement is planned and checked first.',
+    plays: true,
+    cell: {
+      name: 'Parts to pallet',
+      robot: { model: 'ur10e', gripper: true, closed: false, joints: models.ur10e.ready.slice(), x: 0, y: 0, turn: 0 },
+      items: [
+        { id: 'table-1', kind: 'table', x: 0.35, y: -0.85, z: 0, turn: 0, size: [...kinds.table.size] },
+        { id: 'pallet-1', kind: 'pallet', x: 0.45, y: 0.95, z: 0, turn: 0, size: [...kinds.pallet.size] },
+        { id: 'fence-1', kind: 'fence', x: -0.75, y: 0, z: 0, turn: 90, size: [2.7, 0.05, 1.8] },
+        metal(1, 0.1, -0.7),
+        metal(2, 0.35, -0.7),
+        metal(3, 0.6, -0.7),
+      ],
+      job: {
+        moves: [
+          { part: 'box-1', to: 'pallet-1', x: -0.3, y: -0.05, turn: 0 },
+          { part: 'box-2', to: 'pallet-1', x: 0, y: -0.05, turn: 0 },
+          { part: 'box-3', to: 'pallet-1', x: 0.3, y: -0.05, turn: 0 },
+        ],
+      },
+    },
+  },
   {
     id: 'heavy-part',
     title: 'A part that is too heavy',

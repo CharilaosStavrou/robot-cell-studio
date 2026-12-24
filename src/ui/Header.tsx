@@ -9,7 +9,7 @@ const ctrl = mac ? '⌘' : 'Ctrl+'
 
 export function Header() {
   const { showReach, set, resetView } = useStudio()
-  const { view, past, future, undo, redo, fitOpen, openFit, set: setCell } = useCell()
+  const { view, past, future, undo, redo, fitOpen, openFit, teachOpen, openTeach, closeTeach, set: setCell } = useCell()
   // Changes still waiting for their undo step count too.
   return (
     <header className="header">
@@ -19,6 +19,9 @@ export function Header() {
         </button>
       </h1>
       <div className="header-tools">
+        <button className="chip chip-teach" aria-pressed={teachOpen} onClick={teachOpen ? closeTeach : openTeach}>
+          Teach<span> a task</span>
+        </button>
         <button className="chip chip-which" aria-pressed={fitOpen} onClick={() => (fitOpen ? setCell({ fitOpen: false, picking: null }) : openFit())}>
           Which robot fits?
         </button>

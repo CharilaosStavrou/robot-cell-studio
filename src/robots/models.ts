@@ -31,6 +31,23 @@ export const parts: Record<ModelId, PartModel> = { ...models, gripper2f85: gripp
 export const GRIPPER_CLOSED = 0.8
 export const gripperAngles = (driver: number) => gripper.follow.map((f) => f * driver)
 
+/** Metres between the two pads at a driver angle, measured on the model. */
+export function fingerGap(driver: number): number {
+  const i = gripper.links.findIndex((l) => l.name === 'right_silicone_pad')
+  const { pos, quat } = linkPoses(gripper, gripperAngles(driver))[i]
+  return 2 * Math.max(0, Math.min(...gripper.links[i].shapes.flat().map((p) => pos[0] + rotate(quat, p)[0])))
+}
+/** The driver angle at which the pads touch both sides of something this wide. */
+export function gripAngle(width: number): number {
+  let [open, shut] = [0, GRIPPER_CLOSED]
+  for (let i = 0; i < 24; i++) {
+    const mid = (open + shut) / 2
+    if (fingerGap(mid) > width) open = mid
+    else shut = mid
+  }
+  return open
+}
+
 const grip = toolPoseFrom(gripper, linkPoses(gripper, gripperAngles(0)))
 const flanged = Object.fromEntries(
   robotIds.map((id) => {

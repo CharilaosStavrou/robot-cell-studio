@@ -1,5 +1,5 @@
 /** Finds what is wrong with a cell: things inside each other, and an arm that hits something. */
-import { armSolids, linksTouching, selfHits, solid, solidsTouch } from '../collision/arm.ts'
+import { anyTouch, armSolids, linksTouching, linksTouchingLoad, selfHits, solid } from '../collision/arm.ts'
 import type { Solid } from '../collision/arm.ts'
 import { toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
@@ -63,8 +63,6 @@ const standInBase = standBlocks.map((b) => solid(b.map(([x, y, z]) => [x, y, z -
 const standSolids = ({ x, y }: Place) =>
   [...standBlocks, foot].map((b) => solid(b.map((p) => [p[0] + x, p[1] + y, p[2]] as Vec3)))
 
-const anyInside = (a: Solid[], b: Solid[]) => a.some((p) => b.some((q) => solidsTouch(p, q)))
-
 /** Fence panels may share a corner post, so their ends do not count against each other. */
 function forPair(item: Item, other: Item | null): Solid[] {
   if (item.kind !== 'fence' || other?.kind !== 'fence') return itemSolids(item, TOUCH)
@@ -77,12 +75,12 @@ const near = (a: Item, b: Item) =>
   a.z < b.z + b.size[2] &&
   b.z < a.z + a.size[2]
 
-export const itemsOverlap = (a: Item, b: Item) => near(a, b) && anyInside(forPair(a, b), forPair(b, a))
+export const itemsOverlap = (a: Item, b: Item) => near(a, b) && anyTouch(forPair(a, b), forPair(b, a))
 
 export function overlapsRobot(item: Item, place: Place): boolean {
   const reach = Math.hypot(item.size[0], item.size[1]) / 2 + STAND_RADIUS
   if (Math.hypot(item.x - place.x, item.y - place.y) > reach) return false
-  return anyInside(itemSolids(item, TOUCH), standSolids(place))
+  return anyTouch(itemSolids(item, TOUCH), standSolids(place))
 }
 
 /** Pairs of ids that stand inside each other. */
@@ -101,30 +99,72 @@ export interface ArmHits {
   floor: number[]
   stand: number[]
   items: { id: string; links: number[] }[]
+  /** What the part in the gripper runs into: ids of items, links of the arm, the stand or the floor. */
+  load?: { items: string[]; links: number[]; stand: boolean; floor: boolean }
 }
 
-/** Checks the arm in one pose against itself, the floor, its stand and every item. */
-export function armHits(arm: ArmState, place: Place, items: readonly Item[]): ArmHits {
-  const model = models[arm.model]
-  const solids = armSolids(model, arm.joints, arm.gripper ? (arm.closed ? GRIPPER_CLOSED : 0) : null)
-  const under = (pieces: Solid[]) => pieces.some((p) => p.points.some((q) => q[2] < -STAND_HEIGHT))
-  const floor = model.links.flatMap((l, i) => (l.parent >= 0 && under(solids.links[i]) ? [i] : []))
-  if (under(solids.gripper)) floor.push(model.links.length)
-
-  // The arm stays in its own frame and the items are brought into it.
+/** An item in the robot base frame, ready to be checked against many poses. */
+export interface Obstacle {
+  id: string
+  solids: Solid[]
+}
+export function obstacles(place: Place, items: readonly Item[]): Obstacle[] {
   const [c, s] = [Math.cos(toRad(place.turn)), Math.sin(toRad(place.turn))]
   const toBase = ([x, y, z]: Vec3): Vec3 => {
     const [dx, dy] = [x - place.x, y - place.y]
     return [dx * c + dy * s, dy * c - dx * s, z - STAND_HEIGHT]
   }
-  const reach = Math.max(
-    ...[...solids.links.flat(), ...solids.gripper].map((p) => Math.hypot(p.center[0], p.center[1]) + p.radius),
-  )
-  const hits = items.flatMap((item) => {
-    const away = Math.hypot(item.x - place.x, item.y - place.y) - Math.hypot(item.size[0], item.size[1]) / 2
-    if (away > reach) return []
-    const links = linksTouching(model, solids, itemSolids(item).map((p) => solid(p.points.map(toBase))))
-    return links.length ? [{ id: item.id, links }] : []
-  })
-  return { self: selfHits(model, solids), floor, stand: linksTouching(model, solids, standInBase), items: hits }
+  return items.map((item) => ({ id: item.id, solids: itemSolids(item).map((p) => solid(p.points.map(toBase))) }))
 }
+
+/** Corners of a part around its own frame: middle of its underside, slightly smaller than it is. */
+export const loadCorners = (size: Item['size']): Vec3[] =>
+  corners({ at: [0, 0, size[2] / 2], half: [size[0] / 2, size[1] / 2, size[2] / 2] }, TOUCH)
+
+const under = (pieces: Solid[], margin = 0) =>
+  pieces.some((p) => p.center[2] - p.radius < margin - STAND_HEIGHT && p.points.some((q) => q[2] < -STAND_HEIGHT + margin))
+
+/**
+ * Checks one pose. `grip` is the angle of the fingers, or null without a gripper, and `load`
+ * the part they hold. With a `margin`, things that come this close count too. The margin does
+ * not apply between parts of the arm and the stand, which are always close to each other.
+ */
+export function poseHits(
+  robot: RobotId,
+  joints: readonly number[],
+  grip: number | null,
+  world: readonly Obstacle[],
+  load: Solid | null = null,
+  margin = 0,
+): ArmHits {
+  const model = models[robot]
+  const solids = armSolids(model, joints, grip)
+  const floor = model.links.flatMap((l, i) => (l.parent >= 0 && under(solids.links[i], margin) ? [i] : []))
+  if (under(solids.gripper, margin)) floor.push(model.links.length)
+  const hits: ArmHits = {
+    self: selfHits(model, solids),
+    floor,
+    stand: linksTouching(model, solids, standInBase),
+    items: world.flatMap(({ id, solids: s }) => {
+      const links = linksTouching(model, solids, s, margin)
+      return links.length ? [{ id, links }] : []
+    }),
+  }
+  if (load) {
+    hits.load = {
+      items: world.filter((o) => anyTouch([load], o.solids, margin)).map((o) => o.id),
+      links: linksTouchingLoad(model, solids, [load]),
+      stand: anyTouch([load], standInBase, margin),
+      floor: under([load], margin),
+    }
+  }
+  return hits
+}
+
+export const isFree = ({ self, floor, stand, items, load }: ArmHits) =>
+  !(self.length || floor.length || stand.length || items.length) &&
+  !(load && (load.items.length || load.links.length || load.stand || load.floor))
+
+/** Checks the arm in one pose against itself, the floor, its stand and every item. */
+export const armHits = (arm: ArmState, place: Place, items: readonly Item[]): ArmHits =>
+  poseHits(arm.model, arm.joints, arm.gripper ? (arm.closed ? GRIPPER_CLOSED : 0) : null, obstacles(place, items))

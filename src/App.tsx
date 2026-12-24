@@ -4,6 +4,7 @@ import { ROBOT } from './cell/check.ts'
 import { GRID, TURN_STEP } from './cell/place.ts'
 import { resumeCell, startHistory, useCell, watchHistory } from './state/cell.ts'
 import { useStudio } from './state/store.ts'
+import { usePlay, watchPlay } from './state/play.ts'
 import { watchSwing } from './state/swing.ts'
 import { Cells, openFile } from './ui/Cells.tsx'
 import { ControlPanel } from './ui/ControlPanel.tsx'
@@ -15,6 +16,7 @@ import { Plan } from './ui/Plan.tsx'
 import { SpecCard } from './ui/SpecCard.tsx'
 import { Start, wantsStart } from './ui/Start.tsx'
 import { Status } from './ui/Status.tsx'
+import { Timeline } from './ui/Timeline.tsx'
 
 // The page and its controls appear while the 3D engine is still downloading.
 const Studio = lazy(() => import('./scene/Studio.tsx').then((m) => ({ default: m.Studio })))
@@ -36,12 +38,14 @@ export function App() {
 function Main() {
   const dialog = useStudio((s) => s.dialog)
   const showFps = useStudio((s) => s.showFps)
+  const teaching = useCell((s) => s.teachOpen)
   useEffect(() => {
     const asked = new URLSearchParams(location.search).get('robot')
     const first = useStudio.getState().robotId
     resumeCell()
     if (!asked && wantsStart()) useStudio.getState().set({ dialog: 'start' })
     const stopSwings = watchSwing()
+    const stopPlay = watchPlay()
     const s = useStudio.getState()
     const other = asked === first && s.robotId !== first
     let stop = () => {}
@@ -55,12 +59,13 @@ function Main() {
       live = false
       stop()
       stopSwings()
+      stopPlay()
     }
   }, [])
   useShortcuts()
   useFileDrop()
   return (
-    <div className="app">
+    <div className="app" data-teach={teaching}>
       <main className="stage">
         <Suspense>
           <Studio />
@@ -75,10 +80,14 @@ function Main() {
           </Suspense>
         )}
         <Loading />
-        <div className="stage-foot">
-          <SpecCard />
-          <Dock />
-        </div>
+        {teaching ? (
+          <Timeline />
+        ) : (
+          <div className="stage-foot">
+            <SpecCard />
+            <Dock />
+          </div>
+        )}
       </main>
       <ControlPanel />
       {dialog === 'gallery' && (
@@ -111,7 +120,12 @@ function useShortcuts() {
         if (key === 'd' && item) return done(), cell.duplicate(item.id)
         return
       }
-      if (key === 'escape' && cell.picking) return cell.set({ picking: null })
+      if (key === 'escape' && cell.picking) return cell.set({ picking: null, draft: null })
+      if (cell.teachOpen) {
+        const { mode, play, pause, reset } = usePlay.getState()
+        if (key === ' ' && !at.closest('button, summary')) return done(), mode === 'playing' ? pause() : play()
+        if (key === 'escape' && mode !== 'off') return reset()
+      }
       if (e.altKey || !it || !id) return
       if (key === 'escape') return cell.set({ selected: null })
       if ((key === 'delete' || key === 'backspace') && item) return done(), cell.remove(id)

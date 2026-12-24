@@ -5,6 +5,7 @@ import type { DirectionalLight, WebGLRenderer } from 'three'
 import { ROBOT } from '../cell/check.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
+import { isPlaying, usePlay } from '../state/play.ts'
 import { FrameWatch, guessQuality, lower, qualitySettings } from '../state/quality.ts'
 import { STAND_HEIGHT, useLevel, useStudio } from '../state/store.ts'
 import { CameraRig } from './CameraRig.tsx'
@@ -16,6 +17,7 @@ import { Reach } from './Reach.tsx'
 import { Robot } from './Robot.tsx'
 import { Stand } from './Stand.tsx'
 import { StudioLight } from './StudioLight.tsx'
+import { TaskPath } from './TaskPath.tsx'
 import { ToolHandle } from './ToolHandle.tsx'
 import { motion } from './motion.ts'
 import { bounds, usePlan } from './plan.ts'
@@ -23,7 +25,6 @@ import { colors } from './theme.ts'
 
 // Loaded only when the quality level needs it.
 const Effects = lazy(() => import('./Effects.tsx'))
-
 
 function describeDevice(gl: WebGLRenderer) {
   const context = gl.getContext()
@@ -59,6 +60,7 @@ function DrawOnChange() {
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => useStudio.subscribe(() => invalidate()), [invalidate])
   useEffect(() => useCell.subscribe(() => invalidate()), [invalidate])
+  useEffect(() => usePlay.subscribe(() => invalidate()), [invalidate])
   return null
 }
 
@@ -115,6 +117,7 @@ export function Studio() {
   const showFps = useStudio((s) => s.showFps)
   const place = useCell((s) => s.place)
   const covered = usePlan((s) => s.shown)
+  const playing = usePlay((s) => s.mode !== 'off')
   const standBad = useProblems().bad.has(ROBOT)
   const toneMapping = settings.ambientOcclusion ? NoToneMapping : NeutralToneMapping
   const camera = useMemo(() => ({ fov: 30, near: 0.05, far: 60, position: [3.8, 2, 3.4] as const }), [])
@@ -123,7 +126,7 @@ export function Studio() {
     <Canvas
       className="studio-canvas"
       frameloop={paused || covered ? 'never' : showFps ? 'always' : 'demand'}
-      onPointerMissed={() => useCell.getState().set({ selected: null })}
+      onPointerMissed={() => !isPlaying() && useCell.getState().set({ selected: null })}
       dpr={[1, settings.maxDpr]}
       shadows="percentage"
       camera={{ ...camera, position: [...camera.position] }}
@@ -147,6 +150,7 @@ export function Studio() {
       <Floor reflection={settings.reflection} />
       <Reach />
       <Items />
+      <TaskPath />
       {showFps && <FrameRate />}
       <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
         <Grab id={ROBOT}>
@@ -156,8 +160,8 @@ export function Studio() {
           {started && (
             <>
               <Robot />
-              <JointRing />
-              <ToolHandle />
+              {!playing && <JointRing />}
+              {!playing && <ToolHandle />}
             </>
           )}
         </group>

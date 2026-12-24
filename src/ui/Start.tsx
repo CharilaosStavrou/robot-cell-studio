@@ -1,6 +1,7 @@
 import { examples } from '../cell/examples.ts'
 import type { Example } from '../cell/examples.ts'
 import { useCell } from '../state/cell.ts'
+import { usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { Modal } from './Modal.tsx'
 
@@ -19,15 +20,16 @@ export function wantsStart(): boolean {
 export function Start() {
   const { name, items, open, clear, set } = useCell()
   const close = () => useStudio.getState().set({ dialog: null })
-  const show = ({ cell }: Example) => {
+  const show = ({ cell, plays }: Example) => {
     open(structuredClone(cell))
     // Start with the problem in view: the part and its load.
     set({ selected: cell.task?.part ?? null, view: '3d' })
     close()
+    if (plays) usePlay.getState().playWhenReady()
   }
   return (
     <Modal title="Robot Cell Studio" className="start">
-      <p className="lead">Design a robot cell with real robot models, and find out which arm can do the job.</p>
+      <p className="lead">Design a robot cell with real robot models, find out which arm can do the job, and teach it a task without code.</p>
       <div className="start-own">
         {items.length > 0 && (
           <button className="button button-main" onClick={close}>
@@ -51,6 +53,7 @@ export function Start() {
           <span>
             <strong>{e.title}</strong>
             {e.text}
+            {e.plays && <em>Click to watch it</em>}
           </span>
         </button>
       ))}
