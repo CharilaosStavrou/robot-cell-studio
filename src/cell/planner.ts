@@ -119,6 +119,8 @@ export interface Failure {
   bump?: Pose2
   /** Everything where it stands at that moment, when the mobile robot has moved. */
   world?: Item[]
+  /** A pose of the arm that would solve it. */
+  joints?: number[]
 }
 export type PlanResult = { ok: true; plan: Plan } | Failure
 
@@ -170,20 +172,29 @@ const WHERE: Record<Stage, string> = {
 export class Planner {
   readonly robot: RobotId
   readonly place: Place
+  readonly pace: number
   readonly model: RobotModel
+  /** A pose that is known to be free. The way round leads through it first, when there is one. */
+  via: number[] | null = null
+  /** How many free ways to compare before the quickest one is taken. A movement that repeats all day deserves more. */
+  choices = 1
+  /** The pose it has to go to afterwards, so that a way that ends far from it counts as slower. */
+  homeward: number[] | null = null
   private readonly levers
   private readonly near
   private readonly far
   private left = 0
   private blocked = new Map<Stage, Map<string, { count: number; item: string | null }>>()
 
-  constructor(robot: RobotId, place: Place) {
+  /** `pace` is the share of the joint speed in the data sheet. The tool gets faster and slower with it. */
+  constructor(robot: RobotId, place: Place, pace = SPEED) {
     this.robot = robot
     this.place = place
+    this.pace = pace
     this.model = armModel(robot, true)
     this.levers = leverOf(models[robot])
-    this.near = limitsOf(robot, SPEED, ASSUMED.near)
-    this.far = limitsOf(robot, SPEED, ASSUMED.travel)
+    this.near = limitsOf(robot, pace, ASSUMED.near * (pace / SPEED))
+    this.far = limitsOf(robot, pace, ASSUMED.travel * (pace / SPEED))
   }
 
   hits(q: readonly number[], s: Scene, margin: number, grip = s.grip): ArmHits | null {
@@ -285,6 +296,7 @@ export class Planner {
       return same(knots.at(-1)!) ? [...knots.slice(0, -1), to] : null
     }
     const joined = (knots: number[][] | null) => knots && [...knots, to]
+    if (this.via) yield [from, unwind(this.robot, this.via, from), to]
     const n = Math.max(2, Math.ceil(norm(sub(b.pos, a.pos)) / 0.08))
     const line = close(this.follow(from, Array.from({ length: n }, (_, i) => between(a, b, (i + 1) / n)), 0.5))
     if (line) yield line
@@ -437,6 +449,7 @@ export class Planner {
       return { load, grip, open, full }
     })
     const cost = (a: readonly number[], b: readonly number[]) => Math.max(...a.map((v, j) => Math.abs(v - b[j]) / this.far.speed[j]))
+    const back = (q: readonly number[]) => (this.homeward ? cost(q, this.homeward) : 0)
     /** Prefers postures like the start pose. The first and last joint only turn the arm and the gripper. */
     const odd = (q: readonly number[]) =>
       Math.max(...q.map((v, j) => (j === 0 || j === q.length - 1 ? 0 : Math.abs(v - model.ready[j]) / this.far.speed[j])))
@@ -478,7 +491,7 @@ export class Planner {
           const other = direct[0] - Math.sign(direct[0] - a[0] || 1) * 2 * Math.PI
           return other >= min && other <= max ? [direct, [other, ...direct.slice(1)]] : [direct]
         })
-        return distinct(near).map((b) => ({ k, a, b, cost: cost(from, a) + cost(a, b) + odd(a) + odd(b) }))
+        return distinct(near).map((b) => ({ k, a, b, least: cost(from, a) + cost(a, b) + back(b), cost: cost(from, a) + cost(a, b) + back(b) + odd(a) + odd(b) }))
       })
     })
     pairs.sort((x, y) => x.cost - y.cost)
@@ -500,8 +513,12 @@ export class Planner {
     let tried = 0
     /** Ends that did not work at any height, whatever they were paired with. */
     const useless = new Set<number[]>()
-    for (const { k, a, b } of pairs) {
+    const found: { plan: MovePlan; seconds: number; travel: number }[] = []
+    const quickest = () => found.reduce((best, f) => (f.seconds < best.seconds ? f : best)).plan
+    next: for (const { k, a, b, least } of pairs) {
       if (tried >= MAX_PAIRS || this.left <= 0) break
+      // Even at full speed all the way, this one would not be quicker.
+      if (found.some((f) => least >= f.travel)) continue
       if (useless.has(a)) continue
       const { load, grip, open, full } = holds[k]
       if (!once(['drop', k, b], () => works(b, k, 'drop'))) continue
@@ -528,7 +545,7 @@ export class Planner {
           const why = hindered[0]
           const how = [h > LIFTS[0] ? `lifts the part ${Math.round(h * 1000)} mm` : '', inn.detour || over.detour ? 'takes a way round' : '']
           const note = why && how.some(Boolean) ? `It ${how.filter(Boolean).join(' and ')}, because on the direct way ${why}.` : undefined
-          return {
+          const plan: MovePlan = {
             ok: true,
             end: drop.top,
             load: { id: part.id, pos: load.pos, quat: load.quat },
@@ -543,19 +560,23 @@ export class Planner {
             },
             note,
           }
+          found.push({ plan, travel: inn.track.seconds + over.track.seconds + back(b), seconds: Object.values(plan.legs).flat().reduce((sum, l) => sum + l.seconds, back(b)) })
+          if (found.length >= this.choices) return quickest()
+          continue next
         }
       }
       if (!arrives && lands) useless.add(a)
     }
+    if (found.length) return quickest()
     return fail('way', `No free way was found for ${name}.`)
   }
 
-  /** Back to the start at the end, if there is a free way. */
-  home(from: number[], to: number[], world: readonly Item[]): Track | null {
+  /** Back to the start at the end, if there is a free way. Unless it has to be `exact`, full turns of a joint may stay in. */
+  home(from: number[], to: number[], world: readonly Item[], exact = false): Track | null {
     this.left = BUDGET
     const scene: Scene = { world: obstacles(this.place, world), grip: 0, load: null }
     for (const around of [false, true]) {
-      const r = this.route(from, unwind(this.robot, to, from), scene, 'approach', world, around)
+      const r = this.route(from, exact ? to : unwind(this.robot, to, from), scene, 'approach', world, around)
       if ('track' in r) return r.track
     }
     return null
@@ -593,7 +614,7 @@ const KEEP = 400
 /** Plans one move, or takes it from the last time nothing about it was different. */
 export function planMove(planner: Planner, q: number[], grip: number, move: Move, index: number, world: readonly Item[]): MovePlan | Failure {
   const { part, to, x, y, turn } = move
-  const key = JSON.stringify([planner.robot, planner.place, q, grip, world, part, to, x, y, turn, index])
+  const key = JSON.stringify([planner.robot, planner.place, planner.pace, planner.via, planner.choices, planner.homeward, q, grip, world, part, to, x, y, turn, index])
   const found = kept.get(key) ?? planner.move(q, grip, move, index, world)
   if (kept.size >= KEEP) kept.delete(kept.keys().next().value!)
   kept.set(key, found)

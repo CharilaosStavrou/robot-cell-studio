@@ -9,7 +9,8 @@ import { useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
 import { installViewport } from './drag.ts'
 import { motion, reducedMotion } from './motion.ts'
-import { bounds, fitPlan, pictureShift, usePlan } from './plan.ts'
+import { toCell } from '../cell/items.ts'
+import { bounds, fitPlan, lineFoot, pictureShift, usePlan } from './plan.ts'
 import { GUIDE_LAYER } from './theme.ts'
 
 const FOV = 30
@@ -20,7 +21,7 @@ const FLIGHT = 0.95 // seconds
 /** Camera position and look-at point that show the whole cell. Tall screens need more distance. */
 function homeView(width: number, height: number): [number, number, number, number, number, number] {
   const aspect = width / height
-  const { items, place, teachOpen, route, picking } = useCell.getState()
+  const { items, place, teachOpen, teachTab, route, picking, line } = useCell.getState()
   const b = bounds(items, place)
   const size = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2
   const { robotId } = useStudio.getState()
@@ -33,18 +34,23 @@ function homeView(width: number, height: number): [number, number, number, numbe
     -(place.y + (middle[1] - place.y) * t)]
   const from = [2.12 * k, (0.8 + 0.75 * t) * k, 2.72 * k]
   const drawing = picking === 'path'
-  if (teachOpen && (drawing || route?.points.length)) return wayView(width, height, top, drawing ? 1.3 : 0.35)
+  if (teachOpen && (drawing || route?.points.length || (teachTab === 'line' && line))) return wayView(width, height, top, drawing ? 1.3 : 0.35)
   return [look[0] + from[0], look[1] + from[1], look[2] + from[2], look[0], look[1], look[2]]
 }
 
 /** Fits the cell and the path of the mobile robot between the panels and the timeline. */
 function wayView(width: number, height: number, top: number, around: number): [number, number, number, number, number, number] {
-  const { items, place, route } = useCell.getState()
-  const b = bounds(items, place, around, route?.points)
+  const { items, place, route, teachTab } = useCell.getState()
+  const production = teachTab === 'line'
+  const b = bounds(items, place, production ? 0.1 : around, route?.points)
   const corners = [b.x0, b.x1].flatMap((x) => [b.y0, b.y1].map((y) => new Vector3(x, 0, -y)))
-  for (const i of items) corners.push(new Vector3(i.x, i.z + i.size[2], -i.y))
+  for (const i of items) {
+    // A machine is so big that its corners matter; for smaller things the middle will do.
+    const ends = production ? [-0.5, 0.5].flatMap((u) => [-0.5, 0.5].map((v) => toCell(i, u * i.size[0], v * i.size[1]))) : [[i.x, i.y]]
+    for (const [x, y] of ends) corners.push(new Vector3(x, i.z + i.size[2], -y))
+  }
   corners.push(new Vector3(place.x, 0.5 + top, -place.y))
-  const free = window.innerWidth > 860 ? [212, 84, width - 352, height - 222] : [12, 92, width - 12, height - 168]
+  const free = window.innerWidth > 860 ? [212, 84, width - 352, height - (production ? lineFoot() + 12 : 222)] : [12, 92, width - 12, height - (production ? lineFoot() + 10 : 168)]
   const [dx, dy] = pictureShift(width, height)
   const eye = new PerspectiveCamera(FOV, width / height, 0.1, 100)
   const look = new Vector3((b.x0 + b.x1) / 2, 0.3, -(b.y0 + b.y1) / 2)
@@ -73,6 +79,9 @@ interface Shot {
 }
 const target = new Vector3()
 
+/** Remembers where the camera is, and returns a function that puts it back there. Null before there is one. */
+export const cameraMemory: { keep: (() => () => void) | null } = { keep: null }
+
 export function CameraRig() {
   const controls = useRef<CameraControls>(null)
   const { camera, gl, raycaster, scene, invalidate } = useThree()
@@ -92,6 +101,26 @@ export function CameraRig() {
     camera.layers.enable(GUIDE_LAYER)
     raycaster.layers.enable(GUIDE_LAYER)
   }, [camera, raycaster])
+
+  useEffect(() => {
+    cameraMemory.keep = () => {
+      const c = controls.current
+      const [eye, look] = [new Vector3(), new Vector3()]
+      c?.getPosition(eye)
+      c?.getTarget(look)
+      const { from } = flight.current
+      const plan = usePlan.getState()
+      const last = home.current?.clone() ?? null
+      return () => {
+        void controls.current?.setLookAt(...eye.toArray(), ...look.toArray(), false)
+        home.current = last
+        if (from) flight.current.from = from
+        usePlan.setState({ x: plan.x, y: plan.y, scale: plan.scale })
+        invalidate()
+      }
+    }
+    return () => void (cameraMemory.keep = null)
+  }, [invalidate])
 
   // Shifts the picture so the robot sits in the space the panels leave free.
   useEffect(() => {

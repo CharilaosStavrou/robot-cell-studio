@@ -130,8 +130,10 @@ describe.each(examples)('example "$title"', ({ cell }) => {
     const r = readCell(writeCell(cell))
     expect(r.ok && r.cell).toEqual({ ...cell, task: cell.task ?? null, job: cell.job ?? { moves: [] } })
     expect(overlaps(cell.items, cell.robot)).toEqual([])
-    // Swapping the arm must not start with a collision either.
-    for (const model of robotIds) {
+    expect(armHits({ ...cell.robot }, cell.robot, cell.items)).toEqual({ self: [], floor: [], stand: [], items: [] })
+    // Swapping the arm must not start with a collision either. Next to a machine there is no such pose for every
+    // arm, so production offers one: see line.test.ts.
+    for (const model of cell.line?.machine ? [] : robotIds) {
       const hits = armHits({ model, gripper: true, closed: false, joints: models[model].ready }, cell.robot, cell.items)
       expect(hits, model).toEqual({ self: [], floor: [], stand: [], items: [] })
     }

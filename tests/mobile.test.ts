@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { anyTouch } from '../src/collision/arm.ts'
 import { ROBOT, itemSolids, obstacles, poseHits, standSolids } from '../src/cell/check.ts'
-import { DRIVE, bumpOn, motionsBetween, poseAt } from '../src/cell/drive.ts'
+import { CORRIDOR, CORRIDOR_MUTED, DRIVE, bumpOn, motionsBetween, poseAt } from '../src/cell/drive.ts'
 import { examples } from '../src/cell/examples.ts'
 import { findFixes } from '../src/cell/fixes.ts'
 import type { Fix } from '../src/cell/fixes.ts'
@@ -260,6 +260,26 @@ describe('blocked paths', () => {
   })
 })
 
+describe('the corridor of the MiR250', () => {
+  it('is 1450 mm in the default setup and 850 mm only with muted fields', () => {
+    expect([mirSpecs.corridor.value, mirSpecs.corridorMuted.value]).toEqual([1450, 850])
+    expect(CORRIDOR).toBeCloseTo(0.435, 9)
+    expect(CORRIDOR_MUTED).toBeCloseTo(0.135, 9)
+  })
+
+  it('is measured beside the driving robot, not while it turns on the spot', () => {
+    const wall = (gap: number): Item => ({ ...fence(1.5, 0.29 + gap + 0.025, 3, 1.8) })
+    const gapOf = (gap: number) => both(alone([mir(0, 0), wall(gap)], path(p(1, 3, 0)))).mir!.tight
+    expect(gapOf(0.44)).toBe(null)
+    expect(gapOf(0.4)).toMatchObject({ id: 'fence-1' })
+    expect(gapOf(0.4)!.gap).toBeCloseTo(0.4, 2)
+    // It turns in the middle of a corridor of 1450 mm, where its corners come closer than its sides.
+    const back = both(alone([mir(0, 0), wall(0.436)], path(p(1, 1.5, 0), p(2, 0, 0)))).mir!
+    expect(back.stretches.some((s) => s.kind === 'turn')).toBe(true)
+    expect(back.tight).toBe(null)
+  })
+})
+
 describe('both robots together', () => {
   const cell = examples.find((e) => e.id === 'mobile')!.cell
   const example = input('ur10e', cell.items, cell.job!.moves, { joints: cell.robot.joints, route: cell.route })
@@ -276,6 +296,8 @@ describe('both robots together', () => {
     expect(goes.start).toBeGreaterThanOrEqual(last.start + last.seconds - 1e-6)
     expect(trip.stretches.filter((s) => s.kind === 'served')).toHaveLength(3)
     expect(trip.stretches.at(-1)).toMatchObject({ kind: 'hand', node: 4, seconds: 5 })
+    // The MiR250 has the corridor of its default setup, 1450 mm, all the way.
+    expect(trip.tight).toBe(null)
     // Every second of both robots is accounted for.
     for (const list of [plan.steps, trip.stretches]) list.slice(1).forEach((s, i) => expect(s.start).toBeCloseTo(list[i].start + list[i].seconds, 6))
     expect(trip.waits.arm).toBeCloseTo(arrives, 6)

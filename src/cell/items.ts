@@ -20,6 +20,17 @@ export interface Item {
   /** Parts only: kilograms, and what it is made to look like. */
   weight?: number
   make?: Make
+  /** Only while production runs: how far the door of a machine is open, from 0 to 1. Without it there is no door in the way. */
+  door?: number
+  /** Only while production runs: the tunnel where a belt comes into the cell or leaves it. */
+  hood?: Hood
+  /** Only while production runs: a part before and after the machine. */
+  stage?: 'raw' | 'finished'
+}
+export interface Hood {
+  end: 'in' | 'out'
+  /** Height above the belt. */
+  height: number
 }
 
 /** Ready-made parts. A part with another size or weight than its preset counts as custom. */
@@ -97,6 +108,8 @@ export function newItem(kind: Kind, items: readonly Item[], x: number, y: number
 export const CNC = { plinth: 0.42, wall: 0.08, column: 0.36, roof: 0.24, back: 0.3, spindle: 0.14, drop: 0.22 }
 export const TABLE = { top: 0.04, leg: 0.06 }
 export const BELT = { deep: 0.12, leg: 0.05 }
+export const HOOD = { length: 0.3, wall: 0.012 }
+export const DOOR = 0.04
 
 const block = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Block => ({
   at: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2],
@@ -104,7 +117,7 @@ const block = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: n
 })
 
 /** The solid parts of an item. Gaps that matter stay open: under a table, inside a machine. */
-export function blocks({ kind, size: [w, d, h] }: Pick<Item, 'kind' | 'size'>): Block[] {
+export function blocks({ kind, size: [w, d, h], door, hood }: Pick<Item, 'kind' | 'size' | 'door' | 'hood'>): Block[] {
   const [x, y] = [w / 2, d / 2]
   if (kind === 'table') {
     const l = TABLE.leg
@@ -121,6 +134,7 @@ export function blocks({ kind, size: [w, d, h] }: Pick<Item, 'kind' | 'size'>): 
     return [
       block(-x, x, -y, y, h - BELT.deep, h),
       ...at.map((cx) => block(cx - BELT.leg / 2, cx + BELT.leg / 2, -y, y, 0, h - BELT.deep)),
+      ...(hood ? hoodBlocks(hood, x, y, h) : []),
     ]
   }
   if (kind === 'cnc') {
@@ -134,9 +148,17 @@ export function blocks({ kind, size: [w, d, h] }: Pick<Item, 'kind' | 'size'>): 
       block(x - column, x, -y, y - back, p, h - roof),
       block(-x, x, -y, y, h - roof, h),
       { at: [(wall - column) / 2, -back / 2, h - roof - CNC.drop / 2], half: [s, s, CNC.drop / 2] },
+      // The door slides into the column on the right.
+      ...(door !== undefined && door < 1 ? [block(-x + wall + door * (w - wall - column), x - column, -y, -y + DOOR, p, h - roof)] : []),
     ]
   }
   return [block(-x, x, -y, y, 0, h)]
+}
+
+function hoodBlocks({ end, height }: Hood, x: number, y: number, h: number): Block[] {
+  const [x0, x1] = end === 'in' ? [-x, -x + HOOD.length] : [x - HOOD.length, x]
+  const t = HOOD.wall
+  return [block(x0, x1, -y, -y + t, h, h + height), block(x0, x1, y - t, y, h, h + height), block(x0, x1, -y, y, h + height - t, h + height)]
 }
 
 /** Where the legs of a conveyor stand along its length. */

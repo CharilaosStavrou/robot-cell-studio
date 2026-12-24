@@ -14,7 +14,7 @@ import type { QualityChoice, QualityLevel } from './quality.ts'
 
 export { STAND_HEIGHT }
 
-export type Dialog = null | 'start' | 'gallery' | 'credits' | 'cells'
+export type Dialog = null | 'start' | 'gallery' | 'credits' | 'cells' | 'perf'
 
 /** A change of posture. The arm never jumps into one: it stops, says so, and then moves there. */
 export type Change = {

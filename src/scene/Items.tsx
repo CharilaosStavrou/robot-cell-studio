@@ -11,10 +11,12 @@ import { itemsAfter } from '../cell/job.ts'
 import { checkPart } from '../cell/load.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
+import { lineNow, useBlocker } from '../state/line.ts'
 import { isPlaying, shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { startDrag, startTurn } from './drag.ts'
 import { shapes } from './ItemShapes.tsx'
+import { LineScene } from './LineScene.tsx'
 import { GUIDE_LAYER, colors } from './theme.ts'
 import { tint } from './tint.ts'
 
@@ -22,7 +24,7 @@ export function Items() {
   const items = useCell((s) => s.items)
   const { bad } = useProblems()
   const playing = usePlay((s) => s.mode !== 'off')
-  const blocker = usePlay((s) => (s.outdated ? null : (s.failure?.blocker ?? null)))
+  const blocker = useBlocker()
   const teaching = useCell((s) => s.teachOpen)
   return (
     <>
@@ -30,6 +32,7 @@ export function Items() {
         <Solid key={item.id} item={item} bad={!playing && (bad.has(item.id) || (teaching && item.id === blocker))} />
       ))}
       <Played />
+      <LineScene />
       {!playing && (
         <>
           <Marks />
@@ -54,12 +57,31 @@ function Played() {
   useFrame(() => {
     const frame = shownFrame()
     const plan = usePlay.getState().plan
-    if (!frame || !plan) {
+    const line = lineNow()
+    if (!frame || (!plan && !line)) {
       if (moved.current.size === 0) return
-      for (const item of useCell.getState().items) if (moved.current.has(item.id)) rest(groups.get(item.id)!, item)
+      for (const item of useCell.getState().items) {
+        const group = groups.get(item.id)
+        if (!group || !moved.current.has(item.id)) continue
+        rest(group, item)
+        group.visible = true
+      }
       moved.current.clear()
       return
     }
+    if (line) {
+      // The parts of a line are drawn apart. Here are the things of the cell: what is not in the frame is away for now.
+      const shown = new Map(line.items.map((i) => [i.id, i]))
+      for (const [id, group] of groups) {
+        const item = shown.get(id)
+        if (item && group.visible && item.kind !== 'mir') continue
+        moved.current.add(id)
+        group.visible = item !== undefined
+        if (item) rest(group, item)
+      }
+      return
+    }
+    if (!plan) return
     // Without a mobile robot, only the parts of the task ever move.
     const ids = plan.mir ? frame.items.flatMap((i) => (i.kind === 'box' || i.id === plan.mir!.id ? i.id : [])) : plan.loads.map((l) => l.id)
     for (const id of ids) {
@@ -86,7 +108,8 @@ function Goals() {
   const items = useCell((s) => s.items)
   const moves = useCell((s) => s.job.moves)
   const draft = useCell((s) => s.items.find((i) => i.id === s.draft))
-  if (!open) return null
+  const production = useCell((s) => s.teachTab === 'line')
+  if (!open || production) return null
   const goals = moves.map((_, i) => itemsAfter(items, moves, i + 1).find((o) => o.id === moves[i].part))
   return (
     <>

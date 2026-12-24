@@ -15,17 +15,38 @@ export interface Solid {
   points: Vec3[]
   center: Vec3
   radius: number
+  /** Opposite corners of the box around it, for pieces that do not move. */
+  low?: Vec3
+  high?: Vec3
 }
 
 export function solid(points: Vec3[]): Solid {
-  const low = [0, 1, 2].map((k) => Math.min(...points.map((p) => p[k])))
-  const high = [0, 1, 2].map((k) => Math.max(...points.map((p) => p[k])))
+  const low = [0, 1, 2].map((k) => Math.min(...points.map((p) => p[k]))) as Vec3
+  const high = [0, 1, 2].map((k) => Math.max(...points.map((p) => p[k]))) as Vec3
   const center = low.map((v, k) => (v + high[k]) / 2) as Vec3
-  return { points, center, radius: Math.max(...points.map((p) => distance(p, center))) }
+  return { points, center, radius: Math.max(...points.map((p) => distance(p, center))), low, high }
+}
+
+/** Is a ball farther than `margin` from a box? Large flat things have a box that fits much better than a ball. */
+function ballMisses({ center: c, radius }: Solid, { low, high }: Pick<Solid, 'low' | 'high'>, margin: number): boolean {
+  if (!low || !high) return false
+  const dx = Math.max(low[0] - c[0], 0, c[0] - high[0])
+  const dy = Math.max(low[1] - c[1], 0, c[1] - high[1])
+  const dz = Math.max(low[2] - c[2], 0, c[2] - high[2])
+  const near = radius + margin
+  return dx * dx + dy * dy + dz * dz > near * near
+}
+function apart(a: Solid, b: Solid, margin: number): boolean {
+  const [p, q] = [a.center, b.center]
+  const x = p[0] - q[0]
+  const y = p[1] - q[1]
+  const z = p[2] - q[2]
+  const near = a.radius + b.radius + margin
+  return x * x + y * y + z * z >= near * near || ballMisses(a, b, margin) || ballMisses(b, a, margin)
 }
 
 export const solidsTouch = (a: Solid, b: Solid, margin = 0) =>
-  distance(a.center, b.center) < a.radius + b.radius + margin &&
+  !apart(a, b, margin) &&
   (margin > 0 ? gap(a.points, b.points, margin) < margin : touches(a.points, b.points))
 
 /**
@@ -89,7 +110,22 @@ export function armSolids(flange: RobotModel, q: readonly number[], grip: number
   return { links: placeLinks(flange, poses), gripper: handAt(grip).map((p) => new Moved(p, mount)) }
 }
 
-export const anyTouch = (a: Solid[], b: Solid[], margin = 0) => a.some((x) => b.some((y) => solidsTouch(x, y, margin)))
+/** The box around all pieces of something that does not move. Lists of moving pieces have none. */
+const boxes = new WeakMap<Solid[], Pick<Solid, 'low' | 'high'>>()
+function boxOf(pieces: Solid[]): Pick<Solid, 'low' | 'high'> {
+  let box = boxes.get(pieces)
+  if (!box) {
+    const [lows, highs] = [pieces.flatMap((p) => (p.low ? [p.low] : [])), pieces.flatMap((p) => (p.high ? [p.high] : []))]
+    const side = (list: Vec3[], pick: (...v: number[]) => number) => [0, 1, 2].map((k) => pick(...list.map((v) => v[k]))) as Vec3
+    box = lows.length < pieces.length || !pieces.length ? {} : { low: side(lows, Math.min), high: side(highs, Math.max) }
+    boxes.set(pieces, box)
+  }
+  return box
+}
+export function anyTouch(a: Solid[], b: Solid[], margin = 0): boolean {
+  const box = b.length > 2 && !(b[0] instanceof Moved) ? boxOf(b) : null
+  return a.some((x) => !(box && ballMisses(x, box, margin)) && b.some((y) => solidsTouch(x, y, margin)))
+}
 
 /** Index used for the gripper in the results, after the last link. */
 export const gripperIndex = (model: PartModel) => model.links.length

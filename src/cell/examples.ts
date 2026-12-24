@@ -3,6 +3,7 @@ import { models } from '../robots/models.ts'
 import type { Cell } from './file.ts'
 import { kinds, presets } from './items.ts'
 import type { Item } from './items.ts'
+import type { LinePart } from './line.ts'
 
 export interface Example {
   id: string
@@ -22,7 +23,72 @@ const metal = (n: number, x: number, y: number): Item => ({
 
 const start = { model: 'ur10e', gripper: true, closed: false, joints: models.ur10e.ready.slice(), x: 0, y: 0, turn: 0 } as const
 
+/** Free poses between the stations, where the arm is clear of the door of the machine. */
+const wait = {
+  tending: [-3.9944, -1.8502, 1.8755, -1.5961, -1.5708, -0.3219],
+  line: [-3.9976, -1.8502, 1.8755, -1.5961, -1.5708, -0.3219],
+}
+const cnc: Item = { id: 'cnc-1', kind: 'cnc', x: 0, y: 1.3, z: 0, turn: 0, size: [...kinds.cnc.size] }
+const steel = { make: 'metal', size: [...presets.metal.size] as Item['size'], weight: presets.metal.weight } as const
+const carton = { make: 'carton', size: [...presets.carton.size] as Item['size'], weight: presets.carton.weight } as const
+const usual = {
+  belt: { speed: 0.2, interval: 60 }, machining: 45, pace: 0.5, stack: { columns: 4, rows: 3, layers: 1 },
+  change: 60, trip: { count: 4, away: 60 }, hours: 8,
+}
+
 export const examples: Example[] = [
+  {
+    id: 'full-line',
+    title: 'A full line with a mobile robot',
+    text: 'The MiR250 brings raw parts and takes the finished ones away. The UR10e loads and unloads the CNC machine. See what limits an 8-hour shift.',
+    plays: true,
+    cell: {
+      name: 'Full line',
+      robot: { ...start, joints: wait.line.slice(), turn: 90 },
+      items: [
+        structuredClone(cnc),
+        { id: 'mir-1', kind: 'mir', x: 1, y: -4.2, z: 0, turn: 90, size: [...kinds.mir.size] },
+        { id: 'fence-1', kind: 'fence', x: -1.1, y: -0.35, z: 0, turn: 90, size: [2.4, 0.05, 1.8] },
+      ],
+      job: { moves: [] },
+      route: { points: [{ id: 'p1', x: 1, y: -0.1, stop: { kind: 'load', seconds: 5 } }, { id: 'p2', x: 1, y: -4.2 }] },
+      line: { from: 'mir-1', machine: 'cnc-1', to: 'mir-1', part: structuredClone(steel) as LinePart, ...structuredClone(usual), trip: { count: 5, away: 60 } },
+    },
+  },
+  {
+    id: 'tending',
+    title: 'Machine tending',
+    text: 'Raw steel arrives on a conveyor. The UR10e loads a CNC machine with an automatic door, waits, and puts the finished part on a second conveyor.',
+    plays: true,
+    cell: {
+      name: 'Machine tending',
+      robot: { ...start, joints: wait.tending.slice(), turn: 90 },
+      items: [
+        structuredClone(cnc),
+        { id: 'conveyor-1', kind: 'conveyor', x: 0.75, y: -1.1, z: 0, turn: 90, size: [2.8, 0.4, 0.75] },
+        { id: 'conveyor-2', kind: 'conveyor', x: -0.75, y: -1.1, z: 0, turn: -90, size: [2.8, 0.4, 0.75] },
+      ],
+      job: { moves: [] },
+      line: { from: 'conveyor-1', machine: 'cnc-1', to: 'conveyor-2', part: structuredClone(steel) as LinePart, ...structuredClone(usual) },
+    },
+  },
+  {
+    id: 'conveyor-pallet',
+    title: 'From a conveyor onto a pallet',
+    text: 'Cartons arrive every 8 seconds and a sensor stops them. The arm is a little slower, so a queue builds up while it stacks two layers on a pallet.',
+    plays: true,
+    cell: {
+      name: 'Conveyor to pallet',
+      robot: { ...start, joints: [...start.joints], turn: 180 },
+      items: [
+        { id: 'conveyor-1', kind: 'conveyor', x: 1.1, y: 0.75, z: 0, turn: 180, size: [2.8, 0.4, 0.75] },
+        { id: 'pallet-1', kind: 'pallet', x: -0.85, y: -0.1, z: 0, turn: -90, size: [...kinds.pallet.size] },
+        { id: 'fence-1', kind: 'fence', x: 0.5, y: 1.25, z: 0, turn: 0, size: [4, 0.05, 1.8] },
+      ],
+      job: { moves: [] },
+      line: { from: 'conveyor-1', machine: null, to: 'pallet-1', part: structuredClone(carton) as LinePart, ...structuredClone(usual), belt: { speed: 0.2, interval: 8 }, stack: { columns: 4, rows: 3, layers: 2 } },
+    },
+  },
   {
     id: 'mobile',
     title: 'The mobile robot takes the parts away',
@@ -34,8 +100,8 @@ export const examples: Example[] = [
       items: [
         { id: 'table-1', kind: 'table', x: 0.35, y: 0.85, z: 0, turn: 0, size: [...kinds.table.size] },
         { id: 'fence-1', kind: 'fence', x: -0.75, y: -0.15, z: 0, turn: 90, size: [3, 0.05, 1.8] },
-        { id: 'mir-1', kind: 'mir', x: 3.9, y: -0.95, z: 0, turn: 180, size: [...kinds.mir.size] },
-        { id: 'table-2', kind: 'table', x: 4.3, y: 1.85, z: 0, turn: 0, size: [...kinds.table.size] },
+        { id: 'mir-1', kind: 'mir', x: 3.9, y: -1, z: 0, turn: 180, size: [...kinds.mir.size] },
+        { id: 'table-2', kind: 'table', x: 4.3, y: 2.2, z: 0, turn: 0, size: [...kinds.table.size] },
         metal(1, 0.1, 0.7),
         metal(2, 0.35, 0.7),
         metal(3, 0.6, 0.7),
@@ -49,8 +115,8 @@ export const examples: Example[] = [
       },
       route: {
         points: [
-          { id: 'p1', x: 0.35, y: -0.95, stop: { kind: 'load', seconds: 5 } },
-          { id: 'p2', x: 2.3, y: -0.95 },
+          { id: 'p1', x: 0.35, y: -1, stop: { kind: 'load', seconds: 5 } },
+          { id: 'p2', x: 2.3, y: -1 },
           { id: 'p3', x: 2.3, y: 1.1 },
           { id: 'p4', x: 4.3, y: 1.1, stop: { kind: 'unload', seconds: 5 } },
         ],

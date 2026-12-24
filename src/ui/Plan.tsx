@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { ROBOT, STAND_RADIUS } from '../cell/check.ts'
 import { rectOf } from '../cell/place.ts'
-import { CNC, TABLE, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
+import { CNC, HOOD, TABLE, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
 import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
 import { checkPart } from '../cell/load.ts'
@@ -11,6 +11,10 @@ import { downReach, outline } from '../cell/reach.ts'
 import { armSolids } from '../collision/arm.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
 import { addPointAt, installViewport, pointAt, startDrag, startMiddle, startPoint, startTurn } from '../scene/drag.ts'
+import { lineBase } from '../cell/line.ts'
+import type { Line } from '../cell/line.ts'
+import type { Place } from '../cell/check.ts'
+import { useBlocker } from '../state/line.ts'
 import { stopWords } from '../cell/route.ts'
 import { middles, useWay } from '../state/way.ts'
 import { MAX_SCALE, MIN_SCALE, bounds, pictureShift, usePlan } from '../scene/plan.ts'
@@ -142,9 +146,11 @@ function Drawing({ size }: { size: Px }) {
   const { place, guides, moving, fitOpen, task, teachOpen, job, draft } = cell
   // While the task plays, the parts are where it has put them.
   const frame = useFrameNow()
-  const plan = usePlay((s) => (s.outdated ? null : s.plan))
-  const blocker = usePlay((s) => (s.outdated ? null : s.failure?.blocker))
+  const production = useCell((s) => s.teachOpen && s.teachTab === 'line')
+  const plan = usePlay((s) => (s.outdated || production ? null : s.plan))
+  const blocker = useBlocker()
   const selected = frame ? null : cell.selected
+  const line = useCell((s) => s.line)
   const items = frame
     ? frame.items.map((i) => {
         if (i.id !== frame.held?.id) return i
@@ -152,7 +158,9 @@ function Drawing({ size }: { size: Px }) {
         const turn = toDeg(2 * Math.atan2(quat[2], quat[3]))
         return { ...i, x: pos[0], y: pos[1], z: pos[2], turn }
       })
-    : cell.items
+    : production && line
+      ? withLine(line, cell.items, place)
+      : cell.items
   const robot = useStudio((s) => s.robotId)
   const gripper = useStudio((s) => s.gripper)
   const found = useProblems()
@@ -187,10 +195,13 @@ function Drawing({ size }: { size: Px }) {
       <RouteLines px={px} scale={scale} />
       <Arm at={px(place.x, place.y)} scale={scale} standBad={bad.has(ROBOT)} links={links} />
       {sorted.map((item) => {
-        const [lx, ly] = px(item.x, item.y)
+        // On the machine, the name stands on the back, clear of the parts inside.
+        const [lx, ly] = px(...(item.kind === 'cnc' && item.turn % 180 === 0 ? toCell(item, 0, item.size[1] / 2 - CNC.back / 2) : ([item.x, item.y] as const)))
         if (item.kind === 'fence' || item.kind === 'box') return null
         // The numbers of the parts stand there while a task is taught.
         if (item.kind === 'mir' && teachOpen && items.some((i) => i.id !== item.id && job.moves.some((m) => m.to === item.id && m.part === i.id))) return null
+        // The parts it carries and the point where the arm works do in production.
+        if (item.kind === 'mir' && production) return null
         const name = itemName(item)
         const { half } = rectOf(item)
         const [w, h] = [half[0] * 2 * scale, half[1] * 2 * scale]
@@ -203,7 +214,7 @@ function Drawing({ size }: { size: Px }) {
           </text>
         ) : null
       })}
-      <ReachCircles at={px(place.x, place.y)} scale={scale} level={chosen ? topOf(chosen) : 0.75} />
+      {!(production && frame) && <ReachCircles at={px(place.x, place.y)} scale={scale} level={chosen ? topOf(chosen) : 0.75} />}
       {guides.map((g) => {
         const [a, b] = g.axis === 'x' ? [px(g.at, g.from), px(g.at, g.to)] : [px(g.from, g.at), px(g.to, g.at)]
         const pad = 14
@@ -219,7 +230,7 @@ function Drawing({ size }: { size: Px }) {
           <Dim a={[left, top]} b={[left, bottom]} side={48} text={mm(all.y1 - all.y0)} />
         </g>
       )}
-      {gripper &&
+      {gripper && !(production && frame) &&
         items.map((item) => {
           const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
           if (!first || item.id === selected) return null
@@ -237,7 +248,7 @@ function Drawing({ size }: { size: Px }) {
           <Outline item={goal} px={px} />
         </g>
       )}
-      {teachOpen && !frame && (
+      {teachOpen && !production && !frame && (
         <g className="plan-goal" pointerEvents="none">
           {job.moves.map((m, i) => {
             const at = itemsAfter(items, job.moves, i + 1).find((o) => o.id === m.part)
@@ -270,6 +281,12 @@ function Drawing({ size }: { size: Px }) {
   )
 }
 
+/** Outside a run, the machine and the belts show what they are used for; the boxes stay where they are. */
+const withLine = (line: Line, items: Item[], place: Place): Item[] => {
+  const dressed = new Map(lineBase(line, items, place).map((i) => [i.id, i]))
+  return items.map((i) => dressed.get(i.id) ?? i)
+}
+
 type ToPx = (x: number, y: number) => Px
 const dots = (line: [number, number][], px: ToPx) => line.map((p) => px(...p).map((v) => v.toFixed(1)).join()).join(' ')
 
@@ -297,6 +314,7 @@ function RouteLines({ px, scale }: { px: ToPx; scale: number }) {
 function RoutePoints({ px }: { px: ToPx }) {
   const way = useWay()
   const editing = useCell((s) => s.teachTab === 'mobile')
+  const production = useCell((s) => s.teachOpen && s.teachTab === 'line')
   const picking = useCell((s) => s.picking === 'path')
   const point = useCell((s) => s.point)
   const off = usePlay((s) => s.mode === 'off')
@@ -316,7 +334,7 @@ function RoutePoints({ px }: { px: ToPx }) {
           <circle r={5} />
         </g>
       ))}
-      {way.nodes.map((n, i) => (
+      {way.nodes.map((n, i) => production && !off && n.stop ? null : (
         <g key={n.id} transform={`translate(${px(n.x, n.y).join()})`} data-selected={grab && n.id === point} onPointerDown={i > 0 ? hold((e) => startPoint(n.id, e)) : undefined}>
           {i > 0 && (
             <>
@@ -327,7 +345,7 @@ function RoutePoints({ px }: { px: ToPx }) {
           )}
           {n.stop && (
             <text className="plan-stop" y={i > 0 ? 28 : -26}>
-              {stopWords[n.stop.kind].label}
+              {production ? 'Arm works here' : stopWords[n.stop.kind].label}
             </text>
           )}
         </g>
@@ -438,6 +456,7 @@ function Symbol({ item, k }: { item: Item; k: number }) {
         {body()}
         {lines(`M${-w / 2} ${-d / 2 + rail}H${w / 2}M${-w / 2} ${d / 2 - rail}H${w / 2}`)}
         <path className="plan-arrow" d={arrows.map((x) => `M${x - a / 2} ${-a}L${x + a / 2} 0L${x - a / 2} ${a}`).join('')} />
+        {item.hood && <rect className="plan-hood" x={item.hood.end === 'in' ? -w / 2 : w / 2 - HOOD.length * k} y={-d / 2} width={HOOD.length * k} height={d} />}
       </>
     )
   }
@@ -457,7 +476,8 @@ function Symbol({ item, k }: { item: Item; k: number }) {
       </>
     )
   }
-  if (kind === 'box' && item.make === 'metal') {
+  if (kind === 'box' && item.stage === 'raw') return <rect className="plan-raw" x={-w / 2} y={-d / 2} width={w} height={d} />
+  if (kind === 'box' && (item.make === 'metal' || item.stage)) {
     const r = Math.min(w * 0.13, d * 0.24)
     return (
       <>
@@ -506,7 +526,7 @@ function Symbol({ item, k }: { item: Item; k: number }) {
       <>
         {body(3)}
         <rect className="plan-hollow" x={x0} y={-d / 2 + CNC.back * k} width={2 * s.half[0] * k} height={2 * s.half[1] * k} />
-        <path className="plan-door" d={`M${x0} ${d / 2}H${x1}`} />
+        <path className="plan-door" d={`M${x0 + (item.door ?? 0) * (x1 - x0)} ${d / 2}H${x1 + (item.door ?? 0) * 0.9 * CNC.column * k}`} />
       </>
     )
   }

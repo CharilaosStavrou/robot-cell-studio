@@ -11,6 +11,8 @@ import { freeSpotOn, onSurface } from '../cell/fit.ts'
 import type { Task } from '../cell/fit.ts'
 import { MAX_MOVES, itemsAfter, spotNear, validMoves } from '../cell/job.ts'
 import type { Job, Move } from '../cell/job.ts'
+import { guessLine } from '../cell/line.ts'
+import type { Line } from '../cell/line.ts'
 import { newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
 import { GRID, freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
@@ -59,8 +61,10 @@ interface CellState {
   /** Where the mobile robot drives, and the point of it that is selected. */
   route: Route | undefined
   point: string | null
-  /** Which robot the task panel shows. */
-  teachTab: 'arm' | 'mobile'
+  /** How the cell produces parts, once that has been set up. */
+  line: Line | undefined
+  /** What the task panel shows: one of the robots, or the whole line. */
+  teachTab: 'arm' | 'mobile' | 'line'
   /** Is the task panel with its timeline open? */
   teachOpen: boolean
 
@@ -104,6 +108,10 @@ interface CellState {
   setStop: (id: string, stop: Stop | undefined) => void
   /** Shows the mobile robot in the task panel, and waits for points when it has no path yet. */
   openPath: () => void
+  /** Changes the production setup as one undo step. */
+  setLine: (line: Line | undefined) => void
+  /** Sets production up for what stands in the cell. False when something is missing. */
+  startLine: () => boolean
   /** Puts other items in the cell as one undo step. */
   setItems: (items: Item[]) => void
   set: (patch: Partial<Pick<CellState, 'point' | 'teachTab' | 'draft' | 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
@@ -117,20 +125,21 @@ function inLine(x: number, y: number, near: readonly { x: number; y: number }[],
   }
   return { x: along(x, near.map((p) => p.x)), y: along(y, near.map((p) => p.y)) }
 }
-const hasTask = (cell: Cell) => Boolean(cell.job?.moves.length || cell.route?.points.length)
+const hasTask = (cell: Cell) => Boolean(cell.job?.moves.length || cell.route?.points.length || cell.line)
+const firstTab = (cell: Cell) => (cell.line && !cell.job?.moves.length ? 'line' : 'arm')
 
 const HOME: Place = { x: 0, y: 0, turn: 0 }
 
 /** Everything undo has to bring back. */
 function capture(): Cell {
-  const { name, items, place, task, job, route } = useCell.getState()
+  const { name, items, place, task, job, route, line } = useCell.getState()
   const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job, ...(route && { route }) }
+  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
 }
 // The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
-const key = ({ items, robot, job, route }: Cell) => JSON.stringify([items, robot, job?.moves ?? [], route ?? null])
+const key = ({ items, robot, job, route, line }: Cell) => JSON.stringify([items, robot, job?.moves ?? [], route ?? null, line ?? null])
 
-function restore({ name, items, robot, task: kept, job, route }: Cell) {
+function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
   const { selected, task, point } = useCell.getState()
   const keep = selected === ROBOT || items.some((i) => i.id === selected)
   useCell.setState({
@@ -141,6 +150,7 @@ function restore({ name, items, robot, task: kept, job, route }: Cell) {
     task: items.some((i) => i.id === task?.part) ? task : (kept ?? null),
     job: job ?? { moves: [] },
     route,
+    line,
     point: point === START || route?.points.some((p) => p.id === point) ? point : null,
     draft: null,
     guides: [],
@@ -171,6 +181,8 @@ const autosave = (cell: Cell) => write(CELL_KEY, writeCell(cell))
 
 /** The state the next change is compared with. */
 let committed: Cell | null = null
+/** While the performance test shows an example, nothing it does is a change of the user's cell. */
+let borrowed = false
 
 export const useCell = create<CellState>((set, get) => {
   const fits = (candidate: Item, others: readonly Item[]) =>
@@ -210,6 +222,7 @@ export const useCell = create<CellState>((set, get) => {
     job: { moves: [] },
     draft: null,
     route: undefined,
+    line: undefined,
     point: null,
     teachTab: 'arm',
     teachOpen: false,
@@ -294,6 +307,7 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     commit() {
+      if (borrowed) return
       if (useStudio.getState().loading) return // the robot of this cell is not there yet
       const now = capture()
       if (committed && key(now) === key(committed)) return
@@ -330,7 +344,7 @@ export const useCell = create<CellState>((set, get) => {
       committed = cell
       restore(cell)
       autosave(cell)
-      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, point: null, teachTab: 'arm', teachOpen: hasTask(cell) })
+      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, point: null, teachTab: firstTab(cell), teachOpen: hasTask(cell) })
       useStudio.getState().resetView()
     },
 
@@ -411,9 +425,10 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     openTeach() {
-      const { items, job } = get()
-      const first = job.moves.length === 0 && items.some((i) => i.kind === 'box')
-      set({ teachOpen: true, teachTab: 'arm', fitOpen: false, selected: null, draft: null, point: null, picking: first ? 'job-part' : null })
+      const { items, job, line } = get()
+      const production = line !== undefined && job.moves.length === 0
+      const first = !production && job.moves.length === 0 && items.some((i) => i.kind === 'box')
+      set({ teachOpen: true, teachTab: production ? 'line' : 'arm', fitOpen: false, selected: null, draft: null, point: null, picking: first ? 'job-part' : null })
     },
     closeTeach: () => set({ teachOpen: false, picking: null, draft: null, point: null }),
 
@@ -462,6 +477,14 @@ export const useCell = create<CellState>((set, get) => {
       const empty = !route?.points.length && mirOf(items) !== undefined
       set({ teachOpen: true, teachTab: 'mobile', fitOpen: false, selected: null, draft: null, point: null, picking: empty ? 'path' : null })
       if (empty) useStudio.getState().resetView()
+    },
+
+    setLine: (line) => finish({ line }),
+    startLine() {
+      const { items, place, route, setLine } = get()
+      const line = guessLine(items, place, route)
+      if (line) setLine(line)
+      return line !== null
     },
 
     setItems: (items) => finish({ items, guides: [], moving: null }),
@@ -529,12 +552,29 @@ function restoreFirst(cell: Cell) {
     task: cell.task ?? null,
     job: cell.job ?? { moves: [] },
     route: cell.route,
+    line: cell.line,
+    teachTab: firstTab(cell),
     teachOpen: hasTask(cell),
   })
   useStudio.setState({ robotId: robot.model })
   useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)
 }
 /** Starts the history from what is on screen now. */
+/** Shows another cell for a while. The function it returns brings back what was open, as if nothing had happened. */
+export function borrowCell(cell: Cell): () => void {
+  useCell.getState().commit()
+  const mine = capture()
+  const { selected, view, fitOpen, teachOpen, teachTab, point, task } = useCell.getState()
+  borrowed = true
+  restore(cell)
+  useCell.setState({ selected: null, view: '3d', fitOpen: false, picking: null, toast: null, teachOpen: hasTask(cell), teachTab: firstTab(cell) })
+  return () => {
+    restore(mine)
+    useCell.setState({ selected, view, fitOpen, teachOpen, teachTab, point, task, picking: null })
+    borrowed = false
+  }
+}
+
 export function startHistory() {
   committed = capture()
   useCell.setState({ past: [], future: [] })

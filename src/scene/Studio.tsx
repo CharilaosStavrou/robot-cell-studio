@@ -10,9 +10,11 @@ import { FrameWatch, guessQuality, lower, qualitySettings } from '../state/quali
 import { STAND_HEIGHT, useLevel, useStudio } from '../state/store.ts'
 import { CameraRig } from './CameraRig.tsx'
 import { Floor } from './Floor.tsx'
+import { usePerf } from '../state/perf.ts'
 import { FrameRate } from './FrameRate.tsx'
 import { Grab, Items } from './Items.tsx'
 import { JointRing } from './JointRing.tsx'
+import { PerfMeter } from './PerfMeter.tsx'
 import { Reach } from './Reach.tsx'
 import { RoutePath } from './Route.tsx'
 import { Robot } from './Robot.tsx'
@@ -117,6 +119,7 @@ export function Studio() {
   const paused = useStudio((s) => s.dialog === 'gallery')
   const started = useStudio((s) => s.started)
   const showFps = useStudio((s) => s.showFps)
+  const testing = usePerf((s) => s.phase === 'warm' || s.phase === 'run')
   const place = useCell((s) => s.place)
   const covered = usePlan((s) => s.shown)
   const playing = usePlay((s) => s.mode !== 'off')
@@ -127,14 +130,16 @@ export function Studio() {
   return (
     <Canvas
       className="studio-canvas"
-      frameloop={paused || covered ? 'never' : showFps ? 'always' : 'demand'}
+      frameloop={paused || covered ? 'never' : showFps || testing ? 'always' : 'demand'}
       onPointerMissed={() => !isPlaying() && useCell.getState().set({ selected: null })}
       dpr={[1, settings.maxDpr]}
       shadows="percentage"
       camera={{ ...camera, position: [...camera.position] }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
       onCreated={({ gl }) => {
-        useStudio.getState().set({ autoLevel: guessQuality(describeDevice(gl)) })
+        const device = describeDevice(gl)
+        usePerf.setState({ card: device.renderer })
+        useStudio.getState().set({ autoLevel: guessQuality(device) })
       }}
       aria-label="3D view of the cell. Drag the blue ball to move the tool, or use the position fields."
       role="img"
@@ -155,6 +160,7 @@ export function Studio() {
       <TaskPath />
       <RoutePath />
       {showFps && <FrameRate />}
+      {testing && <PerfMeter />}
       <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
         <Grab id={ROBOT}>
           <Stand bad={standBad} />

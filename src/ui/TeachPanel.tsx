@@ -14,6 +14,7 @@ import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
+import { LinePanel } from './LinePanel.tsx'
 import { MobilePanel } from './MobilePanel.tsx'
 import { NumberField } from './NumberField.tsx'
 
@@ -22,7 +23,7 @@ const holds = (i: Item) => surfaces(i).length > 0
 export function TeachPanel() {
   const tab = useCell((s) => s.teachTab)
   const set = useCell((s) => s.set)
-  const show = (teachTab: 'arm' | 'mobile') => set({ teachTab, picking: null, draft: null, point: null })
+  const show = (teachTab: 'arm' | 'mobile' | 'line') => set({ teachTab, picking: null, draft: null, point: null })
   return (
     <section className="section section-teach" aria-label="Teach a task">
       <div className="section-head">
@@ -31,15 +32,18 @@ export function TeachPanel() {
           Done
         </button>
       </div>
-      <div className="segmented teach-tabs" role="group" aria-label="Which robot">
+      <div className="segmented teach-tabs" role="group" aria-label="What to teach">
         <button aria-pressed={tab === 'arm'} onClick={() => show('arm')}>
           Arm
         </button>
         <button aria-pressed={tab === 'mobile'} onClick={() => show('mobile')}>
           Mobile robot
         </button>
+        <button aria-pressed={tab === 'line'} onClick={() => show('line')}>
+          Production
+        </button>
       </div>
-      {tab === 'arm' ? <ArmTask /> : <MobilePanel />}
+      {tab === 'arm' ? <ArmTask /> : tab === 'mobile' ? <MobilePanel /> : <LinePanel />}
     </section>
   )
 }

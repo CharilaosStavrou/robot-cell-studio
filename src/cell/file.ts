@@ -8,6 +8,8 @@ import { MAX_MOVES, validMoves } from './job.ts'
 import type { Job, Move } from './job.ts'
 import { WEIGHT_RANGE, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
+import { RANGE } from './line.ts'
+import type { Line } from './line.ts'
 import { FLOOR, settleLoose } from './place.ts'
 import { MAX_POINTS, MAX_WAIT, START, nextPointId, stopWords } from './route.ts'
 import type { Point, Route, Stop, StopKind } from './route.ts'
@@ -22,6 +24,8 @@ export interface Cell {
   job?: Job
   /** The path of the mobile robot. Files from before that have none. */
   route?: Route
+  /** How the cell produces parts. Files from before that have none. */
+  line?: Line
 }
 
 const FORMAT = 'robot-cell-studio'
@@ -144,6 +148,32 @@ function readRoute(v: unknown, items: Item[]): { route?: Route; lost: number } {
   return points.length || start ? { route: { ...(start && { start }), points }, lost } : { lost }
 }
 
+/** The production setup. A number that cannot be read gets its usual value, so a small mistake does not cost all of it. */
+function readLine(v: unknown): Line | undefined {
+  if (!isFields(v) || typeof v.from !== 'string' || typeof v.to !== 'string') return undefined
+  const part = isFields(v.part) ? v.part : {}
+  const make = makes.includes(part.make as Make) ? (part.make as Make) : 'carton'
+  const [low, high] = kinds.box.range!
+  const own = Array.isArray(part.size) && part.size.length === 3 && part.size.every((s, k) => typeof s === 'number' && s >= low[k] && s <= high[k])
+  const num = (from: unknown, key: string, [min, max]: readonly [number, number], usual: number, whole = false) => {
+    const n = isFields(from) && typeof from[key] === 'number' && Number.isFinite(from[key]) ? clamp(from[key], min, max) : usual
+    return whole ? Math.round(n) : n
+  }
+  return {
+    from: v.from,
+    machine: typeof v.machine === 'string' ? v.machine : null,
+    to: v.to,
+    part: { make, size: (own ? [...(part.size as number[])] : [...presets[make].size]) as Item['size'], weight: num(part, 'weight', WEIGHT_RANGE, presets[make].weight) },
+    belt: { speed: num(v.belt, 'speed', RANGE.speed, 0.2), interval: num(v.belt, 'interval', RANGE.interval, 60) },
+    machining: num(v, 'machining', RANGE.machining, 45),
+    pace: num(v, 'pace', RANGE.pace, 0.5),
+    stack: { columns: num(v.stack, 'columns', RANGE.grid, 4, true), rows: num(v.stack, 'rows', RANGE.grid, 3, true), layers: num(v.stack, 'layers', RANGE.layers, 1, true) },
+    change: num(v, 'change', RANGE.change, 60),
+    trip: { count: num(v.trip, 'count', RANGE.count, 4, true), away: num(v.trip, 'away', RANGE.away, 60) },
+    hours: num(v, 'hours', RANGE.hours, 8),
+  }
+}
+
 /** One mobile robot for now. A file with more keeps the first. */
 function oneMobile(items: Item[]): Item[] {
   const first = items.find((i) => i.kind === 'mir')
@@ -173,6 +203,7 @@ export function readCell(text: string): ReadResult {
     const { route, lost: gone } = readRoute(data.route, items)
     // A move whose station is gone finds another one by itself.
     const known = new Set([...(route?.start ? [START] : []), ...(route?.points.flatMap((p) => (p.stop ? p.id : [])) ?? [])])
+    const line = readLine(data.line)
     const moves = job.moves.map(({ at, ...m }): Move => (at && known.has(at) ? { ...m, at } : m))
     return {
       ok: true,
@@ -185,6 +216,7 @@ export function readCell(text: string): ReadResult {
         task: readTask(data.task, items),
         job: { moves },
         ...(route && { route }),
+        ...(line && { line }),
       },
     }
   } catch (e) {

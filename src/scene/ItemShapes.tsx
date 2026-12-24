@@ -10,7 +10,7 @@ import { createRig } from './rig.ts'
 import { useModel } from './useModel.ts'
 
 const paint = (color: string, roughness: number, metalness = 0) => new MeshStandardMaterial({ color, roughness, metalness })
-const m = {
+export const m = {
   alu: paint('#aeb4b9', 0.42, 0.35),
   steel: paint('#5b6065', 0.48, 0.05),
   top: paint('#dccbb0', 0.55),
@@ -31,6 +31,9 @@ const m = {
   rubber: paint('#1f2225', 0.75),
   block: paint('#b4babf', 0.34, 0.75),
   bore: paint('#3b4147', 0.5, 0.4),
+  /** A sawn piece of steel, before the machine. */
+  raw: paint('#6a605a', 0.85, 0.3),
+  rawEnd: paint('#8a7f76', 0.7, 0.35),
   crate: paint('#3d6480', 0.6),
   crateDark: paint('#2f5069', 0.65),
 }
@@ -38,7 +41,7 @@ const m = {
 type P3 = [number, number, number]
 
 /** A box with softly broken edges, so light catches them. */
-function Slab({ at, size, mat, r = 0.004 }: { at: P3; size: P3; mat: Material; r?: number }) {
+export function Slab({ at, size, mat, r = 0.004 }: { at: P3; size: P3; mat: Material; r?: number }) {
   const [w, h, d] = size
   const geometry = useMemo(
     () => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)),
@@ -48,7 +51,7 @@ function Slab({ at, size, mat, r = 0.004 }: { at: P3; size: P3; mat: Material; r
   return <mesh geometry={geometry} material={mat} position={at} castShadow receiveShadow />
 }
 
-function Tube({ at, length, radius, mat, along = 'y' }: { at: P3; length: number; radius: number; mat: Material; along?: 'x' | 'y' | 'z' }) {
+export function Tube({ at, length, radius, mat, along = 'y' }: { at: P3; length: number; radius: number; mat: Material; along?: 'x' | 'y' | 'z' }) {
   const turn: P3 = along === 'x' ? [0, 0, Math.PI / 2] : along === 'z' ? [Math.PI / 2, 0, 0] : [0, 0, 0]
   return (
     <mesh position={at} rotation={turn} material={mat} castShadow receiveShadow>
@@ -57,7 +60,7 @@ function Tube({ at, length, radius, mat, along = 'y' }: { at: P3; length: number
   )
 }
 
-interface Shape {
+export interface Shape {
   size: Item['size']
   make?: Item['make']
 }
@@ -144,13 +147,13 @@ function Pallet({ size: [w, d, h] }: Shape) {
   )
 }
 
-function Part(shape: Shape) {
+export function Part(shape: Shape) {
   const Look = shape.make === 'metal' ? Block : shape.make === 'crate' ? Crate : Carton
   return <Look {...shape} />
 }
 
 /** A machined block with two bores. */
-function Block({ size: [w, d, h] }: Shape) {
+export function Block({ size: [w, d, h] }: Shape) {
   const r = Math.min(w * 0.13, d * 0.24)
   return (
     <>
@@ -160,6 +163,18 @@ function Block({ size: [w, d, h] }: Shape) {
           <Tube at={[s * w * 0.27, h + 0.0003, 0]} length={0.0012} radius={r} mat={m.roller} />
           <Tube at={[s * w * 0.27, h + 0.0008, 0]} length={0.0012} radius={r * 0.72} mat={m.bore} />
         </group>
+      ))}
+    </>
+  )
+}
+
+/** The same block before the machine has worked on it: dark, sawn to length, no bores. */
+export function Raw({ size: [w, d, h] }: Shape) {
+  return (
+    <>
+      <Slab at={[0, h / 2, 0]} size={[w - 0.003, h, d]} mat={m.raw} r={0.0025} />
+      {[-1, 1].map((s) => (
+        <Slab key={s} at={[(s * (w - 0.003)) / 2, h / 2, 0]} size={[0.003, h - 0.005, d - 0.005]} mat={m.rawEnd} r={0.001} />
       ))}
     </>
   )

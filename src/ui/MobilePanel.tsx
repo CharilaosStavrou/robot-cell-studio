@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
-import { CORRIDOR, DRIVE } from '../cell/drive.ts'
+import { CORRIDOR, CORRIDOR_MUTED, DRIVE } from '../cell/drive.ts'
 import { kg } from '../cell/load.ts'
 import { MAX_WAIT, checkTop, linkMoves, mirOf, nodesOf, stopWords } from '../cell/route.ts'
 import type { Point, Stop, StopKind } from '../cell/route.ts'
@@ -202,8 +202,9 @@ function TopLoad() {
           Tightest spot: {Math.max(0, Math.round(tight.gap * 1000))} mm from {nameOf(tight.id)}. MiR asks for a{' '}
           <a href={mirSpecs.corridor.source} target="_blank" rel="noreferrer">
             corridor of {mirSpecs.corridor.value} mm
-          </a>{' '}
-          at least, which is {Math.round(CORRIDOR * 1000)} mm on each side.
+          </a>
+          , which is {Math.round(CORRIDOR * 1000)} mm on each side. {tight.gap < CORRIDOR_MUTED ? 'This is too narrow even for' : 'This is only allowed with'} the
+          smallest footprint setting and muted protective fields, where {mirSpecs.corridorMuted.value} mm are enough.
         </p>
       )}
     </>

@@ -34,9 +34,39 @@ function mobileText(plan: Plan, time: number): string {
   return `The MiR250 stands at ${pointName(s.node)}${s.kind === 'wait' ? ' and waits' : ''}.`
 }
 
+/** Play, or pause, and reset. */
+export function Buttons({ ready }: { ready: boolean }) {
+  const { mode, play, pause, reset } = usePlay()
+  return (
+    <div className="tl-buttons">
+      <button className="button button-main tl-play" disabled={!ready} onClick={mode === 'playing' ? pause : play}>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d={mode === 'playing' ? 'M3.5 2h3v12h-3zM9.5 2h3v12h-3z' : 'M4 1.8L13.5 8L4 14.2z'} fill="currentColor" />
+        </svg>
+        {mode === 'playing' ? 'Pause' : 'Play'}
+      </button>
+      <button className="button" disabled={mode === 'off'} onClick={reset} title="Puts the arm and every part back">
+        Reset
+      </button>
+    </div>
+  )
+}
+
+/** Messages stand above the timeline on a phone, so they need to know how high it is. */
+export function useTimelineHeight() {
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const app = box.current!.closest<HTMLElement>('.app')!
+    const watch = new ResizeObserver(() => app.style.setProperty('--timeline', `${box.current?.offsetHeight ?? 0}px`))
+    watch.observe(box.current!)
+    return () => watch.disconnect()
+  }, [])
+  return box
+}
+
 /** Plays the task: every step in its real length, from the first approach to the return. */
 export function Timeline() {
-  const { plan, outdated, planning, done, failure, mode, speed, play, pause, reset, setSpeed } = usePlay()
+  const { plan, outdated, planning, done, failure, mode, speed, setSpeed } = usePlay()
   const step = usePlay((s) => shownFrame(s)?.step ?? null)
   const parts = useCell((s) => s.job.moves.length)
   const busy = useCell((s) => hasWork({ items: s.items, moves: s.job.moves, route: s.route }))
@@ -67,28 +97,11 @@ export function Timeline() {
     title = 'Ready to play'
     text = 'Every movement is planned. No collision was found with the simplified shapes.'
   } else if (picking) title = picking === 'job-spot' ? 'Now click where it goes' : title
-  // Messages stand above the timeline on a phone, so they need to know how high it is.
-  const box = useRef<HTMLElement>(null)
-  useEffect(() => {
-    const app = box.current!.closest<HTMLElement>('.app')!
-    const watch = new ResizeObserver(() => app.style.setProperty('--timeline', `${box.current?.offsetHeight ?? 0}px`))
-    watch.observe(box.current!)
-    return () => watch.disconnect()
-  }, [])
+  const box = useTimelineHeight()
   return (
     <section ref={box} className="timeline" aria-label="Timeline" data-state={planning && count ? 'busy' : failure && count ? 'failed' : ready ? 'ready' : 'empty'}>
       <div className="tl-top">
-        <div className="tl-buttons">
-          <button className="button button-main tl-play" disabled={!ready} onClick={mode === 'playing' ? pause : play}>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d={mode === 'playing' ? 'M3.5 2h3v12h-3zM9.5 2h3v12h-3z' : 'M4 1.8L13.5 8L4 14.2z'} fill="currentColor" />
-            </svg>
-            {mode === 'playing' ? 'Pause' : 'Play'}
-          </button>
-          <button className="button" disabled={mode === 'off'} onClick={reset} title="Puts the arm and every part back">
-            Reset
-          </button>
-        </div>
+        <Buttons ready={ready} />
         <div className="tl-now" aria-live={mode === 'playing' ? 'off' : 'polite'}>
           <strong>{title}</strong>
           <p>{text}</p>

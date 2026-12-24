@@ -241,8 +241,10 @@ export interface Tight {
   gap: number
   id: string
 }
-/** MiR asks for a corridor of 850 mm even with reduced protective fields: this much on each side. */
-export const CORRIDOR = (mirSpecs.corridor.value / 1000 - 0.58) / 2
+/** Room on each side in the corridor MiR asks for in the default setup, and with muted protective fields. */
+const beside = (width: number) => (width / 1000 - 0.58) / 2
+export const CORRIDOR = beside(mirSpecs.corridor.value)
+export const CORRIDOR_MUTED = beside(mirSpecs.corridorMuted.value)
 
 /** Checks a movement with everything on top against everything that stands still. */
 export function bumpOn(motion: Motion, mir: Item, items: readonly Item[], place: Place): { bump: Bump | null; tight: Tight | null } {
@@ -272,7 +274,8 @@ export function bumpOn(motion: Motion, mir: Item, items: readonly Item[], place:
               if (room < DRIVE.clear) {
                 return { bump: { id: o.id, load: item.id !== mir.id, pose: here, after: motion.after[i], corner: motion.corner[i] }, tight }
               }
-              if (!tight || room < tight.gap) tight = { gap: room, id: o.id }
+              // MiR gives the corridor for driving along it, and no value for a turn on the spot.
+              if (motion.kind === 'drive' && (!tight || room < tight.gap)) tight = { gap: room, id: o.id }
             }
           }
         }

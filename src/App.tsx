@@ -4,6 +4,7 @@ import { ROBOT } from './cell/check.ts'
 import { GRID, TURN_STEP } from './cell/place.ts'
 import { resumeCell, startHistory, useCell, watchHistory } from './state/cell.ts'
 import { useStudio } from './state/store.ts'
+import { watchLine } from './state/line.ts'
 import { usePlay, watchPlay } from './state/play.ts'
 import { watchSwing } from './state/swing.ts'
 import { Cells, openFile } from './ui/Cells.tsx'
@@ -11,7 +12,9 @@ import { ControlPanel } from './ui/ControlPanel.tsx'
 import { Credits } from './ui/Credits.tsx'
 import { Dock } from './ui/Dock.tsx'
 import { Header } from './ui/Header.tsx'
+import { LineTimeline } from './ui/LineTimeline.tsx'
 import { Palette } from './ui/Palette.tsx'
+import { Perf } from './ui/Perf.tsx'
 import { Plan } from './ui/Plan.tsx'
 import { SpecCard } from './ui/SpecCard.tsx'
 import { Start, wantsStart } from './ui/Start.tsx'
@@ -39,6 +42,7 @@ function Main() {
   const dialog = useStudio((s) => s.dialog)
   const showFps = useStudio((s) => s.showFps)
   const teaching = useCell((s) => s.teachOpen)
+  const production = useCell((s) => s.teachTab === 'line')
   useEffect(() => {
     const asked = new URLSearchParams(location.search).get('robot')
     const first = useStudio.getState().robotId
@@ -46,6 +50,7 @@ function Main() {
     if (!asked && wantsStart()) useStudio.getState().set({ dialog: 'start' })
     const stopSwings = watchSwing()
     const stopPlay = watchPlay()
+    const stopLine = watchLine()
     const s = useStudio.getState()
     const other = asked === first && s.robotId !== first
     let stop = () => {}
@@ -60,6 +65,7 @@ function Main() {
       stop()
       stopSwings()
       stopPlay()
+      stopLine()
     }
   }, [])
   useShortcuts()
@@ -81,7 +87,7 @@ function Main() {
         )}
         <Loading />
         {teaching ? (
-          <Timeline />
+          production ? <LineTimeline /> : <Timeline />
         ) : (
           <div className="stage-foot">
             <SpecCard />
@@ -98,6 +104,7 @@ function Main() {
       {dialog === 'start' && <Start />}
       {dialog === 'credits' && <Credits />}
       {dialog === 'cells' && <Cells />}
+      {dialog === 'perf' && <Perf />}
     </div>
   )
 }
@@ -152,6 +159,7 @@ function useFileDrop() {
     const drop = (e: DragEvent) => {
       if (!e.dataTransfer?.files.length) return
       e.preventDefault()
+      if (useStudio.getState().dialog === 'perf') return
       void openFile(e.dataTransfer.files[0])
     }
     window.addEventListener('dragover', over)

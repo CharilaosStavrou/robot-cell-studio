@@ -1,0 +1,218 @@
+/** From the durations of a line to its run, and from the run to what the cell looks like at any second of it. */
+import { actOf, pattern } from './acts.ts'
+import type { Act, ActKind, Kit } from './acts.ts'
+import { toCell } from './items.ts'
+import type { Item } from './items.ts'
+import { DOOR_SECONDS, beltLength } from './line.ts'
+import type { Line } from './line.ts'
+import { frameAt } from './planner.ts'
+import type { Frame } from './planner.ts'
+import type { Run, Span, Timing } from './production.ts'
+import type { Pose2 } from './route.ts'
+import { runAt } from './shift.ts'
+
+/** Metres a part travels on the belts of a line: to the sensor, and from where the arm puts it to the end. */
+function ways({ line, base, pick, drop }: Kit['layout']) {
+  const half = (id: string) => base.find((i) => i.id === id)!.size[0] / 2 - beltLength(line.part) / 2
+  return { inn: pick ? pick.x + half(line.from) : 0, out: drop ? half(line.to) - drop.x : 0 }
+}
+
+/** The numbers of the setup may differ from the ones the movements were planned with, except for those that change the movements. */
+export function timingOf(kit: Kit, line: Line = kit.layout.line): Timing {
+  const { layout } = kit
+  const { speed, interval } = line.belt
+  const p = pattern(layout, layout.base)
+  const step = layout.pitch / speed
+  const { mobile } = layout
+  return {
+    source: p.fromMobile ? { kind: 'mobile' } : { kind: 'belt', interval, travel: ways(layout).inn / speed, step },
+    machine: line.machine === null ? null : { run: line.machining, door: DOOR_SECONDS },
+    sink: p.toMobile ? { kind: 'mobile' } : layout.drop ? { kind: 'belt', step } : { kind: 'stack', spots: p.spots, change: line.change },
+    mobile: mobile && { count: layout.count, inn: mobile.inn.seconds, out: mobile.out.seconds, away: line.trip.away },
+    act: (kind, n) => actOf(kit, kind, n),
+  }
+}
+
+export interface LineFrame extends Frame {
+  line: true
+  /** What each of them does right now. */
+  now: { arm: Span; machine: Span | null; mobile: Span | null }
+  /** Share of the machine time that is done, or null while it does not run. */
+  cutting: number | null
+  /** The part in the machine. */
+  inside: Item | null
+  /** The part the fingers are at: from the way down to it until the arm has left it. */
+  touching: string | null
+  /** Is a part at the sensor, and how many wait there or behind it? */
+  sensor: boolean
+  queue: number
+  /** Parts put down for good so far, and seconds until the pallet is back or the mobile robot comes. */
+  parts: number
+  change: number | null
+  back: number | null
+}
+
+/** The last entry that has begun by a moment. */
+export function lastBefore<T>(list: readonly T[], time: number, start: (v: T) => number): number {
+  let [low, high] = [0, list.length]
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (start(list[mid]) <= time) low = mid + 1
+    else high = mid
+  }
+  return low - 1
+}
+export const spanAt = (spans: readonly Span[], time: number): Span => spans[Math.max(0, lastBefore(spans, time + 1e-9, (s) => s.start))]
+
+export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFrame {
+  const { layout, rest } = kit
+  const { base, mobile, fixture, pick, drop, top, piled, pitch, count } = layout
+  const p = pattern(layout, base)
+  const t = Math.min(run.seconds, Math.max(0, time))
+  const { speed } = line.belt
+  const way = ways(layout)
+  const { size, weight, make } = line.part
+  const machine = line.machine !== null
+
+  // The arm: the last movement that has begun. After it, the arm stays where it ended.
+  const [f, s] = [lastBefore(run.first, t, (v) => v), lastBefore(run.second, t, (v) => v)]
+  const [f0, s0] = [run.first[f] ?? -1, run.second[s] ?? -1]
+  const [kind, n, at]: [ActKind, number, number] = s0 > f0 ? ['unload', s, s0] : [machine ? 'load' : 'move', f, f0]
+  const act: Act | null = n >= 0 ? actOf(kit, kind, n) : null
+  const shown = act ? frameAt(act.plan, t - at) : null
+  const arm = { joints: shown?.joints ?? rest, grip: shown?.grip ?? 0 }
+
+  // The mobile robot, or null while it is outside.
+  const v = lastBefore(run.visits, t, (o) => o.come)
+  const trip = run.visits[v]
+  let pose: Pose2 | null = null
+  if (mobile && trip) {
+    if (t < trip.here) pose = runAt(mobile.inn, t - trip.come)
+    else if (t < trip.go) pose = mobile.inn.end
+    else if (t < trip.gone) pose = runAt(mobile.out, t - trip.go)
+  }
+  const changing = run.changes[lastBefore(run.changes, t, (c) => c.start)]
+  const change = changing && t < changing.end ? changing.end - t : null
+
+  const boxSpan = run.machine.length ? spanAt(run.machine, t) : null
+  const share = boxSpan ? Math.min(1, (t - boxSpan.start) / boxSpan.seconds) : 0
+  const door = !boxSpan ? 1 : boxSpan.why === 'closing' ? 1 - share : boxSpan.why === 'opening' ? share : boxSpan.why === 'run' ? 0 : 1
+  const cutting = boxSpan?.why === 'run' ? Math.min(1, (t - boxSpan.start) / line.machining) : null
+
+  const items: Item[] = base.flatMap((i): Item[] => {
+    if (mobile && i.id === mobile.id) return pose ? [{ ...i, ...pose }] : []
+    if (i.id === line.to && i.kind === 'pallet' && change !== null) return []
+    return [i.id === line.machine ? { ...i, door: smooth(door) } : i]
+  })
+  const truck = mobile && items.find((i) => i.id === mobile.id)
+
+  // The parts. They keep their order, so the ones in the cell are neighbours in the list.
+  const lastAct = (k: number) => (machine ? run.second[k] : run.first[k])
+  const lastKind: ActKind = machine ? 'unload' : 'move'
+  const tripOut = (k: number) => Math.floor((p.both ? k + 1 : k) / count)
+  const left = (k: number): number => {
+    const from = lastAct(k)
+    if (from === undefined) return Infinity
+    if (drop) return from + actOf(kit, lastKind, k).gone + way.out / speed
+    if (p.toMobile) return run.visits[tripOut(k)]?.gone ?? Infinity
+    return run.changes[Math.floor(k / p.spots)]?.start ?? Infinity
+  }
+  let k = 0
+  let high = run.first.length
+  while (k < high) {
+    const mid = (k + high) >> 1
+    if (left(mid) <= t) k = mid + 1
+    else high = mid
+  }
+  const known = p.fromMobile ? (v + 1) * count : run.enter.length
+  const here = (on: Item, x: number, y: number, turn: number): Pick<Item, 'x' | 'y' | 'z' | 'turn'> => {
+    const [cx, cy] = toCell(on, x, y)
+    return { x: cx, y: cy, z: on.z + on.size[2], turn: on.turn + turn }
+  }
+  const [from, to] = [line.from, line.to].map((id) => base.find((i) => i.id === id)!)
+  const onBelt = (m: number): number => {
+    let x = speed * (t - run.enter[m])
+    for (let b = 1; b <= m; b++) {
+      const gone = run.clear[m - b] ?? Infinity
+      const cap = way.inn - b * pitch + (gone <= t ? speed * (t - gone) : 0)
+      if (cap >= way.inn) break
+      x = Math.min(x, cap)
+    }
+    return Math.min(way.inn, x)
+  }
+  let [held, inside]: [LineFrame['held'], Item | null] = [null, null]
+  let [sensor, queue] = [false, 0]
+  for (; k < known; k++) {
+    if (!p.fromMobile && run.enter[k] > t) break
+    const place = whereIs(k)
+    if (!place) continue
+    const { inside: mounted, ...pose } = place
+    const item: Item = { id: `part-${k}`, kind: 'box', size, weight, make, ...pose }
+    items.push(item)
+    if (mounted) inside = item
+  }
+
+  function whereIs(m: number): (Pick<Item, 'x' | 'y' | 'z' | 'turn' | 'stage'> & { inside?: true }) | null {
+    const start = run.first[m]
+    const one = start !== undefined ? actOf(kit, machine ? 'load' : 'move', m) : null
+    const raw = machine ? { stage: 'raw' as const } : {}
+    if (!one || t < start + one.taken) {
+      if (pick) {
+        const x = onBelt(m)
+        const still = x >= way.inn - 1e-6 || (m > 0 && x <= way.inn - pitch * countAhead(m) + 1e-6 && x >= way.inn - pitch * countAhead(m) - 1e-6)
+        if (still) queue++
+        if (x >= way.inn - 1e-6) sensor = true
+        return { ...here(from, x - way.inn + pick.x, 0, pick.turn), ...raw }
+      }
+      return truck ? { ...here(truck, top[p.source(m)].x, top[p.source(m)].y, top[p.source(m)].turn), ...raw } : null
+    }
+    const letGo = (a: Act) => a.plan.steps.find((o) => o.kind === 'release')!.start
+    const inHand = (a: Act, since: number) => at === since && act === a && t < since + letGo(a)
+    if (inHand(one, start)) return carried(m, raw)
+    if (machine) {
+      const again = run.second[m]
+      const two = again !== undefined ? actOf(kit, 'unload', m) : null
+      if (!two || t < again + two.taken) {
+        const done = t >= start + one.seconds + DOOR_SECONDS + line.machining
+        const on = base.find((i) => i.id === fixture!.to)!
+        const [x, y] = toCell(on, fixture!.x, fixture!.y)
+        return { x, y, z: on.z + layout.inside, turn: on.turn + fixture!.turn, stage: done ? 'finished' : 'raw', inside: true }
+      }
+      if (inHand(two, again)) return carried(m, { stage: 'finished' })
+    }
+    const finished = machine ? { stage: 'finished' as const } : {}
+    if (drop) {
+      const moving = Math.max(0, t - lastAct(m) - actOf(kit, lastKind, m).gone)
+      return { ...here(to, drop.x + speed * moving, 0, drop.turn), ...finished }
+    }
+    if (p.toMobile) {
+      const spot = top[p.slot(m)]
+      return truck ? { ...here(truck, spot.x, spot.y, spot.turn), ...finished } : null
+    }
+    const { x, y, z, turn } = piled[p.slot(m)]
+    return { x, y, z, turn, ...finished }
+  }
+  /** Parts still in front of this one on the belt. */
+  function countAhead(m: number): number {
+    let ahead = 0
+    while (m - ahead - 1 >= 0 && (run.clear[m - ahead - 1] ?? Infinity) > t) ahead++
+    return ahead
+  }
+  function carried(m: number, stage: { stage?: Item['stage'] }) {
+    const { pos, quat } = shown!.held!
+    held = { id: `part-${m}`, pos, quat }
+    return { x: pos[0], y: pos[1], z: pos[2], turn: (2 * Math.atan2(quat[2], quat[3]) * 180) / Math.PI, ...stage }
+  }
+
+  const next = run.visits[v + 1]
+  return {
+    line: true, step: -1, ...arm, items, held,
+    now: { arm: spanAt(run.arm, t), machine: boxSpan, mobile: run.mobile.length ? spanAt(run.mobile, t) : null },
+    cutting, inside, sensor, queue,
+    touching: act && t < at + act.seconds && !['move', 'return'].includes(act.plan.steps[shown!.step].kind) ? `part-${n}` : null,
+    parts: Math.max(0, lastBefore(run.done, t, (d) => d) + 1),
+    change,
+    back: mobile && !pose && next ? next.come - t : null,
+  }
+}
+const smooth = (u: number) => u * u * (3 - 2 * u)

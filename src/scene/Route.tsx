@@ -22,6 +22,7 @@ export function RoutePath() {
   const way = useWay()
   const picking = useCell((s) => s.picking === 'path')
   const editing = useCell((s) => s.teachOpen && s.teachTab === 'mobile')
+  const production = useCell((s) => s.teachOpen && s.teachTab === 'line')
   const flatView = useCell((s) => s.view === '2d')
   const point = useCell((s) => s.point)
   const off = usePlay((s) => s.mode === 'off')
@@ -43,9 +44,9 @@ export function RoutePath() {
               <Disc radius={n.stop ? 0.13 : 0.085} color={n.id === point && editing ? colors.accent : '#ffffff'} edge={n.id === point && editing ? '#ffffff' : colors.accent} />
             </Handle>
           )}
-          {n.stop && !flatView && (
+          {n.stop && !flatView && !(production && !off) && (
             <Html position={[0, i === 0 ? 0.55 : 0.02, i === 0 ? 0 : 0.3]} center zIndexRange={[1, 0]} pointerEvents="none">
-              <span className="stop-mark" data-kind={n.stop.kind}>{stopWords[n.stop.kind].label}</span>
+              <span className="stop-mark" data-kind={n.stop.kind}>{production ? 'Arm works here' : stopWords[n.stop.kind].label}</span>
             </Html>
           )}
         </group>

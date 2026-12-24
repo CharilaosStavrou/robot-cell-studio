@@ -34,14 +34,14 @@ const APART = 0.03
 const BETWEEN = 0.05
 
 /** The way to the next station where the arm works, with every stop before it. */
-interface Run {
+export interface Run {
   stretches: Stretch[]
   seconds: number
   end: Pose2
   to: number
 }
 
-class Stuck extends Error {
+export class Stuck extends Error {
   readonly failure: Failure
   constructor(cause: Cause, why: string, more: Partial<Failure> = {}) {
     super(why)
@@ -50,7 +50,7 @@ class Stuck extends Error {
 }
 
 /** Plans one stretch of the path. Corners become turns on the spot when a curve does not fit. */
-function driveTo(nodes: Point[], from: number, to: number, pose: Pose2, mir: Item, items: readonly Item[], input: PlanInput, seen: (t: Tight) => void): Run {
+export function driveTo(nodes: Point[], from: number, to: number, pose: Pose2, mir: Item, items: readonly Item[], input: Pick<PlanInput, 'place'>, seen: (t: Tight) => void): Run {
   const [tight, long] = [new Set<number>(), new Set<number>()]
   let motions: Motion[] = []
   let ends: number[] = []
@@ -274,7 +274,7 @@ function shift(input: PlanInput, progress?: (done: number) => void): Plan {
     const back = planner.home(q, joints, world)
     if (!back) return false
     alongside(move, () => push(move, 'return', [go(back, 0), ...(closed && move === moves.length ? [fingers(0, GRIPPER_CLOSED)] : [])]))
-    q = joints
+    q = back.q.at(-1)! // which may be a full turn of a joint away from where it began
     return true
   }
 
@@ -345,13 +345,13 @@ function shift(input: PlanInput, progress?: (done: number) => void): Plan {
   return plan
 }
 
-function runAt(run: Run, time: number): Pose2 {
+export function runAt(run: Run, time: number): Pose2 {
   const s = run.stretches.findLast((o) => o.start <= time + 1e-9) ?? run.stretches[0]
   return s.poses ? poseAt({ poses: s.poses, dt: s.dt! }, time - s.start) : s.at
 }
 
 /** The arm at a moment, with what it holds as one solid in its base frame. */
-function armAt(plan: Plan, time: number, works: boolean): { joints: number[]; grip: number; load: Solid | null } {
+export function armAt(plan: Plan, time: number, works = true): { joints: number[]; grip: number; load: Solid | null } {
   if (!works || !plan.steps.length) return { ...plan.begin, load: null }
   const { step, joints, grip, held } = frameAt(plan, time)
   if (!held) return { joints, grip, load: null }

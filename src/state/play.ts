@@ -16,6 +16,12 @@ import { useStudio } from './store.ts'
 
 export const SPEEDS = [0.25, 0.5, 1, 2, 4]
 
+/** Something else to show than the plan of the task: a production run. */
+export interface Stage {
+  seconds: number
+  frameAt: (time: number) => Frame
+}
+
 interface PlayState {
   plan: Plan | null
   failure: Failure | null
@@ -26,6 +32,8 @@ interface PlayState {
   planning: boolean
   /** Moves planned so far. */
   done: number
+  /** What plays instead of the plan, while production is open. It says nothing while it is not ready. */
+  stage: Stage | 'none' | null
   /** Off means that the cell is shown as it is. */
   mode: 'off' | 'playing' | 'paused'
   /** Seconds since the start, in the time of the robot. */
@@ -50,25 +58,28 @@ export const usePlay = create<PlayState>((set, get) => ({
   outdated: false,
   planning: false,
   done: 0,
+  stage: null,
   mode: 'off',
   time: 0,
   speed: 1,
   wanted: false,
 
   play() {
-    const { plan, outdated, time } = get()
+    const { time } = get()
+    const shown = playable(get())
     set({ wanted: false }) // first, because what follows wakes the watcher below
-    if (!plan || outdated) return
+    if (!shown) return
     useStudio.getState().recall()
     useCell.getState().set({ picking: null, draft: null })
-    set({ mode: 'playing', time: time >= plan.seconds ? 0 : time })
+    set({ mode: 'playing', time: time >= shown.seconds ? 0 : time })
   },
   pause: () => get().mode === 'playing' && set({ mode: 'paused' }),
   reset: () => set({ mode: 'off', time: 0, wanted: false }),
   seek(time) {
-    const { plan, outdated, mode } = get()
-    if (!plan || outdated) return
-    set({ time: Math.min(plan.seconds, Math.max(0, time)), mode: mode === 'off' ? 'paused' : mode })
+    const { mode } = get()
+    const shown = playable(get())
+    if (!shown) return
+    set({ time: Math.min(shown.seconds, Math.max(0, time)), mode: mode === 'off' ? 'paused' : mode })
   },
   setSpeed: (speed) => set({ speed }),
   playWhenReady: () => {
@@ -77,11 +88,15 @@ export const usePlay = create<PlayState>((set, get) => ({
   },
 }))
 
-let last: { plan: Plan; time: number; frame: Frame } | null = null
+/** What Play would show now, if anything is ready. */
+const playable = ({ stage, plan, outdated }: PlayState): { seconds: number } | null => (stage === null ? (outdated ? null : plan) : stage === 'none' ? null : stage)
+
+let last: { from: Plan | Stage; time: number; frame: Frame } | null = null
 /** What to show instead of the cell, or null when nothing plays. */
-export function shownFrame({ mode, plan, time } = usePlay.getState()): Frame | null {
-  if (mode === 'off' || !plan) return null
-  if (last?.plan !== plan || last.time !== time) last = { plan, time, frame: frameAt(plan, time) }
+export function shownFrame({ mode, plan, stage, time } = usePlay.getState()): Frame | null {
+  const from = stage ?? plan
+  if (mode === 'off' || !from || from === 'none') return null
+  if (last?.from !== from || last.time !== time) last = { from, time, frame: 'frameAt' in from ? from.frameAt(time) : frameAt(from, time) }
   return last.frame
 }
 export const useFrameNow = () => usePlay(shownFrame)
@@ -89,7 +104,8 @@ export const isPlaying = () => usePlay.getState().mode !== 'off'
 
 /** Moves playback on. Returns false when there is nothing left to do. */
 export function advancePlay(dt: number): boolean {
-  const { mode, plan, time, speed } = usePlay.getState()
+  const { mode, time, speed } = usePlay.getState()
+  const plan = playable(usePlay.getState())
   if (mode !== 'playing' || !plan) return false
   const next = time + dt * speed
   usePlay.setState(next < plan.seconds ? { time: next } : { time: plan.seconds, mode: 'paused' })
@@ -154,7 +170,7 @@ export function watchPlay(): () => void {
   let frame = 0
   let before = 0
   const tick = (now: number) => {
-    const more = advancePlay(Math.min(0.1, (now - before) / 1000))
+    const more = advancePlay(Math.min(0.1, Math.max(0, now - before) / 1000))
     before = now
     frame = more ? requestAnimationFrame(tick) : 0
   }
@@ -191,9 +207,9 @@ export function watchPlay(): () => void {
         }
       }
     }
-    const { wanted, plan, outdated, mode, failure } = usePlay.getState()
-    if (wanted && plan && !outdated && !studio.loading && studio.started) usePlay.getState().play()
-    else if (wanted && failure && !outdated) usePlay.setState({ wanted: false })
+    const { wanted, outdated, mode, failure, stage } = usePlay.getState()
+    if (wanted && playable(usePlay.getState()) && !studio.loading && studio.started) usePlay.getState().play()
+    else if (wanted && failure && !outdated && !stage) usePlay.setState({ wanted: false })
     if (usePlay.getState().mode === 'playing' && !frame) {
       before = performance.now()
       frame = requestAnimationFrame(tick)

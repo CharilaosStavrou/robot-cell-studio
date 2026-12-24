@@ -11,7 +11,7 @@ const flat = { layers: GUIDE_LAYER, transparent: true, toneMapped: false, depthW
 /** The way of the point between the fingers: all of it as a thin line, the current step on top. */
 export function TaskPath() {
   const plan = usePlay((s) => (s.outdated ? null : s.plan))
-  const open = useCell((s) => s.teachOpen)
+  const open = useCell((s) => s.teachOpen && s.teachTab !== 'line')
   const step = usePlay((s) => shownFrame(s)?.step ?? null)
   const all = useMemo(() => plan?.steps.flatMap((s) => s.path.map(world)) ?? [], [plan])
   const now = useMemo(() => (step === null ? [] : (plan?.steps[step]?.path.map(world) ?? [])), [plan, step])

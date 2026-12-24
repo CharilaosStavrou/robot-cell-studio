@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { Place } from '../cell/check.ts'
 import type { Item } from '../cell/items.ts'
 import { rectOf } from '../cell/place.ts'
+import { useCell } from '../state/cell.ts'
 
 interface PlanView {
   x: number
@@ -28,11 +29,21 @@ export function bounds(items: readonly Item[], place: Place, around = 0.35, way:
   return { x0: low(0), x1: high(0), y0: low(1), y1: high(1) }
 }
 
+/** Height of the timeline of a production run, which has a row for everyone in the line. 0 while it is closed. */
+export function lineFoot(): number {
+  const { line, teachOpen, teachTab, items } = useCell.getState()
+  if (!line || !teachOpen || teachTab !== 'line') return 0
+  const mobile = [line.from, line.to].some((id) => items.some((i) => i.id === id && i.kind === 'mir'))
+  const rows = 1 + (line.machine ? 1 : 0) + (mobile ? 1 : 0)
+  return window.innerWidth > 860 ? 141 + 26 * rows + 20 : 130 + 22 * rows + 8
+}
+
 /** Fits the cell and the reach circle into the free part of the picture. */
 export function fitPlan(width: number, height: number, items: readonly Item[], place: Place, reach: number, way: readonly { x: number; y: number }[]) {
   const b = bounds(items, place, reach, way)
   // What the panels and the outer dimension lines leave free: left, top, right, bottom.
-  const free = window.innerWidth > 860 ? [276, 92, width - 372, height - 204] : [66, 100, width - 16, height - 74]
+  const foot = lineFoot()
+  const free = window.innerWidth > 860 ? [276, 92, width - 372, height - Math.max(204, foot + 62)] : [66, 100, width - 16, height - Math.max(74, foot + 56)]
   const [w, h] = [Math.max(60, free[2] - free[0]), Math.max(60, free[3] - free[1])]
   const best = Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0))
   const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, best))

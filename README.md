@@ -1,12 +1,12 @@
 # Robot Cell Studio
 
-Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, see what it can reach and carry, teach it a pick-and-place task without code, and let a mobile robot drive the parts away.
+Design a robot cell in the browser, with real robot models. Pick an arm, place tables, conveyors and machines around it, see what it can reach and carry, teach it a pick-and-place task without code, let a mobile robot drive the parts away, and run the cell for a whole shift to find out what holds it up.
 
-![A MiR250 drives to a UR10e, waits while the arm loads three metal parts, and takes them to a second table](docs/mobile-robot.gif)
+![A MiR250 brings raw parts, a UR10e loads and unloads a CNC machine, and the panel shows parts per hour and the bottleneck](docs/production.gif)
 
-**Status: phase 3 of 4.** This version has the scene, six robot arms, a gripper, the cell editor, the payload check, teaching and playing a task with the arm, and a MiR250 that drives along a drawn path. Comparing robots and the guided tour come next.
+**Status: phase 4 of 4 has begun.** This version has the scene, six robot arms, a gripper, the cell editor, the payload check, teaching and playing a task with the arm, a MiR250 that drives along a drawn path, and production with a CNC machine and conveyors. Comparing robots and the guided tour come next.
 
-Not affiliated with the robot manufacturers. This is not a safety assessment, and people are not simulated.
+Not affiliated with the robot manufacturers. This is not a safety assessment. All times are estimates. Breakdowns and people are not simulated.
 
 ## What works now
 
@@ -30,11 +30,13 @@ Not affiliated with the robot manufacturers. This is not a safety assessment, an
 - When a task is impossible, the app says why and offers a fix that it has already planned to the end: another arm, a table that moves closer, a free spot, another order.
 - Draw a path for the MiR250 by clicking on the floor, in 3D or 2D. Its points can be moved, added and deleted. At a point it can load, unload or wait, and each arm task can be linked to such a station.
 - One timeline plays both robots together, with a row for each and the seconds each one waits. When the path is blocked, the app names what is in the way and offers a free route if it finds one.
-- A start screen with three examples: a UR10e that loads a MiR250, a UR10e that fills a pallet, and a part that is too heavy for the UR5e.
+- "Production": parts arrive on a conveyor or on the MiR250, the arm moves them, a CNC machine with an automatic door works on them, and they leave on a conveyor, a pallet or the MiR250. The app runs a whole shift in a moment and shows parts per hour, cycle time, how long each one works, waits and is blocked, and the bottleneck in one sentence.
+- "What if?": change the machine time, the conveyor interval or the arm speed, and see before and after side by side.
+- A start screen with six examples: a full line with a MiR250, machine tending, a conveyor that feeds a pallet, a UR10e that loads a MiR250, a UR10e that fills a pallet, and a part that is too heavy for the UR5e.
 - One button flies between 3D and a 2D plan with dimensions and reach circles.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
-- Graphics quality low, medium, high or automatic, and an optional frame rate counter in the settings.
+- Graphics quality low, medium, high or automatic, an optional frame rate counter, and a performance test of 15 seconds with a result to copy, all in the settings.
 
 | Key | What it does |
 | --- | --- |
@@ -124,6 +126,8 @@ Each movement is one smooth curve through its joint poses, with no jump in posit
 
 ## How the mobile robot drives
 
+![A MiR250 drives to a UR10e, waits while the arm loads three metal parts, and takes them to a second table](docs/mobile-robot.gif)
+
 `src/cell/drive.ts` plans the way of the MiR250 and `src/cell/shift.ts` the time table of both robots.
 
 - **Movement.** The MiR250 has two driven wheels, so it always faces the way it drives. It takes a corner in a curve when there is room. It stops and turns on the spot at stations, at sharp corners, and where a curve would touch something.
@@ -139,9 +143,30 @@ Each movement is one smooth curve through its joint poses, with no jump in posit
 | Turning: at most 1 rad/s | Assumption. The open [ROS driver](https://github.com/DFKI-NI/mir_robot/blob/noetic/mir_navigation/config/dwb_local_planner_params.yaml) of this robot family uses the same value |
 | Sideways acceleration in a curve: at most 0.5 m/s² | Assumption |
 
-The manufacturer asks for a corridor of 850 mm at least. The app says so when a spot is tighter than that, but does not stop you.
+The manufacturer asks for a corridor of 1450 mm in the default setup, which is 435 mm on each side of the robot. Only with the smallest footprint setting and muted protective fields are 850 mm enough. The app says so when a spot is tighter than 1450 mm, but does not stop you.
 
 `tests/mobile.test.ts` plays plans in small time steps and checks the speeds, the collisions and that nobody touches the parts while the robot drives, separately from the planner.
+
+## How production is worked out
+
+1. **Movements.** Every movement the line needs is planned once by the same planner as a taught task, with the same collision checks (`src/cell/acts.ts`). Movements repeat, so a pallet of 24 places needs 24 of them for the whole shift.
+2. **The run.** `src/cell/production.ts` puts these durations in order: who has to wait for what, part by part, until the time is over. Eight hours take a few milliseconds, because nothing is drawn.
+3. **Playback.** `src/cell/lineFrame.ts` works out how the cell looks at any second of the run. What you see is the run behind the numbers.
+
+- **Machine.** The arm enters only when the door is fully open, and the door moves only when the arm is back in its waiting pose. A part is raw until the machining time is over.
+- **Conveyor.** A sensor stops each part where the arm picks it. The next ones close up behind it. When the belt is full, new parts have to wait outside, and the app says for how much of the time.
+- **Pallet.** When it is full, the arm waits until an empty one is there. **MiR250:** it drives in, stands while the arm works, and leaves with the finished parts while the machine works on the last one. What happens to the pallet and to the MiR250 outside the cell is only a time that you set.
+- **Working** means moving, cutting or moving the door. **Waiting** means there is nothing to do yet. **Blocked** means that a part is ready but has no place to go, or something is in the way.
+- **Bottleneck.** Each one is made 10 % quicker in turn. The one that brings the most extra parts per hour is named, with the gain.
+
+| Value | Where it comes from |
+| --- | --- |
+| Arm speed: 50 % of the joint speed in the datasheet, can be changed | Same as for a taught task |
+| Door: 2 s each way | Assumption. The machine is a generic shape |
+| Machine time, conveyor speed and interval, time to change a pallet, time of the MiR250 outside | You set them. The values in the examples are made up |
+| 40 mm between parts in a queue | Assumption |
+
+`tests/production.test.ts` and `tests/line.test.ts` compare the results with sums that can be done by hand. For machine tending, the cycle time must be loading + door + machining + door + unloading. They also go through the played run in small steps and check collisions, joint speeds, that no part jumps, and that only an arm ever moves a part in or out of the machine.
 
 ## How collisions are found
 
@@ -155,7 +180,9 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 - The payload check compares rated payload only. Centre of gravity, speed and acceleration also matter, so check the payload diagram of the manufacturer.
 - "Which robot fits?" checks the two end poses, not the way between them. "Teach a task" checks the way as well.
 - "No way found" means that none of the routes above works. It does not prove that there is none.
-- The cycle time leaves out delays in the controller, cameras, waiting for parts, and the effect of the load on speed.
+- The cycle time leaves out delays in the controller, cameras, and the effect of the load on speed.
+- Production leaves out breakdowns, breaks, tool changes, quality checks, rejected parts and people. Every part takes exactly the same time. A real line makes fewer parts.
+- Production has one arm, at most one machine and one MiR250. The arm holds one part at a time.
 - The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres. Its scanners, people, traffic, the battery, tipping and sliding parts are not simulated.
 - One MiR250 per cell for now. Loading or unloading at a station without an arm task only takes time: the parts stay on the robot.
 - The app looks for a free route with the robot facing the way it drives. "No free route" does not prove that there is none.

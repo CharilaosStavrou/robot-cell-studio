@@ -91,7 +91,7 @@ describe('drawing', () => {
 
   it('adds points on the grid and in line with their neighbours', async () => {
     await draw()
-    expect(s().route!.points).toEqual([{ id: 'p1', x: 3, y: -0.95 }, { id: 'p2', x: 3, y: 2 }])
+    expect(s().route!.points).toEqual([{ id: 'p1', x: 3, y: -1 }, { id: 'p2', x: 3, y: 2 }])
     s().addPoint(3.4, 0.5, 1)
     expect(s().route!.points.map((p) => p.id)).toEqual(['p1', 'p3', 'p2'])
     s().set({ picking: 'path' })

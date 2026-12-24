@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { QualityChoice } from '../state/quality.ts'
 import { useCell } from '../state/cell.ts'
+import { startPerf } from '../state/perf.ts'
 import { useLevel, useStudio } from '../state/store.ts'
 
 const names = { low: 'Low', medium: 'Medium', high: 'High' }
@@ -100,6 +101,15 @@ function Settings() {
             <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
           </label>
           {showFps && <p className="note-small">The 3D view now draws all the time, so it uses more battery.</p>}
+          <button
+            className="menu-row menu-link"
+            onClick={() => {
+              setOpen(false)
+              void startPerf()
+            }}
+          >
+            Test performance
+          </button>
           <button
             className="menu-row menu-link"
             onClick={() => {
