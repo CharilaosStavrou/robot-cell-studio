@@ -1,0 +1,53 @@
+import { catalog } from '../robots/catalog.ts'
+import type { CatalogEntry, Spec } from '../robots/catalog.ts'
+import { useStudio } from '../state/store.ts'
+
+export function SpecValue({ spec }: { spec: Spec | null }) {
+  return spec ? (
+    <>
+      <strong>{spec.value}</strong> {spec.unit}
+    </>
+  ) : (
+    <span className="unverified">not verified</span>
+  )
+}
+
+export function Specs({ robot }: { robot: CatalogEntry }) {
+  const { payload, reach, weight } = robot.specs
+  const sources = [...new Set([payload, reach, weight].flatMap((s) => (s ? [s.source] : [])))]
+  return (
+    <div className="specs">
+      <dl>
+        <div>
+          <dt>Payload</dt>
+          <dd><SpecValue spec={payload} /></dd>
+        </div>
+        <div>
+          <dt>Reach</dt>
+          <dd><SpecValue spec={reach} /></dd>
+        </div>
+        <div>
+          <dt>Weight</dt>
+          <dd><SpecValue spec={weight} /></dd>
+        </div>
+      </dl>
+      {sources.map((url, i) => (
+        <a key={url} href={url} target="_blank" rel="noreferrer">
+          {i === 0 ? `Source: ${robot.maker}` : `Source ${i + 1}`}
+        </a>
+      ))}
+    </div>
+  )
+}
+
+export function SpecCard() {
+  const robot = useStudio((s) => catalog[s.robotId])
+  return (
+    <section className="spec-card" aria-label="Robot">
+      <p className="maker">{robot.maker}</p>
+      <h2>{robot.name}</h2>
+      <p className="blurb">{robot.blurb}</p>
+      <Specs robot={robot} />
+    </section>
+  )
+}
