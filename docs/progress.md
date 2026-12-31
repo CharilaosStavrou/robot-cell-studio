@@ -77,6 +77,14 @@ Pictures: [`docs/review/5b`](review/5b).
 | Working, with the first walk | 24,374 s | 23,561 s |
 | Boxes in 8 h, per hour | 559, 69.9 | 630, 78.8 |
 
+**Planning time** in node on this computer (4 cores), one job at a time. Each place is planned once, however many boxes the shift has.
+
+| Pallet | Apollo | G1 |
+| --- | --- | --- |
+| 8 places (2 x 2 x 2) | 19.6 s | 28.6 s |
+| 16 places (2 x 2 x 4), the highest pile of the G1 with this carton | 53.7 s | 54.2 s |
+| 20 places (2 x 2 x 5), the highest pile of Apollo with this carton | 76.3 s | refused after 2 s, with the height |
+
 **The empty 3D picture.** Found and repeated: a new sharpness or size empties the canvas, and the browser shows that until the next frame. With a slow renderer that is long enough to see. `src/scene/redraw.ts` draws again in the same moment. Read back at the end of the task that changes the sharpness: 0 % of the picture was filled before, 100 % now. The mirror picture in the floor was one frame late in production when nothing played. That is gone too.
 
 **First page:** 17.8 kB lighter than `main`, measured with the same script (4469.5 against 4487.3 kB, everything counted that the page loads without a click). The panel for teaching and the timeline of production are loaded when they are opened.
