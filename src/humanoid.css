@@ -1,0 +1,15 @@
+.slice { position: fixed; inset: 0; color: #15181c; }
+.slice canvas { touch-action: none; }
+.slice header { position: absolute; top: 0; left: 0; padding: 28px 32px; max-width: 30em; pointer-events: none; }
+.slice h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.03em; line-height: 1.05; }
+.slice header p { margin: 0; color: #474e56; }
+.slice section { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(720px, calc(100vw - 32px)); padding: 14px 18px; border-radius: 14px; background: rgb(255 255 255 / 0.92); box-shadow: 0 6px 24px rgb(20 26 34 / 0.14); }
+.slice section div { display: flex; align-items: center; gap: 14px; margin: 8px 0; }
+.slice section input[type='range'] { flex: 1; min-width: 0; }
+.slice label { white-space: nowrap; font-size: 14px; }
+.slice-stage { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.slice-limits, .slice-credits { margin: 0; font-size: 13px; line-height: 1.45; color: #474e56; }
+.slice-credits { margin-top: 6px; }
+.slice-note { padding: 40px; }
+.slice[data-clean='true'] header, .slice[data-clean='true'] section { display: none; }
+@media (max-width: 640px) { .slice header { padding: 18px 18px 0; } .slice h1 { font-size: 24px; } .slice section { bottom: 10px; padding: 12px 14px; } .slice section div { flex-wrap: wrap; } }

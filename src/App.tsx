@@ -38,8 +38,20 @@ const Gallery = lazy(() => import('./ui/Gallery.tsx'))
 const FpsBadge = lazy(() => import('./ui/FpsBadge.tsx'))
 const Thumb = import.meta.env.DEV ? lazy(() => import('./ui/Thumb.tsx')) : null
 const thumb = new URLSearchParams(location.search).get('thumb')
+/** A first look at the humanoids with a fixed layout, until they are part of the cell. */
+const HumanoidSlice = lazy(() => import('./ui/HumanoidSlice.tsx'))
+const humanoidSlice = new URLSearchParams(location.search).has('humanoids')
 
 export function App() {
+  if (humanoidSlice) {
+    return (
+      <Catch instead={<Broken />}>
+        <Suspense>
+          <HumanoidSlice />
+        </Suspense>
+      </Catch>
+    )
+  }
   return Thumb && thumb ? (
     <Suspense>
       <Thumb id={thumb} />

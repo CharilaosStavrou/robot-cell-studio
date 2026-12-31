@@ -315,21 +315,26 @@ function finishHumanoid(model, config, source) {
 const SELF_MARGIN = 0.005
 /**
  * Which links to check against each other. Links one or two joints apart are left out: they sit
- * inside the same shoulder, hip or wrist, and the joint limits keep them apart. Farther ones are
- * checked, except single pieces that are always close, such as the top of the arm and the chest.
+ * inside the same shoulder, hip or wrist, and the joint limits keep them apart. So are links whose
+ * joints all turn about one point, such as pelvis and thigh: the exact meshes never touch there.
+ * Farther ones are checked, except single pieces that are always close, such as the top of the
+ * arm and the chest.
  */
 function bodyPairs(model, chain) {
   const { links, ready } = model
   const poses = linkPoses(model, ready)
   const world = links.map((l, i) => l.shapes.map((piece) => piece.map((p) => add(poses[i].pos, rotate(poses[i].quat, p)))))
-  const jointsBetween = (a, b) => {
+  const near = (a, b) => {
     const [up, down] = [chain(a), chain(b)]
-    return [...up.filter((i) => !down.includes(i)), ...down.filter((i) => !up.includes(i))].filter((i) => links[i].joint !== null).length
+    const turning = [...up.filter((i) => !down.includes(i)), ...down.filter((i) => !up.includes(i))].filter((i) => links[i].joint !== null)
+    // A joint in the same place as the one before it is another axis of the same joint.
+    const places = turning.filter((i, n) => n === 0 || norm(links[i].pos) > 1e-6)
+    return turning.length < 3 || places.length < 2
   }
   const pairs = []
   for (let a = 0; a < links.length; a++) {
     for (let b = a + 1; b < links.length; b++) {
-      if (!world[a].length || !world[b].length || jointsBetween(a, b) < 3) continue
+      if (!world[a].length || !world[b].length || near(a, b)) continue
       const all = world[a].flatMap((_, i) => world[b].map((_, j) => [i, j]))
       const free = all.filter(([i, j]) => gap(world[a][i], world[b][j], SELF_MARGIN) >= SELF_MARGIN)
       if (free.length < all.length) console.log(`  ${links[a].name} and ${links[b].name}: ${free.length} of ${all.length} pairs of pieces checked`)
