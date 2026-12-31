@@ -46,7 +46,8 @@ Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 - The gripper is square, so four ways to turn it are equally good. The planner is `steady` with it, as with a humanoid. `tests/vacuum-digits.test.ts` plans with other last digits, and fails when that is switched off.
 - `tests/vacuum.test.ts` plays plans of all six arms again in steps of 10 ms, with a gripper that it builds from the data sheet itself: no collision.
 - When a part is too wide for the 2F-85 and the arm can do the whole task with the vacuum gripper, the app offers it.
-- The data sheet could not be opened from here (onrobot.com is blocked). The numbers are the ones in the brief.
+- Read in the [data sheet v2.6](https://onrobot.com/storage/datasheets/vg10/datasheet_vg10_v2.6_en.pdf) and on the product page: 1.62 kg, 0.35 s to grip, 0.20 s to let go, 105 x 390 x 390 mm unfolded, 10 kg rated and 15 kg at most. All as in the brief. The sheet counts the cups for hard, closed surfaces only and says to test others. So the app says that suction on a real carton is not calculated.
+- Read again too: the G1 with 9000 mAh, 54 V and 5 A, about 2 h (Unitree), and Apollo with batteries that are swapped after 4 h (Apptronik, press release of 2023).
 
 ## Step 3, a humanoid in "Production"
 
@@ -69,7 +70,7 @@ Pictures: [`docs/review/5b`](review/5b).
 | | Apollo | G1 |
 | --- | --- | --- |
 | Eight walks, there and back | 50.93, 34.73, 53.93, 34.13, 51.53, 34.73, 54.53, 34.13 s | 44.35, 30.35, 43.95, 30.75, 44.35, 30.35, 43.95, 30.75 s |
-| Sum, and the average | 348.6 s, 43.6 s | 298.8 s, 37.4 s |
+| Sum, and the average | 348.64 s, 43.58 s | 298.8 s, 37.35 s |
 | Battery: goes at | 11,540 s and 23,211 s | 5,797, 11,707, 17,631 and 23,541 s |
 | One stop: there, swap, back | 12.5 + 120 + 8.3 = 140.8 s | 10.95 + 120 + 7.75 = 138.7 s |
 | Lost to the battery | 2 x 140.8 = 282 s | 4 x 138.7 = 555 s |
@@ -83,11 +84,15 @@ Pictures: [`docs/review/5b`](review/5b).
 | --- | --- | --- |
 | 8 places (2 x 2 x 2) | 19.6 s | 28.6 s |
 | 16 places (2 x 2 x 4), the highest pile of the G1 with this carton | 53.7 s | 54.2 s |
-| 20 places (2 x 2 x 5), the highest pile of Apollo with this carton | 76.3 s | refused after 2 s, with the height |
+| 20 places (2 x 2 x 5), the highest pile of Apollo with this carton | 62.0 s | refused after 2 s, with the height |
 
 **The empty 3D picture.** Found and repeated: a new sharpness or size empties the canvas, and the browser shows that until the next frame. With a slow renderer that is long enough to see. `src/scene/redraw.ts` draws again in the same moment. Read back at the end of the task that changes the sharpness: 0 % of the picture was filled before, 100 % now. The mirror picture in the floor was one frame late in production when nothing played. That is gone too.
 
 **First page:** 17.8 kB lighter than `main`, measured with the same script (4469.5 against 4487.3 kB, everything counted that the page loads without a click). The panel for teaching and the timeline of production are loaded when they are opened.
+
+**Tests:** 34 files, 615 passed, 7 skipped (the same 7 as on `main`). Once alone (235 s) and once with eight processes that burn the processor on four cores (662 s). The numbers that the tests print are the same both times, except for the milliseconds that some of them measure.
+
+**Seen in the built app**, which has the same files as the preview: the cell of the table above opened from a link for each robot, 559 and 630 boxes, no errors in the console.
 
 **Old links and files:** the examples were written as links by the source of `main` and read by this branch. Cells and fingerprints are the same.
 
