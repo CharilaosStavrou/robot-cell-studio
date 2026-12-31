@@ -88,3 +88,8 @@ export const HANDS: Record<HumanoidId, { across: [number, number]; tall: [number
   apollo: { across: [0.12, 0.7], tall: [0.12, 0.7] },
   g1: { across: [0.06, 0.7], tall: [0.05, 0.6] },
 }
+/**
+ * Lowest place that it takes a box from, in metres. Our limit, found by trying with this planner:
+ * from the floor only some sizes work, and only right at an edge. From here on the usual ones do.
+ */
+export const LOWEST = 0.1

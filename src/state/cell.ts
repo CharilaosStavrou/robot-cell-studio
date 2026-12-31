@@ -58,6 +58,8 @@ interface CellState {
   /** What the arm was taught, and the part of the next move while its destination is still open. */
   job: Job
   draft: string | null
+  /** Which move of the list is opened. */
+  row: number | null
   /** Who does the next part that is taught, when the cell has a humanoid. */
   doer: 'arm' | 'humanoid'
   /** Where the mobile robot drives, and the point of it that is selected. */
@@ -116,7 +118,7 @@ interface CellState {
   startLine: () => boolean
   /** Puts other items in the cell as one undo step. */
   setItems: (items: Item[]) => void
-  set: (patch: Partial<Pick<CellState, 'point' | 'teachTab' | 'draft' | 'doer' | 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
+  set: (patch: Partial<Pick<CellState, 'point' | 'row' | 'teachTab' | 'draft' | 'doer' | 'selected' | 'view' | 'snapping' | 'guides' | 'moving' | 'toast' | 'fitOpen' | 'picking'>>) => void
 }
 
 /** On the grid, or in line with a neighbour when it is close to that. */
@@ -230,6 +232,7 @@ export const useCell = create<CellState>((set, get) => {
     route: undefined,
     line: undefined,
     point: null,
+    row: null,
     teachTab: 'arm',
     teachOpen: false,
 
@@ -353,7 +356,7 @@ export const useCell = create<CellState>((set, get) => {
       committed = cell
       restore(cell)
       autosave(cell)
-      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, point: null, teachTab: firstTab(cell), teachOpen: hasTask(cell) })
+      set({ selected: null, task: cell.task ?? null, fitOpen: false, picking: null, point: null, row: null, teachTab: firstTab(cell), teachOpen: hasTask(cell) })
       useStudio.getState().resetView()
     },
 
@@ -439,7 +442,7 @@ export const useCell = create<CellState>((set, get) => {
       const first = !production && job.moves.length === 0 && items.some((i) => i.kind === 'box')
       set({ teachOpen: true, teachTab: production ? 'line' : 'arm', fitOpen: false, selected: null, draft: null, point: null, picking: first ? 'job-part' : null, ...(!humanoidOf(items) && { doer: 'arm' }) })
     },
-    closeTeach: () => set({ teachOpen: false, picking: null, draft: null, point: null }),
+    closeTeach: () => set({ teachOpen: false, picking: null, draft: null, point: null, row: null }),
 
     setMoves: (moves) => finish({ job: { moves: moves.slice(0, MAX_MOVES) } }),
 

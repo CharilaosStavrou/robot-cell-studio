@@ -1,6 +1,6 @@
 # Phase 5A: two humanoid robots
 
-Branch `phase-5a-humanoids`. This file says what is done and what comes next, so that work can go on from here at any time.
+Branch `phase-5a-humanoids`, merged into `main`. This file says what is done and what comes next, so that work can go on from here at any time.
 
 ## Status
 
@@ -11,7 +11,8 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 | 2b. Neutral wrists, taller walk, balance with both weights, G1 lifts a carton | done |
 | 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | done |
 | 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | done |
-| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | done, waits for Charilaos |
+| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | done |
+| 6. Four corrections, both test runs, merge into `main` | OK for the merge on 31 December 2026 |
 
 ## Plan
 
@@ -45,7 +46,7 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 
 ## Step 2: what is there
 
-Open `/?humanoids`. Apollo walks 3 m, turns, lifts a carton of 8 kg from a table, carries it 2.2 m and puts it on a pallet, in 34.9 s. The G1 stands beside it. "Centre of mass" shows the area of the feet and the point above it. `docs/review/5a` has six pictures and a GIF.
+Open `/?humanoids`. Apollo walks 3 m, turns, lifts a carton of 8 kg from a table, carries it 2.2 m and puts it on a pallet, in 34.9 s. The G1 stands beside it. "Centre of mass" shows the area of the feet and the point above it.
 
 | File | What it does |
 | --- | --- |
@@ -93,7 +94,7 @@ First page load without a humanoid: 1.5 kB more than `main`, of 2657 kB.
 - Balance is checked with the weight of the model and with the official weight (all link masses scaled), and the worse result counts. Tested up to 25 kg.
 - The app and the README say: grip force and friction are not calculated, and 3 kg for a box is our limit from the arm value, because Unitree tested the Dex3-1 hand with 500 g on a 5 cm cylinder.
 - One job: progress, cancel, reuse for several boxes. Report planning time for 1 and 6 boxes.
-- `/?humanoids` goes away when "Teach a task" works. `docs/review/5a` stays until Charilaos says so.
+- `/?humanoids` goes away when "Teach a task" works.
 - No pull request, no merge into `main`.
 
 ## Step 2b, small fixes
@@ -127,13 +128,13 @@ The G1 takes boxes up to 3 kg from tables of 40 to 75 cm and puts them on tables
 - **Planning time** in node on one core: 1 box 3 to 4 s, 6 boxes onto one pallet 13 s. The first box of a kind costs most, the next ones start with what worked. Progress bar and "Stop planning".
 - `/?humanoids` is gone.
 
-Known limits: Apollo needs a box near an edge (about 30 cm to the middle of the box on a pallet), and does not take boxes from the floor.
+Known limits: a box has to be at most about 40 cm from an edge, less when it is big, and at least 100 mm above the floor.
 
 ## Step 4, everywhere else in the app
 
 - **Gallery:** two cards with a picture, the official figures with their links, and what they do not say. The 3D model is loaded only when the humanoid is in the cell.
 - **Panel of the humanoid:** the same card, the walking speed as a labelled assumption (0.3 to 0.7 m/s), "Teach it a task", and a button for the other humanoid.
-- **2D plan:** footprint, shoulders, head and which way it looks; every footstep and the line it walks. While it plays, the feet that are down now stand out.
+- **2D plan:** footprint, shoulders, head and which way it looks; the line it walks, and the footsteps of one box. While it plays, the feet that are down now stand out.
 - **Timeline:** a row for the humanoid under the arm and the MiR250, with its waiting time.
 - **Undo, saving, JSON, link:** work as for every other item. Walking speed, humanoids and "done by" are checked as strictly as the rest: out of range is refused with a message, a second humanoid and moves that nobody can do are left out and counted.
 - **PDF:** the humanoid, its heaviest box against its own limit, footsteps in the layout, waiting times, and its assumptions.
@@ -142,7 +143,7 @@ Known limits: Apollo needs a box near an edge (about 30 cm to the middle of the 
 
 ## Step 5, example, README and checks
 
-- **Example "Humanoid carries cartons":** Apollo takes four cartons of 8 kg from a table to a pallet, 153.8 s, while a UR10e moves three steel parts behind a fence. Stored plan 78 kB (12 kB sent). The stored plans of the other examples are byte for byte the same as before. One of the tests plays the very file that visitors get.
+- **Example "Humanoid carries cartons":** Apollo takes four cartons of 8 kg from a table to a pallet, 153.2 s, while a UR10e moves three steel parts behind a fence. Stored plan 78 kB (12 kB sent). The stored plans of the other examples are byte for byte the same as before. One of the tests plays the very file that visitors get.
 - **Planning time** in the browser, on this computer without a graphics card: 1 box 2.3 s, 6 boxes onto one pallet 10.6 s.
 - **First page:** 2658.1 kB against 2657.2 kB on `main`. Nothing of a humanoid is loaded before it is asked for. The picture of the new example comes when its card is in view. Credits, the performance window and the production panel are loaded when they are opened, which makes up for the new code.
 - **Performance test of 15 s** (`Settings`, `Test performance`), low quality, on this computer, which draws without a graphics card:
@@ -154,6 +155,18 @@ Known limits: Apollo needs a box near an edge (about 30 cm to the middle of the 
 
   The new example has more to draw: 295,000 triangles, 222,000 of them Apollo. What that means on a real graphics card has to be measured there. The test in the settings plays the humanoid example when the open cell has a humanoid.
 - **Keyboard:** a whole task from an empty cell to playing, without a mouse. **Phone:** refusal, task, adding, panel, gallery and timeline at 390 x 844, nothing outside the screen.
-- **Pictures** 10 to 15 in `docs/review/5a`.
 
 Not checked: real phones, Safari and Firefox, and a computer with a graphics card.
+
+## Step 6, corrections before the merge
+
+**1. The same answer on every computer.** The planner and the search for fixes stopped by the clock, so a fast computer looked further than a slow one. Now they count work (`src/humanoid/work.ts`): 30,000 looks at the body for one box, 30,000 for all fixes together. The hardest of 48 random cells that can be planned takes 22,000. With the clock 35 of the 48 were planned, now 37, and none was lost.
+- Two more things made answers differ, and both are gone where a humanoid is in the cell. Between two equally good ways the last digit of a sine chose, in which browsers differ, for the arm too: a wrist turned to the other side made one task 0.7 s longer. And what was planned before could cost nothing from the limit.
+- Cells without a humanoid keep the arm planner exactly as it was. The stored plans of the other examples are the same byte for byte.
+- `tests/humanoid-same.test.ts` fails when anything that a planning worker loads reads a clock or a random number, plans with clocks taken away, asks again after other tasks, and cuts the search short. `tests/humanoid-digits.test.ts` plans with other last digits. The time limits of the tests are long now, and two tests of speed count the work of the processor instead of the time.
+
+**2. The right reason, sooner.** Weight and size first, then the height of the box, then the height of its destination, then everything else. A box on the floor is refused in about 1 s (it was 15 s, followed by 30 s without a fix), and gets a fix: on a table that is there, or on a pallet. The limit of 100 mm is ours and labelled in the app and in the README: from the floor the planner does find a way for some sizes, but only right at an edge. An end is only blamed when it works from no side.
+
+**3. The G1 carries at its chest.** Above the table the box is at the shoulders. It comes down as soon as it is clear of the table (after about 1 s) and goes up again only in front of a high destination. Elbows down: a carry that lifts them counts as worse. With the fingers down, as for a pallet, `wrist_pitch` reaches its limit of 93 degrees, so there the underside is at 0.69 m and between tables at 0.77 m.
+
+**4. 2D plan.** Footsteps only for the box that is being carried, or that is selected in the plan or opened in the list. For the others the thin line. The PDF shows footsteps only when there is one box.

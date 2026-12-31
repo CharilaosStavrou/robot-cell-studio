@@ -957,7 +957,7 @@ a:hover { text-decoration-color: currentColor; }
 }
 .plan-foot { fill: none; stroke: var(--mute-2); stroke-width: 1.2; stroke-dasharray: 4 3; }
 .plan-torso { fill: var(--field); }
-.plan-steps polyline { fill: none; stroke: var(--path); stroke-width: 1.3; stroke-linejoin: round; }
+.plan-steps polyline { fill: none; stroke: var(--path); stroke-width: 1; stroke-linejoin: round; opacity: 0.7; }
 .plan-steps rect { fill: rgb(47 98 240 / 0.14); stroke: var(--path); stroke-width: 0.9; }
 .plan-steps rect[data-done='true'] { fill: none; opacity: 0.55; }
 .plan-steps rect[data-now='true'] { fill: var(--accent); stroke: var(--accent); }

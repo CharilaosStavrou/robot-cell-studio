@@ -26,7 +26,7 @@ beforeEach(async () => {
   s().open(structuredClone(cell))
   await settle()
   startHistory()
-}, 40000)
+})
 afterEach(() => {
   stops.forEach((stop) => stop())
   usePlay.setState({ plan: null, failure: null, stage: null, mode: 'off', time: 0, speed: 1, outdated: false })
@@ -162,5 +162,5 @@ describe('the performance test', () => {
     await settle()
     expect(writeCell(currentCell())).toBe(mine)
     expect(s().past).toBe(past)
-  }, 40000)
+  })
 })

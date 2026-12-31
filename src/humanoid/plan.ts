@@ -114,6 +114,8 @@ export type ArmPhase = { start: number; seconds: number } & (
   | { kind: 'lift' | 'lower'; rest: Pair<number[]>; ride: Pair<number[]>; lead?: number }
   /** The box rides along with the chest. */
   | { kind: 'carry'; angles: Pair<number[]> }
+  /** From one way to carry it to another, higher or lower one. Both palms stay where they are on the box. */
+  | { kind: 'bring'; from: Pair<number[]>; to: Pair<number[]> }
 )
 
 /** Share of a lift in which the body bends or straightens. The rest is the straight way at the box. */
@@ -168,11 +170,12 @@ export const postureAt = (plan: Pick<HumanoidPlan, 'posture' | 'changes'>, time:
     return k === 0 ? p : (p.map((v, i) => v + c.by[i] * k) as Posture)
   }, plan.posture)
 
+/** Between two sets of arm angles. */
+export const blend = (a: Pair<number[]>, b: Pair<number[]>, share: number) => a.map((from, side) => from.map((q, i) => q + (b[side][i] - q) * share)) as Pair<number[]>
 const about = (axis: 0 | 1 | 2, angle: number): Quat => quatFromAxisAngle([0, 1, 2].map((k) => (k === axis ? 1 : 0)) as Vec3, angle)
 /** Where the box is while it is put down (or lifted, backwards), for a share `v` of the time, and what the arms stay close to. */
 export function boxBetween(id: HumanoidId, chest: Pose, grip: Grip, ride: Pair<number[]>, rest: Pair<number[]>, v: number, lead = 1): { box: Pose; near: Pair<number[]> } {
-  const share = ease(v / (BENDS * lead))
-  const near = ride.map((from, side) => from.map((q, i) => q + (rest[side][i] - q) * share)) as Pair<number[]>
+  const near = blend(ride, rest, ease(v / (BENDS * lead)))
   const { pos, quat } = within(chest, boxInHands(id, grip, near))
   return { box: { pos: [pos[0], pos[1], pos[2] + HOVER * ease(v / 0.5) * (1 - ease((v - 0.5) / 0.5))], quat }, near }
 }
@@ -328,8 +331,7 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
   let angles: Pair<number[]> | null = null
   let near = holding(plan.robot)
   if (phase.kind === 'free') {
-    const k = ease(u)
-    angles = phase.from.map((from, side) => from.map((v, i) => v + (phase.to[side][i] - v) * k)) as Pair<number[]>
+    angles = blend(phase.from, phase.to, ease(u))
     // The arm on the side of the leg that is behind goes ahead.
     angles.forEach((a, side) => {
       const forward = (side ? -1 : 1) * trunk.swing
@@ -345,6 +347,10 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
   } else if (phase.kind === 'carry') {
     angles = phase.angles
     box = within(chestOf(model, trunk), boxInHands(plan.robot, plan.grip!, angles))
+  } else if (phase.kind === 'bring') {
+    near = blend(phase.from, phase.to, ease(u))
+    box = within(chestOf(model, trunk), boxInHands(plan.robot, plan.grip!, near))
+    palms = palmsAt(plan.grip!, box)
   } else if (phase.kind === 'lift' || phase.kind === 'lower') {
     const now = boxBetween(plan.robot, chestOf(model, trunk), plan.grip!, phase.ride, phase.rest, phase.kind === 'lower' ? u : 1 - u, phase.lead)
     ;({ box, near } = now)

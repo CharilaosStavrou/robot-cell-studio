@@ -100,7 +100,7 @@ describe.each(jobs)('$name', ({ input, far: length }) => {
     ;({ plan } = result)
     after = plan.goal!
     all = play(plan)
-  }, 60_000)
+  })
 
   it('walks there, and puts its feet down without sliding or sinking', () => {
     const f = followFeet(plan, all)
@@ -179,7 +179,7 @@ describe.each(jobs)('$name', ({ input, far: length }) => {
     console.log(`collisions: ${checked} poses checked`)
     expect([...found]).toEqual([])
     expect(checked).toBeGreaterThan(1500)
-  }, 60_000)
+  })
 
   it('keeps the common centre of mass above its feet while it stands and lifts', () => {
     let [least, at] = [Infinity, 0]
@@ -238,6 +238,30 @@ describe.each(jobs)('$name', ({ input, far: length }) => {
     expect(slip).toBeLessThan(1e-5)
     expect(off).toBeLessThan(1e-5)
     expect(tilt).toBeLessThan(1e-4)
+  })
+
+  it('carries the box at its chest, and has it there soon after it is clear of the table', () => {
+    const bases = others.map((i) => ({ x: i.x, y: i.y, half: [i.size[0] / 2, i.size[1] / 2] }))
+    const clear = ({ m }: Played) => {
+      const corners = [-1, 1].flatMap((a) => [-1, 1].map((b) => add(m.box!.pos, rotate(m.box!.quat, [(a * size[0]) / 2, (b * size[1]) / 2, 0]))))
+      return bases.every((b) => corners.every(([x, y]) => Math.max(Math.abs(x - b.x) - b.half[0], Math.abs(y - b.y) - b.half[1]) > 0.04))
+    }
+    const shoulders = model.groups.arms.map((arm) => model.links.findIndex((l) => l.joint === arm[0]))
+    const { start, seconds } = stage('carry')
+    const carried = all.filter((p) => p.time >= start && p.time <= start + seconds)
+    const [first, last] = [carried.find(clear)!.time, carried.findLast(clear)!.time]
+    let [high, low] = [-Infinity, Infinity]
+    for (const { time, m, links } of carried) {
+      if (time < first + 1.6 || time > last - 1.6) continue
+      const shoulder = Math.min(...shoulders.map((i) => links[i].pos[2]))
+      const middle = add(m.box!.pos, rotate(m.box!.quat, [0, 0, size[2] / 2]))[2]
+      high = Math.max(high, middle + size[2] / 2 - shoulder)
+      low = Math.min(low, middle - links[0].pos[2])
+    }
+    console.log(`carried: the top is ${mm(-high)} below the shoulders at least, the middle ${mm(low)} above the pelvis, clear of the table ${(first - start).toFixed(1)} s after the start`)
+    expect(last - first).toBeGreaterThan(4)
+    expect(high).toBeLessThan(-0.05)
+    expect(low).toBeGreaterThan(-0.1)
   })
 
   it('puts the box where it belongs, and never lets it jump', () => {

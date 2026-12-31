@@ -49,7 +49,7 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
 - A guided tour of 30 seconds and eight examples that open at once, because their movements are planned in advance.
 - Share a cell as a link that holds the whole cell, as a JSON file, or as a one-page PDF with picture, layout, results and assumptions.
 - A light and a dark studio, ready-made views, and a slow orbit without controls for a screen recording.
-- One button flies between 3D and a 2D plan with dimensions, reach circles and the footsteps of the humanoid.
+- One button flies between 3D and a 2D plan with dimensions, reach circles, the way of the humanoid and its footsteps for one box.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
 - Graphics quality low, medium, high or automatic, an optional frame rate counter, and a performance test of 15 seconds with a result to copy, all in the settings. It plays the full line, or the example with the humanoid when your cell has one.
@@ -187,9 +187,9 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 
 `src/humanoid/task.ts` plans one box, and `src/humanoid/crew.ts` puts the work of humanoid, arm and MiR250 together.
 
-1. **First what is quick to say:** the weight against the official limit, the size against what the hands can hold.
+1. **First what is quick to say:** the weight against the official limit, the size against what the hands can hold, and the heights: first where the box is, then where it goes.
 2. **Where to stand.** Every side of the box and of its destination with room to stand is tried, with a free way over the floor in between. The box may be turned by half a turn at the end. The way is a lane as wide as the shoulders, with a circle for the robot and its box wherever it turns.
-3. **How to lift.** It bends hips, waist and knees, presses the palms on two sides, lifts, and carries the box in front of the body. The fingers of the G1 close on the box. Those of Apollo do not move, because the joints in its source model are fixed.
+3. **How to lift.** It bends hips, waist and knees, presses the palms on two sides, lifts, and carries the box in front of the body. The fingers of the G1 close on the box. Those of Apollo do not move, because the joints in its source model are fixed. To get over a high table the G1 lifts the box to its shoulders. As soon as the box is clear of the table, it comes down to the chest, and it goes up again only in front of a high destination. On the way to a pallet the fingers point down, and the wrist reaches its limit (±93°). So the box is carried about 8 cm lower there than between two tables.
 4. **Footsteps.** Each foot has one fixed place while it is on the floor. The angles of legs and arms are solved from where feet and palms have to be.
 5. **The check.** The whole plan is looked at in steps of 10 ms: joint limits, jumps in position or speed, collisions of body and box with everything in the cell and with itself (10 mm of room, the hands may touch the box and come close to its table), and the common centre of mass of robot and box above the area of the feet while it stands and lifts. What fails is not played, and the app says what it was.
 6. **Working together.** Arm and humanoid are then looked at moment by moment, with what they hold, and stay 30 mm apart. The later one in the list waits. The arm can go home and the humanoid can step aside.
@@ -204,6 +204,7 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 | Weight of the body for the balance | The model of Apollo weighs 80.9 kg, the maker says 72.6 kg. Both are checked and the worse result counts. The same for the G1 |
 | Joint speed: at most 7 rad/s | Assumption. The models give none |
 | Time to bend, grip, lift and let go | Assumption |
+| Lowest place it takes a box from: 100 mm above the floor | Our limit, found by trying with this planner. From the floor only some sizes work, and only right at an edge |
 | Sizes the hands can hold: Apollo 120 to 700 mm wide and high, G1 60 to 700 mm wide and 50 to 600 mm high | Found by trying boxes from table to table with this planner |
 
 `tests/humanoid-play.test.ts` and `tests/humanoid-crew.test.ts` play plans in small steps and measure them again, separately from the planner:
@@ -211,12 +212,14 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 | Measured | Apollo 8 kg | Apollo 25 kg | G1 3 kg |
 | --- | --- | --- | --- |
 | Most that a foot on the floor slides | 0.38 mm | 0.38 mm | 0.43 mm |
-| Centre of mass inside the area of the feet, at least | 70 mm | 37 mm | 67 mm |
-| Joint speed at most | 4.3 rad/s | 5.1 rad/s | 6.4 rad/s |
-| Collisions found | none in 4543 poses | none in 4516 | none in 3553 |
+| Centre of mass inside the area of the feet, at least | 66 mm | 34 mm | 67 mm |
+| Joint speed at most | 4.3 rad/s | 4.3 rad/s | 6.5 rad/s |
+| Collisions found | none in 4631 poses | none in 4523 | none in 3578 |
 | Box from its place at the end | under 0.01 mm | under 0.01 mm | under 0.01 mm |
 
 Planning takes a few seconds for each box. It runs in a worker of its own and can be stopped. Boxes of the same size start with what worked before.
+
+The search ends after a number of looks at the body, never after a number of seconds. So the same cell gets the same plan, the same reason and the same fixes on every computer and phone, and only the wait differs. Where two ways are equally good, the choice does not hang on the last digit of a sine, in which browsers differ. `tests/humanoid-same.test.ts` and `tests/humanoid-digits.test.ts` check this.
 
 ## How production is worked out
 
@@ -266,7 +269,7 @@ For the humanoids, the simplified shapes found 56 of 57 real self-collisions of 
 - Production has one arm, at most one machine and one MiR250. The arm holds one part at a time.
 - The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres, or some millimetres at a marker. Its scanners, people, traffic, tipping and sliding parts are not simulated.
 - One humanoid per cell for now. Balance while walking, motors and control are not simulated. Grip force and friction are not calculated, so a box that slips or gives way is not noticed.
-- A humanoid carries one box at a time, with a palm on each of two sides. It does not take boxes from the floor, and it reaches only about 30 cm over the edge of a pallet. It turns on the spot at corners.
+- A humanoid carries one box at a time, with a palm on each of two sides. It does not take boxes from less than 100 mm above the floor, and it reaches at most about 40 cm over an edge, less with a big box. It turns on the spot at corners.
 - It can load the MiR250 only while that has no path. It takes no part in production and in "Compare robots".
 - "No free way" and "no way to hold it" mean that none of the ways it tried works. That does not prove that there is none.
 - The battery values of the humanoids are only shown. The app does not calculate with them.

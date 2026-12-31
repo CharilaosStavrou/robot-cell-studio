@@ -59,6 +59,8 @@ export interface Print {
 }
 /** Length and width of a sole in metres, from the 3D models. */
 export const SOLE: Record<HumanoidId, [number, number]> = { apollo: [0.21, 0.086], g1: [0.21, 0.076] }
+/** The footsteps of one job, with the two that it begins on. */
+export const stepsOf = (prints: readonly Print[], { start, plan }: WalkerJob): Print[] => prints.filter((p) => p.to > start && p.from < start + plan.seconds)
 /** Every place where a foot stands during the jobs of a humanoid, and the line that its middle follows. */
 export function printsOf(walker: Walker): { prints: Print[]; line: [number, number][] } {
   const [first] = walker.jobs

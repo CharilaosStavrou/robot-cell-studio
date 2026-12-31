@@ -8,6 +8,7 @@ import { STAND_RADIUS } from '../cell/check.ts'
 import type { Item } from '../cell/items.ts'
 import { toRad } from '../kinematics/math.ts'
 import type { Point2 } from './body.ts'
+import { tidy } from './work.ts'
 
 export interface Girth {
   /** Metres to each side while it walks ahead, and all around while it turns. */
@@ -39,7 +40,7 @@ export function roomAt(ground: Ground, x: number, y: number, limit = Infinity): 
     const d = (u > 0 && v > 0 ? Math.hypot(u, v) : Math.max(u, v)) - p.radius
     if (d < best) best = d
   }
-  return best
+  return tidy(best)
 }
 /** Is there room on both sides all along a line? */
 function clear(ground: Ground, [ax, ay]: Point2, [bx, by]: Point2, side: number): boolean {
@@ -94,7 +95,7 @@ function aroundCorners(ground: Ground, from: Point2, to: Point2, { side, round }
       if (done[i]) return
       const go = Math.atan2(v - y, u - x)
       const turn = came === null ? 0 : Math.abs(Math.atan2(Math.sin(go - came), Math.cos(go - came)))
-      const c = cost[at] + Math.hypot(u - x, v - y) + (came === null ? 0 : CORNER * (0.5 + turn / (Math.PI / 4)))
+      const c = tidy(cost[at] + Math.hypot(u - x, v - y) + (came === null ? 0 : CORNER * (0.5 + turn / (Math.PI / 4))))
       if (c >= cost[i] || !clear(ground, spots[at], spots[i], side)) return
       cost[i] = c
       back[i] = at
@@ -132,7 +133,7 @@ function throughGaps(ground: Ground, from: Point2, to: Point2, { side, round }: 
   WAYS.forEach(([dx, dy], d) => {
     const turn = Math.abs(Math.atan2(Math.sin(facing - Math.atan2(dy, dx)), Math.cos(facing - Math.atan2(dy, dx))))
     cost[first * 8 + d] = turn * 0.1
-    heap.push(guess(first) + turn * 0.1, first * 8 + d)
+    heap.push(tidy(guess(first) + turn * 0.1), first * 8 + d)
   })
   while (heap.size) {
     const [f, state] = heap.pop()
@@ -151,7 +152,7 @@ function throughGaps(ground: Ground, from: Point2, to: Point2, { side, round }: 
       if (c >= cost[s] - 1e-6) return
       cost[s] = c
       back[s] = state
-      heap.push(c + guess(cell2), s)
+      heap.push(tidy(c + guess(cell2)), s)
     }
     if (cell === first || room(cell) >= round) {
       next(cell, (d + 1) & 7, CORNER)

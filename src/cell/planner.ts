@@ -20,7 +20,7 @@ import type { ArmHits, Obstacle, Place } from './check.ts'
 import { SEEDS, gripPoses, gripSides, placedPart, reachPart } from './fit.ts'
 import { itemsAfter, validMoves } from './job.ts'
 import type { Move, StepKind } from './job.ts'
-import { itemName, toCell, toItem } from './items.ts'
+import { humanoidOf, itemName, toCell, toItem } from './items.ts'
 import type { Item } from './items.ts'
 import { poseAt } from './drive.ts'
 import type { Tight } from './drive.ts'
@@ -141,12 +141,15 @@ const MAX_PAIRS = 12
 /** Number of poses that may be checked for one move. It bounds how long a "no" takes. */
 const BUDGET = 9000
 
+/** The smallest difference in cost that counts for a planner that is `steady`, in seconds or radians. */
+const TIE = 1e-7
+
 /** The same shape of the arm, with full turns taken out where the joint limits allow it. */
-function unwind(robot: RobotId, q: readonly number[], near: readonly number[]): number[] {
+function unwind(robot: RobotId, q: readonly number[], near: readonly number[], tie = 0): number[] {
   return q.map((v, j) => {
     const { min, max } = models[robot].joints[j]
     const turns = [-2, -1, 0, 1, 2].map((k) => v + k * 2 * Math.PI).filter((t) => t >= min && t <= max)
-    return turns.reduce((best, t) => (Math.abs(t - near[j]) < Math.abs(best - near[j]) ? t : best), v)
+    return turns.reduce((best, t) => (Math.abs(t - near[j]) < Math.abs(best - near[j]) - tie ? t : best), v)
   })
 }
 
@@ -186,6 +189,12 @@ export class Planner {
   choices = 1
   /** The pose it has to go to afterwards, so that a way that ends far from it counts as slower. */
   homeward: number[] | null = null
+  /**
+   * Two ways are often equally good, such as a wrist turned half a turn to either side. Then the
+   * last digit of a sine chooses, in which browsers differ. A steady planner always chooses the
+   * same one. It is on wherever a humanoid is in the cell. Cells without one keep the plans they had.
+   */
+  steady = false
   private readonly levers
   private readonly near
   private readonly far
@@ -201,6 +210,24 @@ export class Planner {
     this.levers = leverOf(models[robot])
     this.near = limitsOf(robot, pace, ASSUMED.near * (pace / SPEED))
     this.far = limitsOf(robot, pace, ASSUMED.travel * (pace / SPEED))
+  }
+
+  /** Which of two costs comes first. */
+  private order(a: number, b: number): number {
+    return this.steady ? Math.round(a / TIE) - Math.round(b / TIE) : a - b
+  }
+  /** Which way something turns: 1 or -1. */
+  private side(turn: number): number {
+    return this.steady ? (turn < -TIE ? -1 : 1) : Math.sign(turn || 1)
+  }
+  /** Postures that are equally far away come in no fixed order from the solver. */
+  private inOrder(list: number[][]): number[][] {
+    if (!this.steady) return list
+    const first = (a: number[], b: number[]) => a.map((v, j) => Math.round((v - b[j]) * 1e4)).find((d) => d !== 0) ?? 0
+    return list.toSorted(first)
+  }
+  private unwind(q: readonly number[], near: readonly number[]): number[] {
+    return unwind(this.robot, q, near, this.steady ? TIE : 0)
   }
 
   hits(q: readonly number[], s: Scene, margin: number, grip = s.grip): ArmHits | null {
@@ -302,7 +329,7 @@ export class Planner {
       return same(knots.at(-1)!) ? [...knots.slice(0, -1), to] : null
     }
     const joined = (knots: number[][] | null) => knots && [...knots, to]
-    if (this.via) yield [from, unwind(this.robot, this.via, from), to]
+    if (this.via) yield [from, this.unwind(this.via, from), to]
     const n = Math.max(2, Math.ceil(norm(sub(b.pos, a.pos)) / 0.08))
     const line = close(this.follow(from, Array.from({ length: n }, (_, i) => between(a, b, (i + 1) / n)), 0.5))
     if (line) yield line
@@ -317,7 +344,7 @@ export class Planner {
     const polar = ({ pos }: Pose) => [Math.atan2(pos[1], pos[0]), Math.hypot(pos[0], pos[1])]
     const [[ta, ra], [tb, rb]] = [polar(a), polar(b)]
     const short = Math.atan2(Math.sin(tb - ta), Math.cos(tb - ta))
-    for (const turn of [short, short - Math.sign(short || 1) * 2 * Math.PI]) {
+    for (const turn of [short, short - this.side(short) * 2 * Math.PI]) {
       for (const [radius, rise] of [[1, 0.25], [0.7, 0.1], [0.7, 0.35], [0.5, 0.35]]) {
         const count = Math.abs(turn) > Math.PI ? 5 : 3
         const poses = Array.from({ length: count }, (_, i): Pose => {
@@ -332,7 +359,7 @@ export class Planner {
       }
     }
     // Through the start pose of the arm, folded and out of the way.
-    yield [from, unwind(this.robot, this.model.ready, from), to]
+    yield [from, this.unwind(this.model.ready, from), to]
   }
 
   /** The track of a free way between two poses. Also says what was in the direct way. */
@@ -475,14 +502,14 @@ export class Planner {
           const { min, max } = model.joints.at(-1)!
           return [q.at(-1)! + Math.PI, q.at(-1)! - Math.PI].filter((v) => v >= min && v <= max).map((v) => [...q.slice(0, -1), v])
         })
-        out.push(distinct((turned.length ? turned : solvePostures(model, near, pose, SEEDS)).map((q) => unwind(robot, q, near))))
+        out.push(distinct((turned.length ? turned : this.inOrder(solvePostures(model, near, pose, SEEDS))).map((q) => this.unwind(q, near))))
       }
       return out
     }
     const starts = postures(pickPoses, from).map((list, k) =>
       list
         .filter((q) => works(q, k, 'pick'))
-        .sort((a, b) => cost(from, a) + odd(a) - cost(from, b) - odd(b))
+        .sort((a, b) => (this.steady ? this.order(cost(from, a) + odd(a), cost(from, b) + odd(b)) : cost(from, a) + odd(a) - cost(from, b) - odd(b)))
         .slice(0, 5),
     )
     const ends = starts.some((l) => l.length) ? postures(dropPoses, starts.find((l) => l.length)![0]) : []
@@ -491,16 +518,16 @@ export class Planner {
       return list.flatMap((a) => {
         const own = this.solve(a, dropPoses[k], Infinity)
         const near = [...(own ? [own] : []), ...known].flatMap((q) => {
-          const direct = unwind(robot, q, a)
+          const direct = this.unwind(q, a)
           // An arm that can turn far enough may also go round the other way.
           const { min, max } = model.joints[0]
-          const other = direct[0] - Math.sign(direct[0] - a[0] || 1) * 2 * Math.PI
+          const other = direct[0] - this.side(direct[0] - a[0]) * 2 * Math.PI
           return other >= min && other <= max ? [direct, [other, ...direct.slice(1)]] : [direct]
         })
         return distinct(near).map((b) => ({ k, a, b, least: cost(from, a) + cost(a, b) + back(b), cost: cost(from, a) + cost(a, b) + back(b) + odd(a) + odd(b) }))
       })
     })
-    pairs.sort((x, y) => x.cost - y.cost)
+    pairs.sort((x, y) => this.order(x.cost, y.cost))
 
     const memo = new Map<string, unknown>()
     const once = <T,>(key: unknown[], make: () => T): T => {
@@ -520,7 +547,7 @@ export class Planner {
     /** Ends that did not work at any height, whatever they were paired with. */
     const useless = new Set<number[]>()
     const found: { plan: MovePlan; seconds: number; travel: number }[] = []
-    const quickest = () => found.reduce((best, f) => (f.seconds < best.seconds ? f : best)).plan
+    const quickest = () => found.reduce((best, f) => (this.order(f.seconds, best.seconds) < 0 ? f : best)).plan
     next: for (const { k, a, b, least } of pairs) {
       if (tried >= MAX_PAIRS || this.left <= 0) break
       // Even at full speed all the way, this one would not be quicker.
@@ -582,7 +609,7 @@ export class Planner {
     this.left = BUDGET
     const scene: Scene = { world: obstacles(this.place, world), grip: 0, load: null }
     for (const around of [false, true]) {
-      const r = this.route(from, exact ? to : unwind(this.robot, to, from), scene, 'approach', world, around)
+      const r = this.route(from, exact ? to : this.unwind(to, from), scene, 'approach', world, around)
       if ('track' in r) return r.track
     }
     return null
@@ -647,6 +674,7 @@ export function planJob(input: PlanInput, progress?: (done: number) => void): Pl
   if (!moves.length) return fail('empty', 'The task has no parts yet.')
   if (!gripper) return fail('no-gripper', 'The arm has no gripper to pick parts with.')
   const planner = new Planner(robot, place)
+  planner.steady = humanoidOf(items) !== undefined
   const bad = badStart(input, items)
   if (bad) return bad
 

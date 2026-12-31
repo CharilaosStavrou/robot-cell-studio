@@ -15,7 +15,7 @@ import { findWay, groundOf, roomAt } from '../src/humanoid/way.ts'
 import { startHistory, useCell } from '../src/state/cell.ts'
 import { useStudio } from '../src/state/store.ts'
 import { readFileSync } from 'node:fs'
-import { printsOf } from '../src/cell/walker.ts'
+import { printsOf, stepsOf } from '../src/cell/walker.ts'
 import { markOf } from '../src/cell/marks.ts'
 import { reportPage } from '../src/report/page.ts'
 import { HUMANOID_COMMIT } from '../src/ui/Credits.tsx'
@@ -44,7 +44,7 @@ describe('a humanoid says why it cannot do something', () => {
     // At the limit it works, and just above it not. The value is not doubled for two hands.
     expect(refusal(change(withG1(alone), 'box-1', { weight: 3.01 })).cause).toBe('heavy')
     expect(refusal(change(alone, 'box-1', { weight: 25.1 })).why).toContain('25.1 kg')
-  }, 60_000)
+  })
 
   it('too wide or too flat for the hands', () => {
     expect(refusal(change(alone, 'box-1', { size: [0.8, 0.75, 0.3], y: 1.65 })).why).toMatch(/cannot hold Box 1, which is 800 × 750 × 300 mm/)
@@ -58,34 +58,56 @@ describe('a humanoid says why it cannot do something', () => {
     const [next] = fixed(input, no)
     expect(next.items.find((i) => i.id === 'table-1')!.size[2]).toBeLessThan(1)
     expect(planAll(next).ok).toBe(true)
-  }, 90_000)
+  })
 
-  it('too low, on the floor', () => {
-    expect(refusal(change(alone, 'box-1', { z: 0, y: 0.2 }))).toMatchObject({ cause: 'height', end: 'part' })
-  }, 60_000)
+  it('too low, on the floor, and offers the table', () => {
+    for (const kind of [alone, change(withG1(alone), 'box-1', { size: [0.3, 0.2, 0.2], weight: 2 })]) {
+      const input = change(kind, 'box-1', { z: 0, y: 0.2 })
+      const no = refusal(input)
+      expect(no).toMatchObject({ cause: 'height', end: 'part' })
+      expect(no.why).toMatch(/^Box 1 stands on the floor\. That is too low for .* From about 100 mm works\.$/)
+      const [next] = fixed(input, no)
+      expect(next.items.find((i) => i.id === 'box-1')!.z).toBeGreaterThan(0.1)
+      expect(planAll(next).ok).toBe(true)
+    }
+  })
+
+  it('looks at the box before its destination, and at both heights before anything else', () => {
+    // Everything is wrong here: the box is on the floor, its spot is far from the edge, and a wall stands all around the pallet.
+    const walls = [fence(1, 3, -0.6, 2.4), fence(2, 3, -1.8, 2.4), fence(3, 1.9, -1.2, 1.2, 90), fence(4, 4.1, -1.2, 1.2, 90)]
+    const wrong = { ...change(alone, 'box-1', { z: 0, y: 0.2 }), moves: [{ ...alone.moves[0], y: 0 }] }
+    expect(refusal({ ...wrong, items: [...wrong.items, ...walls] })).toMatchObject({ cause: 'height', end: 'part' })
+    // With a box that it can take, the destination is what is wrong.
+    expect(refusal({ ...alone, items: [...alone.items, ...walls] }).end).toBe('spot')
+    // And a table that is too high for the arms is the reason, whatever stands in front of it.
+    const high = change(change(wrong, 'table-1', { size: [1.2, 0.7, 1.9] }), 'box-1', { z: 1.9, y: 1.4 })
+    expect(refusal({ ...high, items: [...high.items, ...walls] }).why).toMatch(/^1900 mm is too high for Apollo with Box 1\. Up to about \d+ mm works\.$/)
+  })
 
   it('too far from the edge, and brings the spot closer to it', () => {
-    const input = { ...alone, moves: [{ ...alone.moves[0], y: 0 }] }
+    const deep: Item = { ...table(2, 3, -1.6, [1.6, 1.6, 0.5]) }
+    const input = { ...alone, items: [...alone.items.filter((i) => i.id !== 'pallet-1'), deep], moves: [{ ...alone.moves[0], to: 'table-2', y: 0 }] }
     const no = refusal(input)
-    expect(no.end).toBe('spot')
+    expect(no).toMatchObject({ cause: 'edge', end: 'spot' })
+    expect(no.why).toBe('The spot is 800 mm from the edge of Table 2. Apollo cannot reach that far over it.')
     const [next] = fixed(input, no)
-    expect(Math.abs(next.moves[0].y)).toBeGreaterThan(0.05)
+    expect(Math.max(...[next.moves[0].x, next.moves[0].y].map(Math.abs))).toBeGreaterThan(0.3)
     expect(planAll(next).ok).toBe(true)
-  }, 90_000)
+  })
 
   it('no way through, when everything is behind a fence', () => {
     const walls = [fence(1, 1.2, 0.2, 6, 90), fence(2, 3, 3.2, 3.6), fence(3, 3, -2.8, 3.6), fence(4, 4.8, 0.2, 6, 90)]
     const no = refusal({ ...change(alone, 'apollo-1', { x: 7 }), items: [...change(alone, 'apollo-1', { x: 7 }).items, ...walls] })
     expect(no).toMatchObject({ cause: 'way' })
     expect(no.why).toMatch(/Apollo finds no free way to Box 1\. It needs a lane about \d+ mm wide/)
-  }, 60_000)
+  })
 
   it('taken, covered, and a MiR250 that drives', () => {
     expect(refusal({ ...alone, items: [...alone.items, box(2, 3, -1, 0.144, carton, 1)] })).toMatchObject({ cause: 'taken', blocker: 'box-2' })
     expect(refusal({ ...alone, items: [...alone.items, box(2, 3, 1.4, 1, [0.2, 0.2, 0.2], 1)] })).toMatchObject({ cause: 'covered', blocker: 'box-2' })
     const mir: Item = { id: 'mir-1', kind: 'mir', x: 0, y: -3, z: 0, turn: 0, size: [...kinds.mir.size] }
     expect(refusal({ ...alone, items: [...alone.items, mir], moves: [{ ...alone.moves[0], to: 'mir-1' }], route: { points: [{ id: 'p1', x: 5, y: -3 }] } }).why).toContain('only while it has no path')
-  }, 60_000)
+  })
 })
 
 describe('the way over the floor', () => {
@@ -199,11 +221,13 @@ describe('what is drawn and written about a humanoid', () => {
       const down = prints.filter((p) => p.from <= t && p.to >= t).length
       expect([1, 2]).toContain(down)
     }
+    // For one box: its own steps, and the two feet that it begins on.
+    for (const job of walker.jobs) expect(stepsOf(prints, job)).toHaveLength(job.plan.steps.length + 2)
     const { robot, gripper, closed, joints, place, items, moves } = alone
     const pdf = reportPage({ cell: { name: 'Apollo', robot: { model: robot, gripper, closed, joints, ...place }, items, job: { moves } }, picture: null, date: '1 January 2027', line: null, plan: result.plan, drawText: () => null })
     const text = [...Buffer.from(pdf.bytes('Apollo')).toString('latin1').matchAll(/<([0-9a-f]*)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join(' ')
     for (const words of ['Apptronik Apollo', '8.0 of 25 kg', 'Walking speed, assumed', 'Balance while walking', 'Small shapes: footsteps']) expect(text).toContain(words)
-  }, 60_000)
+  })
   it('names the commit that both models come from', () => {
     for (const id of ['apollo', 'g1']) expect(JSON.parse(readFileSync(`src/robots/data/${id}.json`, 'utf8')).source.commit.slice(0, 7)).toBe(HUMANOID_COMMIT)
   })

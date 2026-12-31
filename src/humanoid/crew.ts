@@ -33,9 +33,10 @@ import { boxSolid } from './check.ts'
 import type { Spot } from './gait.ts'
 import { poseAt } from './plan.ts'
 import type { HumanoidPlan, Moment } from './plan.ts'
-import { endOfPlan, planCarry, planWalk } from './task.ts'
+import { LIMIT, endOfPlan, planCarry, planWalk } from './task.ts'
 import type { CarryInput, CarryResult, Hint } from './task.ts'
 import { bodySolids } from './touch.ts'
+import { allowance, looked } from './work.ts'
 
 export const hasHumanoidWork = ({ items, moves }: Pick<PlanInput, 'items' | 'moves'>) => moves.some((m) => m.by) && humanoidOf(items) !== undefined
 /** Plans whatever there is to plan, whoever has to do it. */
@@ -47,28 +48,46 @@ const BETWEEN = 0.05
 /** Metres per second that no part of them moves faster than, about: the arm, a hand, and a foot in the middle of a step. */
 const PACE = { arm: 1, hands: 1.2, foot: 2.6 }
 
-/** Jobs planned before, so that one more box at the end does not plan all of it again. */
-const kept = new Map<string, CarryResult>()
+/** Jobs planned before and the looks they took, so that one more box at the end does not plan all of it again. */
+const kept = new Map<string, { result: CarryResult; cost: number }>()
 /** What worked for boxes like this one in the same task, the latest first. */
 type Hints = Map<string, Hint[]>
-function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => void): CarryResult {
+function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => void, limit = LIMIT): CarryResult {
   const box = input.items.find((i) => i.id === input.box)!
   const like = JSON.stringify([input.robot, input.speed, box.size, weightOf(box), box.z, input.goal.z])
   const before = hints.get(like) ?? []
   // The hints belong to the question, so that a task always gets the same plan, whatever was planned before.
-  const key = JSON.stringify([input, before.map((h) => [h.hold, h.pick, h.drop, h.ride.angles])])
-  let found = kept.get(key)
-  if (!found) {
-    found = planCarry(input, before, tell)
+  const key = JSON.stringify([input, before.map((h) => [h.hold, h.pick, h.drop, Object.values(h.rides).map((r) => r.angles)])])
+  // A plan is the same for any limit that is enough to find it. A refusal is not.
+  let known = kept.get(key)
+  if (!known || known.cost > limit) known = kept.get(`${key} ${limit}`)
+  if (known) looked(known.cost)
+  else {
+    const work = allowance(limit)
+    const result = planCarry(input, before, tell, limit)
+    known = { result, cost: work.spent() }
     if (kept.size > 200) kept.clear()
-    kept.set(key, found)
+    kept.set(result.ok ? key : `${key} ${limit}`, known)
   }
+  const found = known.result
   if (found.ok) {
     const { hint } = found
     const hold = JSON.stringify(hint.hold)
     hints.set(like, [hint, ...before.filter((h) => JSON.stringify(h.hold) !== hold)].slice(0, 3))
   }
   return found
+}
+
+/** Would a move of the humanoid work from where it begins, with nothing else going on? A quick look before a whole task is planned. */
+export function wouldCarry({ items, moves, place }: PlanInput, index: number, limit: number): boolean {
+  const me = humanoidOf(items)
+  const move = moves[index]
+  const [part, to] = [move.part, move.to].map((id) => items.find((i) => i.id === id)!)
+  if (!me) return false
+  return carryPlan({
+    robot: me.kind, speed: me.pace ?? WALK_SPEED.usual, start: { x: me.x, y: me.y, a: toRad(me.turn) }, items: items.filter((i) => i.id !== me.id), stand: place,
+    box: part.id, goal: placedPart(part, to, move.x, move.y, move.turn), onto: to.id,
+  }, new Map(), undefined, limit).ok
 }
 
 /** A move that has its place in time. */
@@ -129,6 +148,7 @@ function crew(input: PlanInput, progress?: (done: number) => void): Plan {
   let armTime = 0
   let q = joints
   const planner = new Planner(robot, place)
+  planner.steady = true
   const waits = { arm: 0, walker: 0 }
 
   const spot = (): Spot => (jobs.length ? endOfPlan(jobs.at(-1)!.plan) : home)

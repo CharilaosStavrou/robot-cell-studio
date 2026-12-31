@@ -19,6 +19,10 @@ const by = 'humanoid' as const
 
 /** Apollo alone, from a table to a pallet. */
 export const alone = cellOf([table(1, 3, 1.6), pallet(1, 3, -1.2), who('apollo', 4.6, 0, 180), box(1, 3, 1.4, 0.75, carton, 8)], [{ part: 'box-1', to: 'pallet-1', x: 0, y: 0.2, turn: 0, by }])
+/** The same, to the middle of the pallet, 40 cm from its edges. */
+export const inTheMiddle: PlanInput = { ...alone, moves: [{ ...alone.moves[0], y: 0 }] }
+/** The G1 alone, from a table to another one and from a table to a pallet. */
+export const tables = cellOf([table(1, 3, 1.6), table(2, 3, -1.4), who('g1', 4.6, 0, 180), box(1, 3, 1.4, 0.75, [0.3, 0.2, 0.2], 3)], [{ part: 'box-1', to: 'table-2', x: 0, y: 0.2, turn: 0, by }])
 /** The G1 and the arm at the same time, at one table and apart. */
 export const shared = cellOf(
   [table(1, 0.1, -0.95), table(2, 0.1, 0.9), pallet(1, 3, -2.4), who('g1', 2.2, -1.2, 180), box(1, -0.2, -1.12, 0.75, [0.3, 0.2, 0.2], 3), box(2, 0.1, -0.78, 0.75, small, 0.5), box(3, 0.4, -0.78, 0.75, small, 0.5)],

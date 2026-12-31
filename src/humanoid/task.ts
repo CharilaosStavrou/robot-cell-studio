@@ -13,9 +13,9 @@ import { itemName, toItem, weightOf, wrapTurn } from '../cell/items.ts'
 import { ROBOT, itemsOverlap } from '../cell/check.ts'
 import { kg } from '../cell/load.ts'
 import { supportOf, ridersOf } from '../cell/place.ts'
-import { HANDS, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HANDS, LOWEST, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import type { Pose } from '../kinematics/fk.ts'
-import { quatFromAxisAngle, quatMul, toRad } from '../kinematics/math.ts'
+import { distance, quatFromAxisAngle, quatMul, toRad } from '../kinematics/math.ts'
 import type { Pair } from '../kinematics/model.ts'
 import { humanoids } from '../robots/humanoids.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
@@ -27,7 +27,7 @@ import { SHIFT, bodySpots, ease, feetAt, footsteps } from './gait.ts'
 import type { Spot, Stride } from './gait.ts'
 import { solveLimb } from './limb.ts'
 import { Lookout } from './lookout.ts'
-import { BENDS, boxBetween, boxInHands, chestOf, flare, hanging, holding, limbsOf, manners, openAt, palmsAt, poseAt, solesAt, standing, strideFor } from './plan.ts'
+import { BENDS, blend, boxBetween, boxInHands, chestOf, flare, hanging, holding, limbsOf, manners, openAt, palmsAt, poseAt, solesAt, standing, strideFor, trunkAt } from './plan.ts'
 import type { ArmPhase, Grip, HumanoidPlan, Opening, Moment, Posture, Stage } from './plan.ts'
 import { holdsOf, standAt } from './stance.ts'
 import type { Hold, Stance } from './stance.ts'
@@ -35,6 +35,7 @@ import { bodySolids } from './touch.ts'
 import { findWay, groundOf, roomAt, widestWay } from './way.ts'
 import type { Girth } from './way.ts'
 import { hitPhrase } from './words.ts'
+import { ARMS, allowance, forFree, looked, looks, tidy } from './work.ts'
 
 export interface CarryInput {
   robot: HumanoidId
@@ -56,8 +57,8 @@ const BACK = 0.45
 const BACKS = [BACK, 0.6, 0.75, 0.9, 1.05]
 /** Metres that the palms are aside of the box and above their place on it, before they come down and close. The widest that works is taken. */
 const OPENINGS: Opening[] = [[0.08, 0.1], [0.07, 0.05], [0.06, 0.02], [0.045, 0]]
-/** Seconds: to bring the hands up on the way, to reach, to close the palms, for the grip to build up, to lift, to stand up again. */
-const TAKES = { ready: 1.1, reach: 1.5, close: 1.1, settle: 0.3, lift: 2, rise: 1.5 }
+/** Seconds: to bring the hands up on the way, to reach, to close the palms, for the grip to build up, to lift, to stand up again, to bring the box from above a table to the chest or back. */
+const TAKES = { ready: 1.1, reach: 1.5, close: 1.1, settle: 0.3, lift: 2, rise: 1.5, bring: 1.3 }
 /** Leaning ahead a little while it walks. */
 const WALKING: Posture = [0, 0, 0.03, 0.03, 0, 1]
 
@@ -109,6 +110,7 @@ function canArrive(robot: HumanoidId, spot: Spot, things: readonly Thing[]): boo
   s.plan.arms = [{ kind: 'free', start: 0, seconds: 1, from: arms, to: arms }]
   const end = s.walk(backOff(spot, BACK, stride.length).reverse(), 0)
   for (let t = SHIFT; t < end; t += 0.06) {
+    looked()
     const hit = firstHit(robot, poseAt(s.plan, t), things, null)
     if (hit?.what === 'thing' && !armLinks(robot).has(hit.link)) return false
   }
@@ -133,12 +135,14 @@ export function* waysToStand(robot: HumanoidId, box: Item, hold: Hold, a: number
       const spot = { x: box.x - Math.cos(a) * d, y: box.y - Math.sin(a) * d, a }
       if (!reachable.has(d)) reachable.set(d, canArrive(robot, spot, things))
       if (!reachable.get(d)) continue
+      looked()
       const stance = standAt(robot, spot, lean, { grip: hold.grip, box: at }, load, -0.05 - 0.15 * (lean.pelvis + lean.waist) - 0.2 * lean.drop)
       if (stance.off > 1e-6 || armRoom(robot, stance.arms) < SPARE) continue
       if (balance(robot, stance.body, load, true).room < BALANCE) continue
       if (firstHit(robot, stance.body, things, load, CLEARANCE, near, 0.001)) continue
       let open: Stance | null = null
       const opening = OPENINGS.find((o) => {
+        looked()
         open = standAt(robot, spot, lean, { grip: hold.grip, box: at, open: o }, null, stance.posture[0], true)
         return open.off < 1e-6 && armRoom(robot, open.arms) > SPARE && balance(robot, open.body, null).room > BALANCE && !firstHit(robot, open.body, things, load, CLEARANCE, near, 0.001)
       })
@@ -146,7 +150,7 @@ export function* waysToStand(robot: HumanoidId, box: Item, hold: Hold, a: number
       const chest = chestOf(humanoids[robot], { root: stance.body.root, waist: [0, 0, lean.waist] })
       if (!armsFollow(robot, hold.grip, 8, (v) => ({ chest, box: at, open: openAt(opening, v) }))) continue
       // Away from the joint limits is better, and so is room in front of the legs for the last step.
-      const cost = effort(lean) + 2 * Math.max(0, 0.15 - armRoom(robot, stance.arms)) + 1.5 * (0.62 - d)
+      const cost = tidy(effort(lean) + 2 * Math.max(0, 0.15 - armRoom(robot, stance.arms)) + 1.5 * (0.62 - d))
       found.push({ spot, stance, open, opening, lean, away: d, cost })
     }
   }
@@ -168,6 +172,7 @@ function armsFollow(robot: HumanoidId, grip: Grip, count: number, at: (v: number
   const { arms } = limbsOf(robot)
   let before: number[][] | null = null
   for (let i = 0; i <= count; i++) {
+    looked(ARMS)
     const { chest, box, open, near = holding(robot) } = at(i / count)
     const palms = palmsAt(grip, box, open)
     const now = arms.map((arm, side) => solveLimb(model, arm, chest, palms[side], near[side]))
@@ -188,6 +193,13 @@ const canMove = (robot: HumanoidId, hold: Hold, w: Way, ride: Ride, lead: number
   armsFollow(robot, hold.grip, 14, (v) => {
     const chest = chestBetween(robot, ride.stance.posture, w.stance.posture, ease(v / BENDS))
     return { chest, ...boxBetween(robot, chest, hold.grip, ride.angles, w.stance.arms, v, lead) }
+  })
+/** Can the box go from one way of carrying it to the other, with both palms where they are? */
+const canBring = (robot: HumanoidId, hold: Hold, from: Ride, to: Ride) =>
+  armsFollow(robot, hold.grip, 14, (v) => {
+    const chest = chestBetween(robot, from.stance.posture, to.stance.posture, ease(v))
+    const near = blend(from.angles, to.angles, ease(v))
+    return { chest, box: within(chest, boxInHands(robot, hold.grip, near)), near }
   })
 /** One way to stand, and how the arms lead there. */
 interface Move extends Way {
@@ -212,7 +224,7 @@ export interface Hint {
   hold: Hold
   pick: Pick<Way, 'lean' | 'away'>
   drop: Pick<Way, 'lean' | 'away'>
-  ride: Ride
+  rides: Rides
 }
 
 export interface Ride {
@@ -221,16 +233,53 @@ export interface Ride {
   angles: Pair<number[]>
   /** Height of the underside of the box, in metres. */
   height: number
+  /** Height of its lowest edge, which is less when it leans towards the chest. */
+  low: number
+  /** 1 when the upper arms hang straight down, 0 when they are level. */
+  hang: number
   cost: number
+}
+/** Metres that the box is above the pelvis while it is carried, and how far above a table it has to be to get over it. */
+const UPS = [0.02, 0.1, -0.06, 0.18, -0.14, -0.22, -0.3]
+const OVER = 0.03
+const clears = (ride: Ride, table: number) => ride.height >= table + OVER && ride.low >= table + CLEARANCE
+/** How the arms of a person with a carton hang: elbows down, not lifted to get around the box. */
+const RELAXED = 0.8
+function hangOf(robot: HumanoidId, { body }: Stance): number {
+  const { links, groups } = humanoids[robot]
+  const poses = bodyPoses(humanoids[robot], body)
+  const at = (joint: number) => poses[links.findIndex((l) => l.joint === joint)].pos
+  return Math.min(...groups.arms.map((arm) => (at(arm[0])[2] - at(arm[3])[2]) / distance(at(arm[0]), at(arm[3]))))
+}
+const strolls = new WeakMap<Ride, boolean>()
+/** Do its thighs stay clear of the box while it walks with it? Tried out with a few steps. */
+function canStroll(robot: HumanoidId, box: Item, ride: Ride, stride: Stride): boolean {
+  let ok = strolls.get(ride)
+  if (ok === undefined) {
+    const s = new Script(robot, { x: 0, y: 0, a: 0 }, ride.stance.posture, stride)
+    s.plan.grip = ride.hold.grip
+    s.plan.arms = [{ kind: 'carry', start: 0, seconds: 1, angles: ride.angles }]
+    s.walk([0, 1, 2, 3].map((i) => ({ x: i * stride.length, y: 0, a: 0 })), 0)
+    ok = true
+    for (let t = SHIFT; ok && t < SHIFT + 3 * stride.seconds; t += 0.04) {
+      const m = poseAt(s.plan, t)
+      ok = m.off < 1e-6 && !firstHit(robot, m, [], { size: box.size, weight: weightOf(box), at: m.box! })
+    }
+    strolls.set(ride, ok)
+  }
+  return ok
 }
 const rides = new Map<string, Ride[]>()
 /** Ways to carry a box of this size and weight, the best ones first. The same for every box like it, so they are kept. */
 function ridesFor(robot: HumanoidId, box: Item, hold: Hold, stride: Stride): Ride[] {
-  const key = JSON.stringify([robot, box.size, weightOf(box), hold, stride.length])
+  // Taken from behind it is carried like from the front, so both are worked out from the front.
+  const high = hold.grip.palms[0].pos[2] / box.size[2]
+  const key = JSON.stringify([robot, box.size, weightOf(box), hold.across, hold.down, high, stride.length])
   let found = rides.get(key)
   if (!found) {
     if (rides.size > 60) rides.clear()
-    rides.set(key, (found = [...allRides(robot, box, hold, stride)].sort((x, y) => x.cost - y.cost)))
+    const front = holdsOf(box.size, [hold.down], high).find((h) => h.across === hold.across)!
+    rides.set(key, (found = [...allRides(robot, box, front, stride)].sort((x, y) => x.cost - y.cost)))
   }
   return found
 }
@@ -241,7 +290,7 @@ function* allRides(robot: HumanoidId, box: Item, hold: Hold, stride: Stride): Ge
   const { hip } = manners[robot]
   for (const tilt of [0, 0.12, 0.24, 0.36]) {
     for (const lean of [0.03, 0.12]) {
-      for (const up of [0.02, 0.1, -0.06, 0.18, -0.14, -0.22, -0.3]) {
+      for (const up of UPS) {
         for (const d of [0.13, 0.18, 0.24, 0.3]) {
           // A heavy box pulls the pelvis back, away from the leg in front. Then it walks lower.
           for (const drop of [0, 0.03, 0.06, 0.1]) {
@@ -255,8 +304,8 @@ function* allRides(robot: HumanoidId, box: Item, hold: Hold, stride: Stride): Ge
             if (stance.off > 1e-6 || armRoom(robot, stance.arms) < SPARE || balance(robot, stance.body, load).room < BALANCE) break
             if (firstHit(robot, stance.body, [], load)) break
             // Level, close to the body, elbows down and with room at every joint.
-            const cost = 1.2 * tilt + 0.8 * d + 0.5 * Math.abs(up) + 3 * Math.max(0, 0.15 - armRoom(robot, stance.arms)) + 4 * Math.max(0, flare(robot, stance.arms) - 0.08)
-            yield { stance, hold, angles: stance.arms, height: hip - drop + up, cost }
+            const cost = tidy(1.2 * tilt + 0.8 * d + 0.5 * Math.abs(up) + 3 * Math.max(0, 0.15 - armRoom(robot, stance.arms)) + 4 * Math.max(0, flare(robot, stance.arms) - 0.08))
+            yield { stance, hold, angles: stance.arms, height: hip - drop + up, low: hip - drop + up - (depth / 2) * Math.sin(tilt), hang: hangOf(robot, stance), cost }
             break
           }
         }
@@ -268,10 +317,10 @@ function* allRides(robot: HumanoidId, box: Item, hold: Hold, stride: Stride): Ge
 const walkable = new Map<string, boolean>()
 function canWalk(robot: HumanoidId, posture: Posture, stride: Stride): boolean {
   // To the next worse centimetre, so that few of them have to be tried.
-  const tidy = posture.map((v, i) => (i === 0 ? Math.floor(v * 100) / 100 : i < 3 ? Math.round(v * 100) / 100 : 0)) as Posture
-  const key = `${robot} ${stride.length} ${tidy.slice(0, 3).join()}`
+  const rough = posture.map((v, i) => (i === 0 ? Math.floor(v * 100 + 1e-6) / 100 : i < 3 ? Math.round(v * 100) / 100 : 0)) as Posture
+  const key = `${robot} ${stride.length} ${rough.slice(0, 3).join()}`
   if (!walkable.has(key)) {
-    const s = new Script(robot, { x: 0, y: 0, a: 0 }, tidy, stride)
+    const s = new Script(robot, { x: 0, y: 0, a: 0 }, rough, stride)
     const arms = holding(robot)
     s.plan.arms = [{ kind: 'free', start: 0, seconds: 1, from: arms, to: arms }]
     s.walk([0, 1, 2, 3].map((i) => ({ x: i * stride.length, y: 0, a: 0 })), 0)
@@ -301,6 +350,7 @@ function* tuckedArms(robot: HumanoidId, box: Item, hold: Hold, top: number): Gen
       for (const ahead of [0.34, 0.38, 0.3, 0.42, 0.26]) {
         const at: Pose = { pos: [ahead * scale, 0, palms - box.size[2] / 2], quat: quatFromAxisAngle([0, 0, 1], -hold.facing) }
         const lean = { drop: 0, pelvis: WALKING[2], waist: WALKING[3], head: 0 }
+        looked()
         const s = standAt(robot, { x: 0, y: 0, a: 0 }, lean, { grip: wide.grip, box: at, open: [aside, 0] }, null, -0.08)
         if (s.off > 1e-6 || armRoom(robot, s.arms) < SPARE || firstHit(robot, s.body, [], null)) continue
         yield s.arms
@@ -351,12 +401,22 @@ function backOff(from: Spot, by: number, stride: number): Spot[] {
   return Array.from({ length: n + 1 }, (_, i) => ({ x: from.x - (Math.cos(from.a) * by * i) / n, y: from.y - (Math.sin(from.a) * by * i) / n, a: from.a }))
 }
 
+/**
+ * How the box is carried: over the edge where it is taken, on the way, and over the edge where it
+ * goes. Mostly all three are the same. A small robot at a high table lifts the box higher than it
+ * would carry it, so it brings it down to its chest as soon as it is clear of the table.
+ */
+interface Rides {
+  pick: Ride
+  way: Ride
+  drop: Ride
+}
 /** One way to do the whole job: which hold, where to stand, how to carry it, and the ways in between. */
 interface Choice {
   hold: Hold
   pick: Move
   drop: Move
-  ride: Ride
+  rides: Rides
   tuck: Pair<Pair<number[]>>
   /** Corners on the way to the box and on the way to its destination, and how far it steps back before and after. */
   ways: Pair<Point2[]>
@@ -364,7 +424,7 @@ interface Choice {
 }
 const behind = ({ x, y, a }: Spot, by: number): Point2 => [x - Math.cos(a) * by, y - Math.sin(a) * by]
 
-function assemble(input: CarryInput, stride: Stride, { hold, pick, drop, ride, tuck, ways, backs }: Choice): HumanoidPlan {
+function assemble(input: CarryInput, stride: Stride, { hold, pick, drop, rides, tuck, ways, backs }: Choice): HumanoidPlan | null {
   const { robot, start } = input
   const box = input.items.find((i) => i.id === input.box)!
   const s = new Script(robot, start, standing(robot), stride)
@@ -400,22 +460,49 @@ function assemble(input: CarryInput, stride: Stride, { hold, pick, drop, ride, t
   s.arms({ kind: 'press', start: time + TAKES.close, seconds: TAKES.settle, box: at })
   s.stage('grip', time, TAKES.close + TAKES.settle)
   time += TAKES.close + TAKES.settle
-  s.arms({ kind: 'lift', start: time, seconds: TAKES.lift, rest: pick.stance.arms, ride: ride.angles, ...(pick.lead < 1 && { lead: pick.lead }) })
-  s.bend(ride.stance.posture, time + TAKES.lift * (1 - BENDS), TAKES.lift * BENDS)
+  s.arms({ kind: 'lift', start: time, seconds: TAKES.lift, rest: pick.stance.arms, ride: rides.pick.angles, ...(pick.lead < 1 && { lead: pick.lead }) })
+  s.bend(rides.pick.stance.posture, time + TAKES.lift * (1 - BENDS), TAKES.lift * BENDS)
   s.stage('lift', time, TAKES.lift)
   time += TAKES.lift
 
   // Back from the table, around, and on to the goal.
-  s.arms({ kind: 'carry', start: time, seconds: 1, angles: ride.angles })
+  s.arms({ kind: 'carry', start: time, seconds: 1, angles: rides.pick.angles })
   const left = time
   const away = s.walk(backOff(s.spot, backs[1], stride.length), time - SHIFT)
   time = goTo(ways[1], drop, backs[2], away - 2 * SHIFT)
   const there = time - SHIFT
   s.stage('carry', left, there - left)
+  if (rides.pick !== rides.way || rides.drop !== rides.way) {
+    // Lower than the table only where the box is not above it: the first moment after it was taken, and the last one before it is put down.
+    const ground = groundOf(input.items.filter((i) => i.id !== box.id), input.stand)
+    const now = { ...plan, steps: plan.steps.slice() }
+    const clear = (time: number, ride: Ride) => {
+      const chest = chestOf(humanoids[robot], trunkAt({ ...now, posture: ride.stance.posture, changes: [] }, time))
+      const { points } = boxSolid(box.size, within(chest, boxInHands(robot, hold.grip, ride.angles)))
+      return points.every((p, i) => points.slice(i).every((q) => roomAt(ground, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2) > 0.03))
+    }
+    const bring = (from: Ride, to: Ride, start: number) => {
+      s.arms({ kind: 'bring', start, seconds: TAKES.bring, from: from.angles, to: to.angles })
+      s.arms({ kind: 'carry', start: start + TAKES.bring, seconds: 1, angles: to.angles })
+      s.bend(to.stance.posture, start, TAKES.bring)
+    }
+    let [low, high] = [left, there]
+    if (rides.pick !== rides.way) {
+      while (low < there && !clear(low, rides.pick)) low += 0.05
+      bring(rides.pick, rides.way, low)
+      low += TAKES.bring
+    }
+    if (rides.drop !== rides.way) {
+      while (high > left && !clear(high, rides.drop)) high -= 0.05
+      high -= TAKES.bring
+      bring(rides.way, rides.drop, high)
+    }
+    if (low > high) return null
+  }
   const target = poseOf(input.goal)
   time = there + 0.15
   const lower = TAKES.lift * 1.1
-  s.arms({ kind: 'lower', start: time, seconds: lower, rest: drop.stance.arms, ride: ride.angles, ...(drop.lead < 1 && { lead: drop.lead }) })
+  s.arms({ kind: 'lower', start: time, seconds: lower, rest: drop.stance.arms, ride: rides.drop.angles, ...(drop.lead < 1 && { lead: drop.lead }) })
   s.bend(drop.stance.posture, time, lower * BENDS)
   s.stage('lower', there, 0.15 + lower)
   time += lower
@@ -505,6 +592,7 @@ export function faultIn(plan: HumanoidPlan, others: readonly Thing[], { from, on
   const count = Math.ceil((end - begin) / step)
   for (let i = 0; i <= count; i++) {
     const time = Math.min(end, begin + i * step)
+    looked()
     const m = poseAt(plan, time)
     if (m.off > 1e-5) return { time, what: 'reach', value: m.off }
     if (before) {
@@ -578,8 +666,32 @@ const holdsFor = (robot: HumanoidId, tall: number, ...heights: number[]) => {
   const low = Math.min(...heights) < 0.38 * manners[robot].hip
   return tall < 0.19 ? (low ? [...flatHolds].sort((a, b) => b[1] - a[1]) : flatHolds) : low ? lowHolds : usualHolds
 }
-/** Milliseconds after which it stops looking and says what it knows. */
-const PATIENCE = 14_000
+/** Looks after which it stops and says what it knows. No clock: see work.ts. */
+export const LIMIT = looks(30_000)
+
+const levels = new Map<string, boolean>()
+/**
+ * Can it take a box like this one at a height, or put it there, with nothing else around? It has to
+ * stand there with both palms on the box, and lift it from there to where it carries it. The same
+ * for every such box, so it is kept.
+ */
+function canAt(robot: HumanoidId, box: Item, z: number, stride: Stride): boolean {
+  if (z < LOWEST - 1e-9 || z + OVER > manners[robot].hip + Math.max(...UPS)) return false
+  const key = JSON.stringify([robot, box.size, weightOf(box), z, stride.length])
+  let found = levels.get(key)
+  if (found === undefined) {
+    const at: Item = { ...box, x: 0, y: 0, z, turn: 0 }
+    // From the other side it is the same, so half of the holds are enough.
+    const holds = holdsFor(robot, box.size[2], z).flatMap(([high, down]) => holdsOf(box.size, [down], high).filter((h) => h.facing < Math.PI * 0.9))
+    found = forFree(() => holds.some((hold) => {
+      const rides = ridesFor(robot, box, hold, stride).filter((r) => clears(r, z)).slice(0, 12)
+      return rides.length > 0 && [...take(waysToStand(robot, at, hold, hold.facing, [], ''), 6)].some((w) => rides.some((r) => LEADS.some((lead) => canMove(robot, hold, w, r, lead))))
+    }))
+    if (levels.size > 500) levels.clear()
+    levels.set(key, found)
+  }
+  return found
+}
 
 /** From which side it takes the box, and how it stands at the destination: the same way round, or the box turned by half a turn. */
 interface Side {
@@ -592,7 +704,7 @@ interface Side {
   cost: number
 }
 
-export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?: (share: number) => void): CarryResult {
+export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?: (share: number) => void, most = LIMIT): CarryResult {
   const { robot, items, stand } = input
   const stride = strideFor(robot, input.speed)
   const name = humanoidCatalog[robot].name
@@ -616,6 +728,9 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
   const rest = items.filter((i) => i.id !== box.id)
   const taken = rest.find((o) => o.id !== onto.id && itemsOverlap(input.goal, o))
   if (taken) return no('taken', `${itemName(taken)} already stands where ${part} should go.`, { blocker: taken.id })
+
+  // Then the heights, which nothing else in the cell can change. First where the box is, then where it goes.
+  for (const end of ['part', 'spot'] as const) if (!canAt(robot, box, end === 'part' ? box.z : input.goal.z, stride)) return wrongHeight(end)
 
   const others = thingsOf(rest, stand)
   const ground = groundOf(rest, stand)
@@ -650,7 +765,7 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
         wayTo ??= inn ? 'spot' : 'part'
         return []
       }
-      return [{ across, facing, flip, a, b, goal, cost: length([start, ...inn, p]) + length([p, ...over, q]) + 0.3 * across }]
+      return [{ across, facing, flip, a, b, goal, cost: tidy(length([start, ...inn, p]) + length([p, ...over, q]) + 0.3 * across) }]
     })
   }).sort((x, y) => x.cost - y.cost)
   const where = (end: 'part' | 'spot') => (end === 'part' ? part : `the spot on ${itemName(onto)}`)
@@ -678,34 +793,52 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
     if (!list) known.set(key, (list = [...take(end === 'pick' ? waysToStand(robot, box, hold, side.a, others, from) : waysToStand(robot, side.goal, hold, side.b, others, onto.id), 14)]))
     return list
   }
-  const until = performance.now() + PATIENCE
-  const seen = { pick: false, drop: false, ride: false, blocked: false }
+  const budget = allowance(most)
+  const seen = { pick: false, drop: false, held: false, ride: false, blocked: false }
   let fault: { plan: HumanoidPlan; fault: Fault } | null = null
-  const least = Math.max(box.z, input.goal.z) + 0.03
+  /** The higher one of what it stands on and what it goes to. */
+  const top = Math.max(box.z, input.goal.z)
+  /** Ways to carry it for a hold. When the best one is lower than a table or lifts the elbows, there is one for the way and one for the table. */
+  const ridesOver = (hold: Hold): Rides[] => {
+    const all = ridesFor(robot, box, hold, stride)
+    const high = all.filter((r) => clears(r, top)).slice(0, 60)
+    const same = high.map((r) => ({ pick: r, way: r, drop: r }))
+    if (!high.length || (clears(all[0], top) && all[0].hang > RELAXED)) return same
+    // At the chest with the elbows down. The higher the box, the more a grip with the fingers down lifts them.
+    const strain = (r: Ride) => tidy(r.cost + 1.5 * Math.max(0, 0.85 - r.hang) + 3 * Math.max(0, 1.02 * manners[robot].hip - r.height))
+    const easy = all.toSorted((a, b) => strain(a) - strain(b)).slice(0, 12)
+    const low = high.slice(0, 6).flatMap((r): Rides[] => {
+      const way = easy.find((l) => canStroll(robot, box, l, stride) && canBring(robot, hold, r, l))
+      return way ? [{ pick: clears(way, box.z) ? way : r, way, drop: clears(way, input.goal.z) ? way : r }] : []
+    })
+    return [...low, ...same]
+  }
 
   /** Tries ways to stand at both ends with ways to carry it, until one plan has nothing wrong. */
-  const attempt = (side: Side, hold: Hold, picks: Way[], drops: Way[], list: Ride[]): CarryResult | null => {
+  const attempt = (side: Side, hold: Hold, picks: Way[], drops: Way[], list: Rides[]): CarryResult | null => {
     const tucks = [box, side.goal].map((i) => [...tuckedArms(robot, box, hold, i.z)])
     if (!tucks[0].length || !tucks[1].length) return null
     let tries = 0
-    for (const ride of list) {
+    for (const rides of list) {
+      if (budget.over()) return null
       // Only ways that the arms can follow are worth a closer look.
-      const lifts = movesFor(robot, hold, picks, ride)
-      const lowers = lifts.length ? movesFor(robot, hold, drops, ride) : []
+      const lifts = movesFor(robot, hold, picks, rides.pick)
+      const lowers = lifts.length ? movesFor(robot, hold, drops, rides.drop) : []
       if (!lowers.length) continue
-      const loaded = girthOf(robot, ride, box)
-      const route = (pick: Move, drop: Move, extra: number, tuck: Pair<Pair<number[]>>): HumanoidPlan | null => {
+      const loaded = Object.values(rides).map((r: Ride) => girthOf(robot, r, box)).reduce((a, b) => ({ side: Math.max(a.side, b.side), round: Math.max(a.round, b.round) }))
+      /** False when there is no way over the floor, null when the way is too short to bring the box down and up again. */
+      const route = (pick: Move, drop: Move, extra: number, tuck: Pair<Pair<number[]>>): HumanoidPlan | null | false => {
         const [free, full] = [girth, loaded].map((g) => ({ side: g.side + extra, round: g.round + extra }))
         const backs: Choice['backs'] = [gate(pick.spot, free.round), gate(pick.spot, full.round), gate(drop.spot, full.round)]
         const inn = findWay(ground, start, behind(pick.spot, backs[0]), free)
         const over = findWay(ground, behind(pick.spot, backs[1]), behind(drop.spot, backs[2]), full)
-        return inn && over ? assemble({ ...input, goal: side.goal }, stride, { hold, pick, drop, ride, tuck, ways: [inn, over], backs }) : null
+        return inn && over ? assemble({ ...input, goal: side.goal }, stride, { hold, pick, drop, rides, tuck, ways: [inn, over], backs }) : false
       }
       const time = (plan: HumanoidPlan, kind: Stage) => plan.stages.find((s) => s.kind === kind)!
       const ends = { from, onto: onto.id }
       const spoiled = (plan: HumanoidPlan | null, bad: Fault | null) => {
         if (plan && bad) fault = { plan, fault: bad }
-        return ++tries > 16 || performance.now() > until
+        return ++tries > 16 || budget.over()
       }
       /** Wide steps first: what is wrong shows up sooner. */
       const look = (plan: HumanoidPlan, a: number, b: number) => faultIn(plan, others, ends, 0.12, [Math.max(0, a), b]) ?? faultIn(plan, others, ends, 0.03, [Math.max(0, a), b])
@@ -714,6 +847,7 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
         let ready: Pair<number[]> | null = null
         for (const t of tucks[0]) {
           const plan = route(pick, lowers[0], 0, [t, tucks[1][0]])
+          if (plan === null) break
           if (!plan) {
             seen.blocked = true
             return null
@@ -731,7 +865,8 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
         for (const drop of lowers) {
           let done: Pair<number[]> | null = null
           for (const t of tucks[1]) {
-            const plan = route(pick, drop, 0, [ready, t])!
+            const plan = route(pick, drop, 0, [ready, t])
+            if (!plan) break
             const bad = look(plan, time(plan, 'lower').start, plan.seconds)
             if (!bad) {
               done = t
@@ -746,7 +881,7 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
             const plan = route(pick, drop, extra, [ready, done])
             if (!plan) break
             const bad = faultIn(plan, others, ends, 0.03, [0, time(plan, 'lower').start]) ?? faultIn(plan, others, ends)
-            if (!bad) return { ok: true, plan, hint: { hold, pick: { lean: pick.lean, away: pick.away }, drop: { lean: drop.lean, away: drop.away }, ride } }
+            if (!bad) return { ok: true, plan, hint: { hold, pick: { lean: pick.lean, away: pick.away }, drop: { lean: drop.lean, away: drop.away }, rides } }
             if (spoiled(plan, bad)) return null
             if (bad.hit?.what !== 'thing' && bad.hit?.what !== 'box-thing') break
           }
@@ -762,10 +897,10 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
   // The boxes before were like this one: the same grip and the same postures are likely to work again.
   for (const side of sides) {
     for (const hint of hints) {
-      if (side.across !== hint.hold.across || side.facing !== hint.hold.facing || hint.ride.height < least) continue
+      if (side.across !== hint.hold.across || side.facing !== hint.hold.facing) continue
       const picks = [...waysToStand(robot, box, hint.hold, side.a, others, from, hint.pick)]
       const drops = picks.length ? [...waysToStand(robot, side.goal, hint.hold, side.b, others, onto.id, hint.drop)] : []
-      const result = drops.length && attempt(side, hint.hold, picks, drops, [hint.ride])
+      const result = drops.length && attempt(side, hint.hold, picks, drops, [hint.rides])
       if (result) return result
     }
   }
@@ -774,29 +909,33 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
   for (const part of [holds.slice(0, 3), holds.slice(3)]) {
     for (const side of sides.slice(0, 6)) {
       for (const [high, down] of part) {
-        if (performance.now() > until) break
+        if (budget.over()) break
         tell?.(Math.min(0.95, ++done / 12))
         const hold = holdsOf(box.size, [down], high).find((h) => h.across === side.across && h.facing === side.facing)!
-        const list = ridesFor(robot, box, hold, stride).filter((r) => r.height >= least).slice(0, 60)
-        if (!list.length) continue
-        seen.ride = true
         const picks = waysAt('pick', side, hold)
         if (picks.length) seen.pick = true
-        const drops = picks.length || !seen.drop ? waysAt('drop', side, hold) : []
+        const drops = picks.length ? waysAt('drop', side, hold) : []
         if (drops.length) seen.drop = true
-        const result = picks.length && drops.length ? attempt(side, hold, picks, drops, list) : null
+        if (!picks.length || !drops.length) continue
+        const list = ridesOver(hold)
+        seen.held = true
+        if (list.length) seen.ride = true
+        const result = list.length ? attempt(side, hold, picks, drops, list) : null
         if (result) return result
       }
     }
   }
 
-  if (!seen.ride) {
-    const high = ridesAnyHeight(robot, box, holds, stride)
-    return high === null ? cannotHold() : tooHigh(high)
-  }
-  const late = performance.now() > until
-  if (!seen.pick && under) return outOfReach('part')
-  if (!seen.drop && !late) return outOfReach('spot')
+  if (seen.held && !seen.ride) return cannotHold()
+  // Only what does not work from any side is to blame, and the box comes before its destination. When each
+  // of them works alone, it is the two together.
+  const works = (item: Item, on: string) => holds.some(([high, down]) => holdsOf(box.size, [down], high).some((h) => {
+    const a = toRad(item.turn) + h.facing
+    return !budget.over() && fits(item, a) && canStand(robot, item, h, a, others, on)
+  }))
+  // When the search ended before this was clear, nobody is blamed.
+  if (!seen.pick && !works(box, from) && !budget.over()) return outOfReach('part')
+  if (!seen.drop && !works(input.goal, onto.id) && !budget.over()) return outOfReach('spot')
   if (!fault && seen.blocked) return blocked('spot')
   if (fault) {
     const { plan, fault: { time, what, hit } } = fault as { plan: HumanoidPlan; fault: Fault }
@@ -805,30 +944,27 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
     const what2 = what === 'hit' ? hitPhrase(robot, hit!, box, items) : what === 'balance' ? 'it would tip over' : 'its arms do not reach far enough'
     return no('tight', `${when}, ${what2}. Other ways to stand and to hold it did not help.`, { end: ['walk', 'reach', 'grip', 'lift'].includes(kind) ? 'part' : 'spot', blocker: hit && 'id' in hit && hit.id !== ROBOT ? hit.id : null })
   }
-  if (!under) return no('height', `${part} stands on the floor. That is too low for ${name} to take it with both hands and stand up again.`, { end: 'part' })
   return no('tight', `${name} finds no way to hold ${part} that works at both places.`)
 
   function tooFarIn(end: 'part' | 'spot'): Refusal {
     const [at, base] = end === 'part' ? [box, under!] : [input.goal, onto]
     return no('edge', `${end === 'part' ? `The middle of ${part}` : 'The spot'} is ${Math.round(edgeOf(at, base) * 1000)} mm from the edge of ${itemName(base)}. ${name} cannot reach that far over it.`, { end })
   }
-  function tooHigh(height: number): Refusal {
-    const end = box.z > input.goal.z ? 'part' : 'spot'
-    return no('height', `${Math.round(Math.max(box.z, input.goal.z) * 1000)} mm is too high for ${name} with ${part}. Up to about ${Math.round(height * 20) * 50} mm works.`, { end })
+  function wrongHeight(end: 'part' | 'spot'): Refusal {
+    const z = end === 'part' ? box.z : input.goal.z
+    const middle = manners[robot].hip * 0.7
+    const low = z < middle
+    // The nearest height that works, in steps of 50 mm.
+    let works = low ? Math.max(LOWEST, z) : Math.min(z, manners[robot].hip + Math.max(...UPS) - OVER)
+    works = (low ? Math.ceil(works * 20 - 1e-6) : Math.floor(works * 20 + 1e-6)) / 20
+    while (Math.abs(works - middle) > 0.05 && !canAt(robot, box, works, stride)) works += low ? 0.05 : -0.05
+    const what = z > 0.005 ? `${Math.round(z * 1000)} mm is too ${low ? 'low' : 'high'} for ${name} with ${part}` : `${part} stands on the floor. That is too low for ${name} to take it with both hands and stand up again`
+    return no('height', `${what}. ${low ? 'From' : 'Up to'} about ${Math.round(works * 1000)} mm works.`, { end })
   }
+  /** The height is right, so it is the edge or what stands around. */
   function outOfReach(end: 'part' | 'spot'): Refusal {
     const at = end === 'part' ? box : input.goal
     const base = end === 'part' ? under : onto
-    // Without anything around, only the height can be wrong. From the other side it is the same, so half of the holds are enough.
-    const alone = (z: number) => holdsFor(robot, box.size[2], z).slice(0, 5).some(([high, down]) => holdsOf(box.size, [down], high).filter((h) => h.facing < Math.PI * 0.9).some((h) => canStand(robot, { ...at, z }, h, toRad(at.turn) + h.facing, [], '')))
-    if (!alone(at.z)) {
-      const middle = manners[robot].hip * 0.85
-      const low = at.z < middle
-      let z = at.z
-      while (Math.abs(z - middle) > 0.05 && !alone(z)) z += low ? 0.05 : -0.05
-      const mm = (v: number) => Math.round(v * 20) * 50
-      return no('height', `${end === 'part' ? `${part} stands` : `${itemName(onto)} is`} ${Math.round(at.z * 1000)} mm above the floor. That is too ${low ? 'low' : 'high'} for ${name} with ${part}. ${low ? 'From' : 'Up to'} about ${mm(z)} mm works.`, { end })
-    }
     if (base) {
       const support = thingsOf([base], null)
       const near = holds.slice(0, 4).some(([high, down]) => holdsOf(box.size, [down], high).some((h) => canStand(robot, at, h, toRad(at.turn) + h.facing, support, base.id)))
@@ -836,11 +972,6 @@ export function planCarry(input: CarryInput, hints: readonly Hint[] = [], tell?:
     }
     return no('room', `There is no room for ${name} to stand in front of ${where(end)} and to put its hands on both sides of the box.`, { end, blocker: nearestThing(rest, at, [from, onto.id]) })
   }
-}
-/** Up to which height it could carry this box, or null when it cannot hold it at all. */
-function ridesAnyHeight(robot: HumanoidId, box: Item, holds: [number, number][], stride: Stride): number | null {
-  const all = holds.flatMap(([high, down]) => holdsOf(box.size, [down], high).flatMap((h) => ridesFor(robot, box, h, stride)))
-  return all.length ? Math.max(...all.map((r) => r.height)) - 0.03 : null
 }
 /** Metres from the middle of an item to the nearest edge of what it stands on. */
 export function edgeOf(at: Pick<Item, 'x' | 'y'>, base: Item): number {
@@ -870,4 +1001,4 @@ function* take<T>(from: Generator<T>, count: number): Generator<T> {
   }
 }
 /** Is the floor free at a spot? A quick look before anything is worked out. */
-const roomToStand = ({ x, y }: Spot, things: readonly Thing[]) => !things.some((t) => t.solids.some((s) => s.low && s.high && s.low[2] < 1.2 && x > s.low[0] && x < s.high[0] && y > s.low[1] && y < s.high[1]))
+const roomToStand = ({ x, y }: Spot, things: readonly Thing[]) => !things.some((t) => t.solids.some((s) => s.low && s.high && s.low[2] < 1.2 && x > s.low[0] + 1e-6 && x < s.high[0] - 1e-6 && y > s.low[1] + 1e-6 && y < s.high[1] - 1e-6))

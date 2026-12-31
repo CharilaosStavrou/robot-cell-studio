@@ -56,7 +56,7 @@ describe('the stored plan of', () => {
       expect(difference(stored, now), hint).toBe(null)
       // And it gives the same shift, to the part.
       if (stored.line) expect(resultOf(stored.line.kit).result.outcome.parts).toBe(resultOf(now.line!.kit).result.outcome.parts)
-    }, 60000)
+    })
   }
 })
 

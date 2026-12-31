@@ -19,14 +19,14 @@ describe('comparing arms', () => {
     expect(own.ok && side.plan!.seconds).toBe(own.ok && own.plan.seconds)
     expect(side.cycle! * pallet.job!.moves.length).toBeCloseTo(side.plan!.seconds, 9)
     expect(side.perHour! * side.cycle!).toBeCloseTo(3600, 6)
-  }, 30000)
+  })
 
   it('counts payload as the maker does: part and gripper together', () => {
     const side = compareSide({ cell: pallet, robot: 'irb1200', job: 'task' })
     const part = Math.max(...pallet.items.filter((i) => pallet.job!.moves.some((m) => m.part === i.id)).map((i) => i.weight!))
     expect(side.load).toBeCloseTo(part + gripperSpecs.weight.value, 9)
     expect(side.payload).toBe(catalog.irb1200.specs.payload!.value)
-  }, 30000)
+  })
 
   it('says why an arm cannot do the job, and changes nothing else in the cell', () => {
     const [part, to] = [heavy.items.find((i) => i.kind === 'box')!, heavy.items.find((i) => i.kind === 'pallet' || i.kind === 'table')!]
@@ -37,7 +37,7 @@ describe('comparing arms', () => {
     expect(partsOf(cell, 'task')[0]).toBe(part)
     expect(withArm(cell, 'iiwa14').items).toBe(cell.items)
     expect(withArm(cell, 'iiwa14').robot).toMatchObject({ model: 'iiwa14', x: cell.robot.x, joints: models.iiwa14.ready })
-  }, 30000)
+  })
 
   it('measures the reach that is left with the real joints', () => {
     // One place, 0.5 m in front of the arm, gripper down. Then the farthest one is looked for in another way.

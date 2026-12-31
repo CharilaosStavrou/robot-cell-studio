@@ -10,7 +10,7 @@ import { onSurface } from '../cell/fit.ts'
 import { SPEED } from '../cell/swing.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { stageWords } from '../cell/walker.ts'
-import { HONEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HONEST, LOWEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { catalog } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
@@ -53,9 +53,9 @@ export function TeachPanel() {
 }
 
 function ArmTask() {
-  const { items, job, picking, draft, doer, set, add } = useCell()
+  const { items, job, picking, draft, doer, row: open, set, add } = useCell()
   const me = humanoidOf(items)
-  const [open, setOpen] = useState<number | null>(null)
+  const setOpen = (row: number | null) => set({ row })
   const [grid, setGrid] = useState(false)
   const boxes = items.filter((i) => i.kind === 'box')
   const places = items.filter((i) => i.kind !== 'box' && holds(i))
@@ -519,7 +519,7 @@ function WalkMethod({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
         <li>
           {HONEST.walk} {HONEST.grip}
         </li>
-        <li>The time for bending, gripping and lifting is assumed.</li>
+        <li>Assumptions: the time for bending, gripping and lifting, and that it takes boxes only from {LOWEST * 1000} mm above the floor up.</li>
       </ul>
     </details>
   )

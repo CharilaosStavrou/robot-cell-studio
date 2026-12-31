@@ -46,7 +46,11 @@ export const SHIFT = 0.32
 
 /** Starts and ends at rest, without a jerk. */
 export const ease = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * t * (10 + t * (6 * t - 15)))
-export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+/** The shorter way round. Exactly half a turn always goes to the left, so that the last digit of a sine does not choose. */
+export const wrapAngle = (a: number) => {
+  const by = Math.atan2(Math.sin(a), Math.cos(a))
+  return by < 1e-6 - Math.PI ? by + 2 * Math.PI : by
+}
 const mix = (a: Spot, b: Spot, t: number): Spot => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, a: a.a + (b.a - a.a) * t })
 
 /** The two feet of a body that stands at a spot. The left foot comes first. */

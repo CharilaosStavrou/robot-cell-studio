@@ -14,6 +14,10 @@ export const jobs: { name: string; input: CarryInput; far: number }[] = [
     input: { ...common, robot: 'apollo' as const, start: { x: 0, y: -0.1, a: 0 }, items: [table(1, 3), pallet, carton(kg)], goal: { ...carton(kg), x: 0.8, y: 0.78, z: 0.144 }, onto: 'pallet-1' },
   })),
   {
+    name: 'Apollo, 8 kg to the middle of a pallet', far: 2.95,
+    input: { ...common, robot: 'apollo', start: { x: 0, y: -0.1, a: 0 }, items: [table(1, 3), pallet, carton(8)], goal: { ...carton(8), x: 0.8, y: 1, z: 0.144 }, onto: 'pallet-1' },
+  },
+  {
     name: 'G1, 3 kg from a table to a table', far: 2.35,
     input: { ...common, robot: 'g1', start: { x: 0, y: -0.3, a: 0 }, items: [table(1, 2.4), table(2, 0.6), small], goal: { ...small, x: 0.6 }, onto: 'table-2' },
   },

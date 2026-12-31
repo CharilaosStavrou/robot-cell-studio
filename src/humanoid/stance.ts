@@ -115,8 +115,8 @@ export function standAt(
     const both = load ? together([mass, { kg: load.weight, at: add(load.at.pos, rotate(load.at.quat, [0, 0, load.size[2] / 2])) }]) : mass
     // While the box still rests on something, its weight comes and goes. The middle of both is safest.
     const error = load?.on === undefined ? offMiddle(both.at) : (offMiddle(both.at) + offMiddle(mass.at)) / 2
-    // Far out of reach stays out of reach, wherever the pelvis goes.
-    if (still || (settled && Math.abs(error) < 0.0005) || off > 0.15) break
+    // Far out of reach stays out of reach, wherever the pelvis goes. So does what the rest of its way cannot make up for.
+    if (still || (settled && (Math.abs(error) < 0.0005 || off > 0.01 + 4 * Math.abs(error))) || off > 0.15) break
     shift = Math.abs(error)
     ahead -= error
   }

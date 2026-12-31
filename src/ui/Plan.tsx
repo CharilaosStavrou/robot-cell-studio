@@ -5,7 +5,7 @@ import { ROBOT, STAND_RADIUS } from '../cell/check.ts'
 import { rectOf } from '../cell/place.ts'
 import { markersOf } from '../cell/dock.ts'
 import { CNC, HOOD, TABLE, isHumanoid, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
-import { SOLE, printsOf } from '../cell/walker.ts'
+import { SOLE, printsOf, stepsOf } from '../cell/walker.ts'
 import type { Walker } from '../cell/walker.ts'
 import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
@@ -302,15 +302,23 @@ const withLine = (line: Line, items: Item[], place: Place): Item[] => {
 
 type ToPx = (x: number, y: number) => Px
 
-/** Where the humanoid walks: every place where a foot stands, and the line in between. While it plays, the feet that are down now stand out. */
+/**
+ * Where the humanoid walks: a thin line for the whole task, and the footsteps only for one box. That
+ * is the one it is busy with while the task plays, and else the one that is selected in the plan
+ * or opened in the list. The feet that are down at the moment stand out.
+ */
 function Footsteps({ walker, px, scale }: { walker: Walker; px: ToPx; scale: number }) {
   const { prints, line } = useMemo(() => printsOf(walker), [walker])
   const time = usePlay((s) => (s.mode === 'off' ? null : s.time))
+  const now = useFrameNow()?.walker?.job
+  const selected = useCell((s) => s.selected)
+  const row = useCell((s) => s.row)
+  const jobs = walker.jobs.filter((j, i) => (now === undefined ? j.plan.box && (j.plan.box.id === selected || j.move === row) : i === now))
   const [long, wide] = SOLE[walker.robot].map((v) => v * scale)
   return (
     <g className="plan-steps" pointerEvents="none">
       <polyline points={dots(line, px)} />
-      {prints.map((p, i) => (
+      {jobs.flatMap((j) => stepsOf(prints, j)).map((p, i) => (
         <rect
           key={i}
           data-now={time !== null && time >= p.from && time <= p.to}

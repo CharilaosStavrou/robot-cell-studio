@@ -204,6 +204,7 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
   const corner = (i: Item) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => toCell(i, (a * i.size[0]) / 2, (b * i.size[1]) / 2))
   const way = [...(items.filter((i) => i.kind === 'mir').map((i): [number, number] => [i.x, i.y])), ...(route?.points ?? []).map((p): [number, number] => [p.x, p.y])]
   const steps = plan?.walker ? printsOf(plan.walker) : null
+  const one = plan?.walker?.jobs.length === 1
   const all = [...(steps?.line ?? []), ...items.flatMap(corner), [robot.x - STAND_RADIUS, robot.y - STAND_RADIUS], [robot.x + STAND_RADIUS, robot.y + STAND_RADIUS], ...way]
   const [x0, x1] = [Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0]))]
   const [y0, y1] = [Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[1]))]
@@ -218,7 +219,8 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
   if (steps) {
     const [long, wide] = SOLE[plan!.walker!.robot]
     pdf.shape(steps.line.map(at), { line: BLUE, width: 0.5, open: true })
-    for (const { x, y, a } of steps.prints) {
+    // The footsteps of many boxes would cover each other, so then the line has to do.
+    for (const { x, y, a } of one ? steps.prints : []) {
       const foot = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [x + (Math.cos(a) * u * long - Math.sin(a) * v * wide) / 2, y + (Math.sin(a) * u * long + Math.cos(a) * v * wide) / 2])
       pdf.shape(foot.map(at), { line: BLUE, width: 0.4 })
     }
@@ -248,7 +250,7 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
     const inside = !isHumanoid(i.kind) && textWidth(label, 6.5) < x1 - x0 - 2
     pdf.text(cx, inside ? cy + 2.3 : y0 - 2.5, label, { size: 6.5, align: 'middle', color: inside && i.kind === 'mir' ? [255, 255, 255] : INK })
   }
-  pdf.text(box.x, box.y + box.h + 9, `Dashed circle: reach of the arm with gripper, ${mm(reach)}.${route?.points.length ? ' Dashed line: path of the MiR250.' : ''}${steps ? ' Small shapes: footsteps.' : ''}`, { size: 7, color: GREY })
+  pdf.text(box.x, box.y + box.h + 9, `Dashed circle: reach of the arm with gripper, ${mm(reach)}.${route?.points.length ? ' Dashed line: path of the MiR250.' : ''}${steps ? ` Thin line: way of the humanoid.${one ? ' Small shapes: footsteps.' : ''}` : ''}`, { size: 7, color: GREY })
   // Dimensions of everything together.
   const [a, b] = [at([x0, y0]), at([x1, y1])]
   const [below, left] = [a[1] + 11, a[0] - 11]

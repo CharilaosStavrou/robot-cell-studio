@@ -21,7 +21,7 @@ import { models } from '../src/robots/models.ts'
 import { readFileSync } from 'node:fs'
 import { examples } from '../src/cell/examples.ts'
 import { planInputOf } from '../src/cell/stored.ts'
-import { alone, handOver, loading, meeting, shared, withMobile } from './humanoid-cells.ts'
+import { alone, handOver, inTheMiddle, loading, meeting, shared, tables, withMobile } from './humanoid-cells.ts'
 
 setEngine(engine)
 const STEP = 0.02
@@ -34,6 +34,8 @@ const cardboard = (size: Item['size'], { pos, quat }: { pos: Vec3; quat: Frame['
 const cells: { name: string; input: PlanInput; waits: boolean; stored?: string }[] = [
   { name: 'the example that comes with its plan', input: planInputOf(examples.find((e) => e.id === 'humanoid')!.cell)!, waits: false, stored: 'humanoid' },
   { name: 'Apollo alone', input: alone, waits: false },
+  { name: 'Apollo, who puts a box in the middle of a pallet', input: inTheMiddle, waits: false },
+  { name: 'the G1 alone, from table to table', input: tables, waits: false },
   { name: 'the G1 and the arm at one table', input: shared, waits: false },
   { name: 'the G1 brings a box for the arm', input: handOver, waits: true },
   { name: 'the G1 and the arm, who put boxes on the same table', input: meeting, waits: true },
@@ -48,7 +50,7 @@ describe.each(cells)('$name', ({ input, waits, stored }) => {
     const result = planAll(input)
     if (!result.ok) throw new Error(result.why)
     ;({ plan } = result)
-  }, 60_000)
+  })
 
   it('keeps the robots apart, and everybody out of everything that stands there', () => {
     const model = humanoids[plan.walker!.robot]
@@ -96,7 +98,7 @@ describe.each(cells)('$name', ({ input, waits, stored }) => {
     console.log(`${plan.seconds.toFixed(1)} s, the humanoid came within ${nearest.toFixed(2)} m of the arm base, waits ${JSON.stringify(plan.walker!.waits)}`)
     expect([...found]).toEqual([])
     if (waits) expect(plan.walker!.waits.arm + plan.walker!.waits.walker).toBeGreaterThan(1)
-  }, 120_000)
+  })
 
   it('leaves every box where it was taught to go', () => {
     const end = frameAt(plan, plan.seconds)
