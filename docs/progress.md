@@ -1,0 +1,172 @@
+# Phase 5A: two humanoid robots
+
+Branch `phase-5a-humanoids`, merged into `main`. This file says what is done and what comes next, so that work can go on from here at any time.
+
+## Status
+
+| Step | State |
+| --- | --- |
+| 1. Convert Apollo and G1, check against MuJoCo | done |
+| 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | done, OK on 31 December 2026 |
+| 2b. Neutral wrists, taller walk, balance with both weights, G1 lifts a carton | done |
+| 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | done |
+| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | done |
+| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | done |
+| 6. Four corrections, both test runs, merge into `main` | OK for the merge on 31 December 2026 |
+
+## Plan
+
+**Models.** `tools/robots.config.mjs` gets the kind `humanoid`. The converter writes, besides links, joints and shapes: mass and centre of mass of every link, a palm frame for each hand, a sole frame with its outline for each foot, and which joints form the legs, arms, waist, neck and fingers. The base floats, so a pose is a place of the pelvis plus the joint angles. `tools/reference_fk.py` checks links, palms, soles and the common centre of mass in 24 poses.
+
+**Loading.** Model data, planner and drawing of the humanoids live in files of their own (`src/humanoid`, `src/robots/humanoids.ts`) that are fetched only when a humanoid is used. The first page load stays as it is.
+
+**Movement.** A plan is short: footsteps, a few body postures and the path of the box, each with a time. `poseAt(plan, seconds)` works out the whole body from it at any moment.
+
+1. Footsteps follow a route. A foot on the floor has one fixed pose, and leg IK puts it exactly there.
+2. The body goes from foot to foot along a smooth curve, with its weight over the foot that carries.
+3. Arms swing against the legs when empty. With a box, both palms are tied to it by arm IK.
+4. All transitions are smooth in position, speed and acceleration.
+
+**Checks**, made on the movement that will play, as strictly as for the arms: joint limits and speeds, collisions with objects, fence, stand, arm, MiR250, floor and itself, the carried box included. While it stands and lifts, the common centre of mass of robot and box has to stay above the area of the feet.
+
+**Not simulated:** balance while walking, motors and control.
+
+**Room for later.** 5B needs the duration of each walk and lift and the battery values: both are in the plan and in the catalog. 5C and 5D touch nothing here.
+
+## Decisions and findings
+
+- The pinned Menagerie commit stays `0b8773ab17a2472e819ac366cd9f73d4df352435`. MuJoCo 4.2.0, as in the old fixtures.
+- Masses in the models: Apollo 80.9 kg, G1 34.4 kg. The centre of mass uses these. Apptronik gives 160 lb (72.6 kg) for the robot, so the spec card and the model differ, and the app says so.
+- File sizes: Apollo 0.95 MB (222,000 of 1.55 million triangles), G1 0.55 MB (157,000 of 624,000). Two things made this possible without visible loss. Triangles that nobody can see from outside a link are left out, and the browser works out the surface directions while loading, which saves two thirds of a file. Side by side with a 4.3 MB version, Apollo looks the same.
+- Checked against MuJoCo in 24 poses: links, palms and soles within 0.001 mm and 0.000001 rad, the common centre of mass within 0.001 mm, the boxes around the meshes within 0.91 mm (Apollo) and 0.09 mm (G1). The arms have the same tolerances.
+- Self collisions against the exact meshes, 300 poses: 56 of 57 found for Apollo, 175 of 177 for the G1, early warnings at most 2 mm away. Links one or two joints apart sit inside the same shoulder, hip or wrist and are not checked against each other. In Apollo's source model the parts inside the hip pass through each other in many poses within the joint limits.
+- "UNITREE" on the chest and the back of the G1 is a mesh of its own and is left out. Apollo's source has no lettering.
+- The G1 cannot press its palm flat against a box, because the thumb sits in the middle of it. It holds a box with the thumb and two fingers of each hand. The palm frame lies on that plane.
+- The environment does not let me open apptronik.com, unitree.com and support.unitree.com. The values so far come from a web search limited to these sites, which quotes the pages. They still have to be read on the pages themselves.
+
+## Step 2: what is there
+
+Open `/?humanoids`. Apollo walks 3 m, turns, lifts a carton of 8 kg from a table, carries it 2.2 m and puts it on a pallet, in 34.9 s. The G1 stands beside it. "Centre of mass" shows the area of the feet and the point above it.
+
+| File | What it does |
+| --- | --- |
+| `src/humanoid/limb.ts` | Leg and arm IK. The answer depends only on the target, so a moment of a plan always gives the same pose |
+| `src/humanoid/gait.ts` | Footsteps along a way, the path of a foot, the curve of the body over the feet |
+| `src/humanoid/plan.ts` | The short plan and `poseAt(plan, seconds)` |
+| `src/humanoid/stance.ts`, `task.ts` | Ways to stand, hold and carry, putting them in a row, and the check of the whole plan |
+| `src/humanoid/check.ts`, `touch.ts` | Collisions, balance, joint limits of one moment |
+| `src/humanoid/slice.ts`, `slice.json` | The fixed layout and its plan (10 kB). `npm run humanoid:plan` writes it again |
+| `src/ui/HumanoidSlice.tsx`, `src/humanoid.css` | The page. It goes away in step 3 |
+
+Measured by `tests/humanoid-play.test.ts`, which plays the plan in steps of 5 ms apart from the planner:
+
+| What | Result | Limit |
+| --- | --- | --- |
+| A foot on the floor slides | 0.38 mm | 1 mm |
+| A foot sinks into the floor | 0.00 mm | 0.2 mm |
+| Joint closest to its limit | 0.027 rad away | 0 |
+| Fastest joint | 5.5 rad/s | 7 rad/s, our assumption |
+| Centre of mass of robot and box, distance to the edge of the feet area while it stands and lifts | 54 mm inside | 10 mm |
+| Collisions in 4434 poses | none | none |
+| Palms slip on the box | 0.00 mm | 0.01 mm |
+| Box from its goal | 0.00 mm | 0.5 mm |
+| Walking speed over two steps | 0.63 m/s | 0.7 m/s |
+
+First page load without a humanoid: 1.5 kB more than `main`, of 2657 kB.
+
+## Learned on the way, for step 3
+
+- Apollo's wrist turns sideways by only 40 degrees. With level boxes and fingers that point ahead, most lifts end at that limit. What works: fingers 35 to 60 degrees down, palms high on the box, the box leaning up to 20 degrees towards the chest while it is carried.
+- A pallet on the floor is close to the lowest place Apollo reaches with both palms. It bends its knees and leans far forward for it.
+- The box follows the chest while the body bends, and goes straight up or down in the last 7 cm.
+- Planning this job takes about 4 s on one core. Most of it is the final check in steps of 10 ms. It has to run in the worker.
+- The way on the floor is given by hand here. Step 3 needs the free-way search, a payload and width check before the search, and reasons in words.
+- The G1 stands and walks in the tests, but has not lifted anything yet.
+
+## Open questions
+
+- Unitree's page for the Dex3-1 hand of the G1 gives a load of 500 g in a test with a 5 cm cylinder. The limit of 3 kg for a box between both hands comes from the arm. To be said in the app.
+- Official values still have to be read on the pages of the makers (see above).
+
+## After the OK: what changed in the brief
+
+- Official values, read by Charilaos on the pages of the makers. Apollo ([Apptronik, 23 August 2023](https://apptronik.com/news-collection/apptronik-unveils-apollo)): 5 ft 8 in, 160 lb, lifts 55 lb, 4 h per battery, swappable. G1 EDU ([Unitree](https://www.unitree.com/g1)): 1320 x 450 x 200 mm standing, about 35 kg with battery, arm load about 3 kg (varies greatly with the posture of the arm), about 2 h, 9000 mAh, quick release. No walking speed for either: 0.7 m/s stays a labelled assumption.
+- Balance is checked with the weight of the model and with the official weight (all link masses scaled), and the worse result counts. Tested up to 25 kg.
+- The app and the README say: grip force and friction are not calculated, and 3 kg for a box is our limit from the arm value, because Unitree tested the Dex3-1 hand with 500 g on a 5 cm cylinder.
+- One job: progress, cancel, reuse for several boxes. Report planning time for 1 and 6 boxes.
+- `/?humanoids` goes away when "Teach a task" works.
+- No pull request, no merge into `main`.
+
+## Step 2b, small fixes
+
+- **Wrists.** Solved so that the palm faces the thigh and the fingers point down. The wrist works against the swing of the arm, so it stays like that while walking (at most 11 degrees off). The thumb of Apollo still points ahead, because the fingers of the model are fixed.
+- **Taller walk.** Pelvis of Apollo 4 cm higher (1.075 m), G1 2.5 cm (0.755 m). To reach that without straight knees the pelvis comes down 5 cm when the feet are far apart, as with a person. Knees bend at least 31 and 26 degrees. One centimetre more and a knee gets straight and jumps.
+- **Balance with two weights.** Model (80.9 kg) and official (72.6 kg), the worse one counts. With 25 kg the pelvis goes back when it lifts, and the stance is the middle between with and without the box.
+- **The box follows the arms** between two good poses while it is lifted, not the other way around. That keeps joints away from their limits and works with 25 kg too. Elbows stay down.
+
+| Played in 5 ms steps, apart from the planner | Apollo 8 kg | Apollo 25 kg | G1 3 kg |
+| --- | --- | --- | --- |
+| Foot slide | 0.38 mm | 0.38 mm | 0.43 mm |
+| Into the floor | 0 | 0 | 0 |
+| Room to the nearest joint limit | 2.6 deg | 1.4 deg | outer finger joints straight, as in the pose of the maker |
+| Fastest joint | 4.3 rad/s | 5.1 rad/s | 6.4 rad/s |
+| Poses checked for collisions, found | 4471, none | 4492, none | 3609, none |
+| Centre of mass inside the feet | 60 mm | 25 mm | 68 mm |
+| Box off its place | 0.00 mm | 0.00 mm | 0.00 mm |
+
+The G1 takes boxes up to 3 kg from tables of 40 to 75 cm and puts them on tables and pallets (10 of 12 jobs tried). Not yet: a table of 90 cm, and a carton of 40 x 30 x 25 cm. The general planner of step 3 has to do them or say why not.
+
+## Step 3, general planner
+
+- **A humanoid is an item of the cell** (`apollo-1` or `g1-1`), one per cell, like the MiR250. Undo, saving, JSON and links work with it as with everything else. A move says who does it with `by: 'humanoid'`. Without that it is the arm, so old cells and stored plans are the same as before.
+- **One job** (`src/humanoid/task.ts`): weight and size first, then every side of the box and of its destination with room to stand and a free way (`way.ts`), then ways to hold and to stand, then the whole plan in steps of 10 ms. The box may be turned by half a turn at the destination.
+- **Several jobs** (`src/humanoid/crew.ts`): in the order of the list. Arm and humanoid work at the same time unless one needs what the other has not finished. They are looked at together moment by moment, 3 cm apart at least, with what they hold and every box where it is then. The later one waits. The arm can go home, and the humanoid can go back to where it began, when they are in each other's way.
+- **MiR250 that drives:** it keeps its plan, and the humanoid works around it. The humanoid can load it only while it has no path. The app says so.
+- **Lookout** (`lookout.ts`): remembers distances, so that a pair is measured again only when both together can have moved that far. Compared with the plain check at 11,544 moments: no difference.
+- **Refusals** with a reason: too heavy, wrong size, too high, too low, too far from the edge, no room to stand, no way, taken, covered, in each other's way. Fixes are planned to the end: other humanoid, let the arm do it, height of the table, spot closer to the edge, move what is in the way, a pallet under a box on the floor, another order.
+- **Own worker** (`humanoid.worker.ts`, 438 kB). The model data and the planner are not part of the first page or of the worker for the arm.
+- **Planning time** in node on one core: 1 box 3 to 4 s, 6 boxes onto one pallet 13 s. The first box of a kind costs most, the next ones start with what worked. Progress bar and "Stop planning".
+- `/?humanoids` is gone.
+
+Known limits: a box has to be at most about 40 cm from an edge, less when it is big, and at least 100 mm above the floor.
+
+## Step 4, everywhere else in the app
+
+- **Gallery:** two cards with a picture, the official figures with their links, and what they do not say. The 3D model is loaded only when the humanoid is in the cell.
+- **Panel of the humanoid:** the same card, the walking speed as a labelled assumption (0.3 to 0.7 m/s), "Teach it a task", and a button for the other humanoid.
+- **2D plan:** footprint, shoulders, head and which way it looks; the line it walks, and the footsteps of one box. While it plays, the feet that are down now stand out.
+- **Timeline:** a row for the humanoid under the arm and the MiR250, with its waiting time.
+- **Undo, saving, JSON, link:** work as for every other item. Walking speed, humanoids and "done by" are checked as strictly as the rest: out of range is refused with a message, a second humanoid and moves that nobody can do are left out and counted.
+- **PDF:** the humanoid, its heaviest box against its own limit, footsteps in the layout, waiting times, and its assumptions.
+- **Compare robots** compares arms only. What the humanoid does counts as done.
+- Three numbers in `tests/cell.test.ts` changed, because the test adds one of every kind of item and there is one more now.
+
+## Step 5, example, README and checks
+
+- **Example "Humanoid carries cartons":** Apollo takes four cartons of 8 kg from a table to a pallet, 153.2 s, while a UR10e moves three steel parts behind a fence. Stored plan 78 kB (12 kB sent). The stored plans of the other examples are byte for byte the same as before. One of the tests plays the very file that visitors get.
+- **Planning time** in the browser, on this computer without a graphics card: 1 box 2.3 s, 6 boxes onto one pallet 10.6 s.
+- **First page:** 2658.1 kB against 2657.2 kB on `main`. Nothing of a humanoid is loaded before it is asked for. The picture of the new example comes when its card is in view. Credits, the performance window and the production panel are loaded when they are opened, which makes up for the new code.
+- **Performance test of 15 s** (`Settings`, `Test performance`), low quality, on this computer, which draws without a graphics card:
+
+  | Picture | Full line (heaviest before) | Humanoid carries cartons |
+  | --- | --- | --- |
+  | 1280 x 720 | 3.4 FPS on average, 2.3 lowest | 2.7 on average, 2.3 lowest |
+  | 640 x 42, so that only the shapes count | 43.8 FPS, 38.3 lowest | 12.3 FPS, 10.1 lowest |
+
+  The new example has more to draw: 295,000 triangles, 222,000 of them Apollo. What that means on a real graphics card has to be measured there. The test in the settings plays the humanoid example when the open cell has a humanoid.
+- **Keyboard:** a whole task from an empty cell to playing, without a mouse. **Phone:** refusal, task, adding, panel, gallery and timeline at 390 x 844, nothing outside the screen.
+
+Not checked: real phones, Safari and Firefox, and a computer with a graphics card.
+
+## Step 6, corrections before the merge
+
+**1. The same answer on every computer.** The planner and the search for fixes stopped by the clock, so a fast computer looked further than a slow one. Now they count work (`src/humanoid/work.ts`): 30,000 looks at the body for one box, 30,000 for all fixes together. The hardest of 48 random cells that can be planned takes 22,000. With the clock 35 of the 48 were planned, now 37, and none was lost.
+- Two more things made answers differ, and both are gone where a humanoid is in the cell. Between two equally good ways the last digit of a sine chose, in which browsers differ, for the arm too: a wrist turned to the other side made one task 0.7 s longer. And what was planned before could cost nothing from the limit.
+- Cells without a humanoid keep the arm planner exactly as it was. The stored plans of the other examples are the same byte for byte.
+- `tests/humanoid-same.test.ts` fails when anything that a planning worker loads reads a clock or a random number, plans with clocks taken away, asks again after other tasks, and cuts the search short. `tests/humanoid-digits.test.ts` plans with other last digits. The time limits of the tests are long now, and two tests of speed count the work of the processor instead of the time.
+
+**2. The right reason, sooner.** Weight and size first, then the height of the box, then the height of its destination, then everything else. A box on the floor is refused in about 1 s (it was 15 s, followed by 30 s without a fix), and gets a fix: on a table that is there, or on a pallet. The limit of 100 mm is ours and labelled in the app and in the README: from the floor the planner does find a way for some sizes, but only right at an edge. An end is only blamed when it works from no side.
+
+**3. The G1 carries at its chest.** Above the table the box is at the shoulders. It comes down as soon as it is clear of the table (after about 1 s) and goes up again only in front of a high destination. Elbows down: a carry that lifts them counts as worse. With the fingers down, as for a pallet, `wrist_pitch` reaches its limit of 93 degrees, so there the underside is at 0.69 m and between tables at 0.77 m.
+
+**4. 2D plan.** Footsteps only for the box that is being carried, or that is selected in the plan or opened in the list. For the others the thin line. The PDF shows footsteps only when there is one box.

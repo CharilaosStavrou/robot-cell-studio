@@ -13,7 +13,7 @@ import { ROBOT, loadCorners, obstacles, poseHits } from './check.ts'
 import { bumpOn, motionsBetween, poseAt } from './drive.ts'
 import type { Motion, Tight } from './drive.ts'
 import { isMarker, markersOf } from './dock.ts'
-import { itemName } from './items.ts'
+import { humanoidOf, itemName } from './items.ts'
 import type { Item } from './items.ts'
 import { itemsAfter, validMoves } from './job.ts'
 import type { StepKind } from './job.ts'
@@ -115,6 +115,7 @@ function shift(task: PlanInput, progress?: (done: number) => void): Plan {
   const moves = validMoves(input.moves, input.items)
   const links = linkMoves(input.items, moves, input.route!)
   const planner = new Planner(robot, place)
+  planner.steady = humanoidOf(input.items) !== undefined
   const name = (i: number) => itemName(input.items.find((o) => o.id === moves[i].part)!)
 
   // What can be said without planning any movement comes first, so that it is said at once.

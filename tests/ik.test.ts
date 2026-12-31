@@ -104,14 +104,16 @@ describe.each(robotIds)('%s inverse kinematics', (id) => {
   })
 })
 
+/** Milliseconds that the processor has worked for this test. Other programs do not count. */
+const worked = () => (process.cpuUsage().user + process.cpuUsage().system) / 1000
 it('solves fast enough to run on every mouse move', () => {
   for (const id of robotIds) {
     const model = models[id]
     const start = toolPose(model, model.ready)
-    const t = performance.now()
+    const t = worked()
     for (let i = 0; i < 50; i++) {
       solveTarget(model, model.ready, { pos: [start.pos[0], start.pos[1] + i * 0.002, start.pos[2]], quat: start.quat })
     }
-    expect((performance.now() - t) / 50).toBeLessThan(8)
+    expect((worked() - t) / 50).toBeLessThan(8)
   }
 })

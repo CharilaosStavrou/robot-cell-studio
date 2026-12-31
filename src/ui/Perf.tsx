@@ -5,7 +5,7 @@ import type { PerfResult } from '../state/perf.ts'
 
 /** Lies over the page during the test, so that nothing gets changed, and shows the result after it. */
 export function Perf() {
-  const { phase, left, why, result } = usePerf()
+  const { title, phase, left, why, result } = usePerf()
   const progress = useLine((s) => s.progress)
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -28,7 +28,7 @@ export function Perf() {
       {busy ? (
         <>
           <div>
-            <strong>{phase === 'prepare' ? 'Preparing the full line example' : phase === 'warm' ? 'Starting' : `Measuring: ${left} s left`}</strong>
+            <strong>{phase === 'prepare' ? `Preparing "${title}"` : phase === 'warm' ? 'Starting' : `Measuring: ${left} s left`}</strong>
             <p>Your own cell comes back afterwards.</p>
             <div className="progress">
               <span style={{ transform: `scaleX(${share})` }} />
@@ -93,7 +93,7 @@ function Result({ result }: { result: PerfResult }) {
         <dd>{result.pixels} pixels</dd>
       </dl>
       <p className="note-small">
-        The full line example played for {SECONDS} seconds. The lowest value is the slowest second. A screen with 60 Hz never shows more than 60 FPS.
+        "{result.title}" played for {SECONDS} seconds. The lowest value is the slowest second. A screen with 60 Hz never shows more than 60 FPS.
       </p>
       {copied === 'no' && <textarea ref={text} readOnly rows={7} aria-label="Result as text" value={perfText(result)} />}
       <div className="perf-buttons">

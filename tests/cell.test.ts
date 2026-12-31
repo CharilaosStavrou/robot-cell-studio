@@ -134,7 +134,7 @@ describe('overlap warnings', () => {
 
   it('never adds or duplicates something into something else', () => {
     buildFullCell()
-    expect(cell().items).toHaveLength(10)
+    expect(cell().items).toHaveLength(11)
     const before = overlaps(cell().items, cell().place)
     // Only the panel that was turned by hand and the table that was made bigger may collide.
     for (const pair of before) expect(pair.some((id) => id === 'fence-1' || id === 'table-1')).toBe(true)
@@ -201,7 +201,7 @@ describe('a full cell', () => {
     const end = writeCell(currentCell())
     const count = cell().past.length
     expect(count).toBe(steps.length - 1)
-    expect(count).toBe(13)
+    expect(count).toBe(14)
     const seen: string[] = []
     for (let i = 0; i < count; i++) {
       seen.push(writeCell(currentCell()))
@@ -273,7 +273,7 @@ describe('a full cell', () => {
     expect(saveCell(full)).toBe(true)
     expect(saveCell({ ...full, name: 'Empty', items: [] })).toBe(true)
     expect(saveCell({ ...full, items: full.items.slice(1) })).toBe(true)
-    expect(savedCells().map((s) => [s.name, s.cell.items.length])).toEqual([['Full', 9], ['Empty', 0]])
+    expect(savedCells().map((s) => [s.name, s.cell.items.length])).toEqual([['Full', 10], ['Empty', 0]])
     forgetCell('Full')
     expect(savedCells().map((s) => s.name)).toEqual(['Empty'])
   })

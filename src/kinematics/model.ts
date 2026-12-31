@@ -56,3 +56,34 @@ export interface GripperModel extends PartModel {
   /** Angle of each joint as a multiple of the driver angle. */
   follow: number[]
 }
+
+/** A link with its mass and centre of mass, both from the source model. */
+export interface BodyLink extends LinkSpec {
+  mass: number
+  com: Vec3
+}
+/** The plane a foot stands on: Z up, X ahead. */
+export interface Sole extends ToolFrame {
+  /** Corners of the area that rests on the floor, counter-clockwise. */
+  outline: [number, number][]
+}
+/** Left first, then right. */
+export type Pair<T> = [T, T]
+
+/** A robot with two legs and two arms. Nothing holds its pelvis (link 0), so a pose says where that is too. */
+export interface HumanoidModel extends PartModel {
+  links: BodyLink[]
+  /** Joint indices from the body outward. */
+  groups: { waist: number[]; neck: number[]; legs: Pair<number[]>; arms: Pair<number[]>; fingers: Pair<number[]> }
+  /** The link that carries both arms. */
+  torso: number
+  /** Standing pose of the source model. */
+  ready: number[]
+  /** Finger angles while it holds a box, for a robot that has finger joints. */
+  hold?: Pair<number[]>
+  /** The plane each hand rests on when it lies against a box: Z into the box, X along the fingers. */
+  palms: Pair<ToolFrame>
+  soles: Pair<Sole>
+  /** Links that can hit each other. With a third entry, only these pairs of their pieces are checked. */
+  selfPairs: ([number, number] | [number, number, [number, number][]])[]
+}

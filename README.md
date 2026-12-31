@@ -28,24 +28,31 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
   | ABB IRB 1200-5/0.9 | 5 kg | 901 mm | 54 kg |
 
   The app links the manufacturer document next to each set of values.
+- Two humanoids, one per cell, that walk to a box, lift it with both hands, carry it and put it down:
+
+  | Humanoid | Lifts | Weight | Height | Battery |
+  | --- | --- | --- | --- | --- |
+  | [Apptronik Apollo](https://apptronik.com/news-collection/apptronik-unveils-apollo), the first one of August 2023 | 25 kg (55 lb) | 72.6 kg (160 lb) | 173 cm (5 ft 8 in) | 4 h, can be swapped |
+  | [Unitree G1 EDU](https://www.unitree.com/g1) | about 3 kg per arm. The app takes 3 kg for both hands together | about 35 kg | 132 cm | about 2 h |
 - Drag the tool with a mouse or finger and the arm follows. Joint sliders show the limits.
-- Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine and a MiR250 into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
+- Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine, a MiR250 and a humanoid into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
 - Every box has a weight, with three ready-made parts. A bar shows the load of gripper and part against the rated payload, and a part that cannot be picked says why.
 - "Which robot fits?" checks every arm for one part and one destination, ranks them with reasons, and swaps the arm in with one click.
 - "Teach a task": click a part, then its destination. The app plans the whole movement, checks it for collisions and plays it on a timeline with an estimated cycle time. A grid fills a pallet with many parts.
+- Choose who does a part, the arm or the humanoid. Both work in one cell at the same time, and one waits when they would come too close.
 - When a task is impossible, the app says why and offers a fix that it has already planned to the end: another arm, a table that moves closer, a free spot, another order.
 - Draw a path for the MiR250 by clicking on the floor, in 3D or 2D. Its points can be moved, added and deleted. At a point it can load, unload or wait, and each arm task can be linked to such a station.
-- One timeline plays both robots together, with a row for each and the seconds each one waits. When the path is blocked, the app names what is in the way and offers a free route if it finds one.
+- One timeline plays all robots together, with a row for each and the seconds each one waits. When the path is blocked, the app names what is in the way and offers a free route if it finds one.
 - "Production": parts arrive on a conveyor or on the MiR250, the arm moves them, a CNC machine with an automatic door works on them, and they leave on a conveyor, a pallet or the MiR250. The app runs a whole shift in a moment and shows parts per hour, cycle time, how long each one works, waits and is blocked, and the bottleneck in one sentence.
 - "What if?": change the machine time, the conveyor interval or the arm speed, and see before and after side by side.
 - "Compare robots": the same task with two arms, side by side and in step, with cycle time, parts per hour, payload margin and reach margin.
-- A guided tour of 30 seconds and seven examples that open at once, because their movements are planned in advance.
+- A guided tour of 30 seconds and eight examples that open at once, because their movements are planned in advance.
 - Share a cell as a link that holds the whole cell, as a JSON file, or as a one-page PDF with picture, layout, results and assumptions.
 - A light and a dark studio, ready-made views, and a slow orbit without controls for a screen recording.
-- One button flies between 3D and a 2D plan with dimensions and reach circles.
+- One button flies between 3D and a 2D plan with dimensions, reach circles, the way of the humanoid and its footsteps for one box.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
 - The cell is kept in the browser. Save several by name, or export and import them as JSON.
-- Graphics quality low, medium, high or automatic, an optional frame rate counter, and a performance test of 15 seconds with a result to copy, all in the settings.
+- Graphics quality low, medium, high or automatic, an optional frame rate counter, and a performance test of 15 seconds with a result to copy, all in the settings. It plays the full line, or the example with the humanoid when your cell has one.
 
 ![The same task with a UR5e and an IRB 1200, side by side and in step](docs/compare-robots.gif)
 
@@ -73,7 +80,7 @@ It is a static page: React, TypeScript, three.js with react-three-fiber, Zustand
 
 ## Where the robots come from
 
-The UR5e, UR10e, iiwa 14, CRX-5iA, Panda and 2F-85 come from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), the IRB 1200 from [ros-industrial/abb](https://github.com/ros-industrial/abb) and the MiR250 from [DFKI-NI/mir_robot](https://github.com/DFKI-NI/mir_robot), each at a pinned commit. The license texts are in [`public/licenses`](public/licenses) and on the Credits page of the app.
+The UR5e, UR10e, iiwa 14, CRX-5iA, Panda, 2F-85, Apollo and G1 come from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), the IRB 1200 from [ros-industrial/abb](https://github.com/ros-industrial/abb) and the MiR250 from [DFKI-NI/mir_robot](https://github.com/DFKI-NI/mir_robot), each at a pinned commit. The license texts are in [`public/licenses`](public/licenses) and on the Credits page of the app.
 
 An offline script turns each MJCF or URDF model into one compressed GLB and one JSON file with links, joints, axes, limits, the tool frame and simplified shapes:
 
@@ -84,6 +91,8 @@ npm run robots:convert
 
 What the script changes: it removes triangles while staying within 0.15 mm, adds surface finish values, and removes brand lettering: raised letters are removed (half a millimetre high on the CRX, up to 8 mm on the IRB 1200), engraved ones on the UR joint caps are filled (at most 0.5 mm deep), flush ones take the colour of the part around them. Nothing else about the shape changes.
 
+The humanoids have 1.5 million triangles and more, most of them inside. For them the script leaves out what cannot be seen from outside and stays within 1.4 mm (Apollo) and 0.2 mm (G1). The files are 947 kB and 560 kB and are loaded only when a cell has that humanoid.
+
 ## How it was checked against MuJoCo
 
 `tools/reference_fk.py` loads the untouched models in MuJoCo and writes 24 poses per robot: zero, start pose, all joints at their lower limits, all at their upper limits, and 20 random ones. The tests compare them with the converted files:
@@ -93,6 +102,8 @@ What the script changes: it removes triangles while staying within 0.15 mm, adds
 | Position of every link and the tool, 24 poses | 0.001 mm |
 | Rotation of every link and the tool, 24 poses | 0.000001 rad |
 | Bounding box of every link mesh in the GLB, 6 poses | 1 mm (9 mm on the IRB 1200 forearm, where the logo was) |
+
+For the humanoids the same test covers every link, both palms and soles, and the centre of mass. The largest difference is below 0.001 mm.
 
 The planner is checked a second time by separate tests that play its results in small steps and look at joint limits, speeds, collisions and the final position of every part. The production figures are compared with sums that can be done by hand.
 
@@ -170,6 +181,46 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 
 `tests/mobile.test.ts` plays plans in small time steps and checks the speeds, the collisions and that nobody touches the parts while the robot drives, separately from the planner.
 
+## How a humanoid carries a box
+
+![Apollo carries a carton to a pallet while a UR10e works behind a fence](public/examples/humanoid.webp)
+
+`src/humanoid/task.ts` plans one box, and `src/humanoid/crew.ts` puts the work of humanoid, arm and MiR250 together.
+
+1. **First what is quick to say:** the weight against the official limit, the size against what the hands can hold, and the heights: first where the box is, then where it goes.
+2. **Where to stand.** Every side of the box and of its destination with room to stand is tried, with a free way over the floor in between. The box may be turned by half a turn at the end. The way is a lane as wide as the shoulders, with a circle for the robot and its box wherever it turns.
+3. **How to lift.** It bends hips, waist and knees, presses the palms on two sides, lifts, and carries the box in front of the body. The fingers of the G1 close on the box. Those of Apollo do not move, because the joints in its source model are fixed. To get over a high table the G1 lifts the box to its shoulders. As soon as the box is clear of the table, it comes down to the chest, and it goes up again only in front of a high destination. On the way to a pallet the fingers point down, and the wrist reaches its limit (±93°). So the box is carried about 8 cm lower there than between two tables.
+4. **Footsteps.** Each foot has one fixed place while it is on the floor. The angles of legs and arms are solved from where feet and palms have to be.
+5. **The check.** The whole plan is looked at in steps of 10 ms: joint limits, jumps in position or speed, collisions of body and box with everything in the cell and with itself (10 mm of room, the hands may touch the box and come close to its table), and the common centre of mass of robot and box above the area of the feet while it stands and lifts. What fails is not played, and the app says what it was.
+6. **Working together.** Arm and humanoid are then looked at moment by moment, with what they hold, and stay 30 mm apart. The later one in the list waits. The arm can go home and the humanoid can step aside.
+
+**Balance while walking, motors and control are not simulated. Grip force and friction are not calculated.** So a plan here shows that there is room, that the arms and legs reach, and that it does not tip over while it lifts. It does not show that a real humanoid would manage it.
+
+| Value | Where it comes from |
+| --- | --- |
+| Weight that it lifts | The pages of [Apptronik](https://apptronik.com/news-collection/apptronik-unveils-apollo) and [Unitree](https://www.unitree.com/g1). Unitree gives about 3 kg for the arm and says that it varies greatly with the posture |
+| 3 kg for a box in both hands of the G1 | Our limit, from the value of the arm and not doubled. Unitree tested the [Dex3-1 hand](https://support.unitree.com/home/en/dex3-1_hand/about_dex3-1) with 500 g on a 5 cm cylinder |
+| Walking speed 0.7 m/s, can be set lower | Assumption. Neither page gives a speed, so the app does not offer a faster one |
+| Weight of the body for the balance | The model of Apollo weighs 80.9 kg, the maker says 72.6 kg. Both are checked and the worse result counts. The same for the G1 |
+| Joint speed: at most 7 rad/s | Assumption. The models give none |
+| Time to bend, grip, lift and let go | Assumption |
+| Lowest place it takes a box from: 100 mm above the floor | Our limit, found by trying with this planner. From the floor only some sizes work, and only right at an edge |
+| Sizes the hands can hold: Apollo 120 to 700 mm wide and high, G1 60 to 700 mm wide and 50 to 600 mm high | Found by trying boxes from table to table with this planner |
+
+`tests/humanoid-play.test.ts` and `tests/humanoid-crew.test.ts` play plans in small steps and measure them again, separately from the planner:
+
+| Measured | Apollo 8 kg | Apollo 25 kg | G1 3 kg |
+| --- | --- | --- | --- |
+| Most that a foot on the floor slides | 0.38 mm | 0.38 mm | 0.43 mm |
+| Centre of mass inside the area of the feet, at least | 66 mm | 34 mm | 67 mm |
+| Joint speed at most | 4.3 rad/s | 4.3 rad/s | 6.5 rad/s |
+| Collisions found | none in 4631 poses | none in 4523 | none in 3578 |
+| Box from its place at the end | under 0.01 mm | under 0.01 mm | under 0.01 mm |
+
+Planning takes a few seconds for each box. It runs in a worker of its own and can be stopped. Boxes of the same size start with what worked before.
+
+The search ends after a number of looks at the body, never after a number of seconds. So the same cell gets the same plan, the same reason and the same fixes on every computer and phone, and only the wait differs. Where two ways are equally good, the choice does not hang on the last digit of a sine, in which browsers differ. `tests/humanoid-same.test.ts` and `tests/humanoid-digits.test.ts` check this.
+
 ## How production is worked out
 
 1. **Movements.** Every movement the line needs is planned once by the same planner as a taught task, with the same collision checks (`src/cell/acts.ts`). Movements repeat, so a pallet of 24 places needs 24 of them for the whole shift.
@@ -205,6 +256,8 @@ Every link is replaced by a few convex shapes with at most a few dozen corners, 
 
 Compared with the exact source meshes in 300 random poses per arm (python-fcl), the simplified shapes found 92 of 94 real self-collisions on the UR5e and UR10e and all 47 on the other four arms. They also gave 8 early warnings, with at most 15 mm of air left.
 
+For the humanoids, the simplified shapes found 56 of 57 real self-collisions of Apollo and 175 of 177 of the G1.
+
 ## Limits
 
 - This is not a safety assessment. The simplified shapes can miss a light touch. The ways of a task and of a posture change are checked. When you drag the tool, only the pose you see is.
@@ -215,7 +268,12 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 - Production leaves out breakdowns, breaks, tool changes, quality checks, rejected parts and people. Every part takes exactly the same time. A real line makes fewer parts.
 - Production has one arm, at most one machine and one MiR250. The arm holds one part at a time.
 - The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres, or some millimetres at a marker. Its scanners, people, traffic, tipping and sliding parts are not simulated.
-- The battery is worked out from the best values of the manufacturer ("up to"). Age, cold, slopes and many starts make it last shorter.
+- One humanoid per cell for now. Balance while walking, motors and control are not simulated. Grip force and friction are not calculated, so a box that slips or gives way is not noticed.
+- A humanoid carries one box at a time, with a palm on each of two sides. It does not take boxes from less than 100 mm above the floor, and it reaches at most about 40 cm over an edge, less with a big box. It turns on the spot at corners.
+- It can load the MiR250 only while that has no path. It takes no part in production and in "Compare robots".
+- "No free way" and "no way to hold it" mean that none of the ways it tried works. That does not prove that there is none.
+- The battery values of the humanoids are only shown. The app does not calculate with them.
+- The battery of the MiR250 is worked out from the best values of the manufacturer ("up to"). Age, cold, slopes and many starts make it last shorter.
 - The comparison puts the other arm on the same stand, in the same place. An arm that fails there could still manage in a cell made for it.
 - Reach margin is measured straight away from the base at the farthest place of the task, in steps of 10 mm.
 - One MiR250 per cell for now. Loading or unloading at a station without an arm task only takes time: the parts stay on the robot.
@@ -242,6 +300,8 @@ Compared with the exact source meshes in 300 random poses per arm (python-fcl), 
 | [ABB IRB 1200-5/0.9](https://github.com/ros-industrial/abb/tree/noetic-devel/abb_irb1200_support) | ROS-Industrial | [Apache 2.0](public/licenses/irb1200.txt) |
 | [Robotiq 2F-85](https://github.com/google-deepmind/mujoco_menagerie/tree/main/robotiq_2f85) | MuJoCo Menagerie, ROS-Industrial | [BSD 2-Clause](public/licenses/gripper2f85.txt) |
 | [MiR250](https://github.com/DFKI-NI/mir_robot/tree/noetic/mir_description) | DFKI | [BSD 3-Clause](public/licenses/mir250.txt) |
+| [Apptronik Apollo](https://github.com/google-deepmind/mujoco_menagerie/tree/main/apptronik_apollo) | MuJoCo Menagerie | [Apache 2.0](public/licenses/apollo.txt) |
+| [Unitree G1](https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_g1) | MuJoCo Menagerie, Unitree | [BSD 3-Clause](public/licenses/g1.txt) |
 | Lighting: [Studio Small 03](https://polyhaven.com/a/studio_small_03) by Greg Zaal | Poly Haven | CC0 |
 | Typeface: Instrument Sans | Fontsource | [SIL OFL 1.1](public/licenses/instrument-sans.txt) |
 

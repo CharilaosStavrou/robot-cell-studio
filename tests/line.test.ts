@@ -30,7 +30,7 @@ function shared(id: string) {
     s.kit = goodLine(s.input)
     s.run = simulate(timingOf(s.kit), s.input.line.hours * HOUR)
     s.result = outcomeOf(s.run)
-  }, 60000)
+  })
   return s
 }
 const sum = (o: object) => Object.values(o).reduce((a: number, b) => a + (b as number), 0)
@@ -62,12 +62,12 @@ describe('machine tending', () => {
     expect(seen.finished).toBeGreaterThan(0)
     expect(seen.doors).toBeGreaterThan(300)
     expect(seen.carried).toBeGreaterThan(100)
-  }, 60000)
+  })
   it('shows the same rules hours later, with a full conveyor', () => {
     const seen = auditLine(s.input, s.kit, s.run, 7 * HOUR, 7 * HOUR + 80)
     expect(seen.finished).toBeGreaterThan(0)
     expect(lineFrame(s.kit, s.run, s.input.line, 7 * HOUR).queue).toBeGreaterThan(5)
-  }, 60000)
+  })
   it('takes every part from the conveyor through the machine to the other conveyor, in the hands of the arm', () => {
     // Follow part 1 through all of its frames.
     const places: string[] = []
@@ -114,7 +114,7 @@ describe('machine tending', () => {
       const limit = catalog.ur10e.speeds.value.map((v) => (v * Math.PI) / 180)
       top.forEach((v, j) => expect(v).toBeLessThanOrEqual(limit[j] * pace * 1.01))
     }
-  }, 60000)
+  })
 })
 const runs = new Map<Kit, Run>()
 const simulateOnce = (kit: Kit) => {
@@ -139,7 +139,7 @@ describe('conveyor to pallet', () => {
   it('never collides while the first pallet fills up and is changed', () => {
     const seen = auditLine(s.input, s.kit, s.run, 0, 290, 0.08)
     expect(seen.carried).toBeGreaterThan(1000)
-  }, 90000)
+  })
   it('shows no pallet while it is being changed', () => {
     const { start, end } = s.run.changes[0]
     const pallet = (t: number) => lineFrame(s.kit, s.run, s.input.line, t).items.some((i) => i.id === 'pallet-1')
@@ -176,7 +176,7 @@ describe('full line with the mobile robot', () => {
       if (now.some((id) => !was.includes(id)) || was.some((id) => !now.includes(id))) expect(Boolean(mir)).not.toBe(Boolean(mirOf(before.items)))
       before = f
     }
-  }, 90000)
+  })
   it('moves the arm over the MiR250 only while that stands still', () => {
     const [station] = nodesOf(mirOf(s.input.items)!, s.input.route!).filter((n) => n.stop)
     for (let t = 0; t < 560; t += 0.2) {
@@ -216,7 +216,7 @@ describe('what does not work is said', () => {
     expect(r.why).toMatch(/In the pose where the arm waits/)
     const second = planLine({ ...input, joints: r.joints! })
     expect(second.ok).toBe(true)
-  }, 60000)
+  })
   it('sets up what stands in the cell by itself', () => {
     const { items, place, route } = inputOf('tending')
     expect(guessLine(items, place, route)).toMatchObject({ machine: 'cnc-1' })

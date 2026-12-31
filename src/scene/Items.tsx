@@ -6,16 +6,17 @@ import type { ReactNode } from 'react'
 import type { Group } from 'three'
 import { ROBOT, STAND_HEIGHT, STAND_RADIUS } from '../cell/check.ts'
 import { placedPart } from '../cell/fit.ts'
+import { isHumanoid } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { itemsAfter } from '../cell/job.ts'
-import { checkPart } from '../cell/load.ts'
+import { markOf } from '../cell/marks.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
 import { lineNow, useBlocker } from '../state/line.ts'
 import { isPlaying, shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { startDrag, startTurn } from './drag.ts'
-import { shapes } from './ItemShapes.tsx'
+import { Humanoid, shapes } from './ItemShapes.tsx'
 import { LineScene } from './LineScene.tsx'
 import { GUIDE_LAYER, colors } from './theme.ts'
 import { tint } from './tint.ts'
@@ -84,17 +85,25 @@ function Played() {
     if (!plan) return
     // Without a mobile robot, only the parts of the task ever move.
     const ids = plan.mir ? frame.items.flatMap((i) => (i.kind === 'box' || i.id === plan.mir!.id ? i.id : [])) : plan.loads.map((l) => l.id)
+    if (frame.walker) {
+      // Its body is placed in the cell, not on the spot where it began.
+      const group = groups.get(frame.walker.id)
+      moved.current.add(frame.walker.id)
+      group?.position.set(0, 0, 0)
+      group?.rotation.set(0, 0, 0)
+    }
     for (const id of ids) {
       const group = groups.get(id)
       const item = frame.items.find((i) => i.id === id)
       if (!group || !item) continue
       moved.current.add(id)
-      if (frame.held?.id !== id) {
+      const held = frame.held?.id === id ? frame.held : frame.carried?.id === id ? frame.carried : null
+      if (!held) {
         rest(group, item)
         continue
       }
       // From the cell, where Z is up, to the scene, where Y is up.
-      const { pos, quat } = frame.held
+      const { pos, quat } = held
       group.position.set(pos[0], pos[2], -pos[1])
       group.quaternion.set(quat[0], quat[2], -quat[1], quat[3])
     }
@@ -163,6 +172,8 @@ export function Grab({ id, children }: { id: string; children: ReactNode }) {
   )
 }
 
+const walkingNow = () => shownFrame()?.walker?.moment
+
 const Solid = memo(function Solid({ item, bad }: { item: Item; bad: boolean }) {
   const ref = useRef<Group>(null)
   const invalidate = useThree((s) => s.invalidate)
@@ -181,23 +192,25 @@ const Solid = memo(function Solid({ item, bad }: { item: Item; bad: boolean }) {
   return (
     <group ref={ref} position={[item.x, item.z, -item.y]} rotation={[0, toRad(item.turn), 0]}>
       <Grab id={item.id}>
-        <Shape size={item.size} make={item.make} />
+        {isHumanoid(item.kind) ? <Humanoid id={item.kind} size={item.size} pose={walkingNow} /> : <Shape size={item.size} make={item.make} />}
       </Grab>
     </group>
   )
 })
 
-/** A label over every part the arm cannot pick, with the reason. */
+/** A label over every part that cannot be picked by whoever has to, with the reason. */
 function Marks() {
+  const doer = useCell((s) => s.doer)
+  const moves = useCell((s) => s.job.moves)
   const robot = useStudio((s) => s.robotId)
   const gripper = useStudio((s) => s.gripper)
   const items = useCell((s) => s.items)
   const flat = useCell((s) => s.view === '2d')
   const main = useCell((s) => (s.fitOpen ? s.task?.part : s.selected))
-  if (flat || !gripper) return null
+  if (flat) return null
   const marked = items.flatMap((item) => {
-    const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
-    return first ? [{ item, text: first.short }] : []
+    const text = markOf(item, items, moves, doer, robot, gripper)
+    return text ? [{ item, text }] : []
   })
   return marked.map(({ item, text }) => (
     <Html key={item.id} position={[item.x, item.z + item.size[2] + 0.05, -item.y]} center zIndexRange={[1, 0]} pointerEvents="none">

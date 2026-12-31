@@ -13,13 +13,11 @@ import { usePlay, watchPlay } from './state/play.ts'
 import { watchSwing } from './state/swing.ts'
 import { Cells, openFile } from './ui/Cells.tsx'
 import { ControlPanel } from './ui/ControlPanel.tsx'
-import { Credits } from './ui/Credits.tsx'
 import { Dock } from './ui/Dock.tsx'
 import { Header, lookFrom } from './ui/Header.tsx'
 import { LineTimeline } from './ui/LineTimeline.tsx'
 import { Orbit, startOrbit } from './ui/Orbit.tsx'
 import { Palette } from './ui/Palette.tsx'
-import { Perf } from './ui/Perf.tsx'
 import { Plan } from './ui/Plan.tsx'
 import { Shared, offerShared } from './ui/Shared.tsx'
 import { SpecCard } from './ui/SpecCard.tsx'
@@ -35,6 +33,8 @@ const Compare = lazy(() => import('./ui/Compare.tsx'))
 const Share = lazy(() => import('./ui/Share.tsx'))
 const Tour = lazy(() => import('./ui/Tour.tsx').then((m) => ({ default: m.Tour })))
 const Gallery = lazy(() => import('./ui/Gallery.tsx'))
+const Credits = lazy(() => import('./ui/Credits.tsx').then((m) => ({ default: m.Credits })))
+const Perf = lazy(() => import('./ui/Perf.tsx').then((m) => ({ default: m.Perf })))
 const FpsBadge = lazy(() => import('./ui/FpsBadge.tsx'))
 const Thumb = import.meta.env.DEV ? lazy(() => import('./ui/Thumb.tsx')) : null
 const thumb = new URLSearchParams(location.search).get('thumb')
@@ -150,9 +150,7 @@ function Main() {
         </Suspense>
       )}
       {dialog === 'start' && <Start />}
-      {dialog === 'credits' && <Credits />}
       {dialog === 'cells' && <Cells />}
-      {dialog === 'perf' && <Perf />}
       {dialog === 'shared' && <Shared />}
       <Stopped />
       <Suspense>
@@ -160,6 +158,8 @@ function Main() {
         {dialog === 'compare' && !swapping && <Compare />}
         {dialog === 'share' && !swapping && <Share />}
         {dialog === 'tour' && <Tour />}
+        {dialog === 'credits' && <Credits />}
+        {dialog === 'perf' && <Perf />}
       </Suspense>
       {orbit && <Orbit />}
     </div>

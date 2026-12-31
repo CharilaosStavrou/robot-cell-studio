@@ -7,6 +7,7 @@ import { checkPart } from '../cell/load.ts'
 import { hasWork } from '../cell/shift.ts'
 import { robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
+import { itemsAfter } from '../cell/job.ts'
 import { currentCell, useCell } from './cell.ts'
 import { useLine } from './line.ts'
 import { usePlay } from './play.ts'
@@ -27,6 +28,13 @@ interface CompareState {
   close: () => void
 }
 
+/** Only arms are compared. What a humanoid does counts as done, and nobody else is asked to do it. */
+function armsPart(cell: Cell): Cell {
+  const moves = cell.job?.moves ?? []
+  const walks = moves.filter((m) => m.by)
+  return walks.length ? { ...cell, items: itemsAfter(cell.items, walks), job: { moves: moves.filter((m) => !m.by) } } : cell
+}
+
 let workers: Worker[] = []
 const asked = new Set<RobotId>()
 /** Arms still to be tried when the second one was picked by the app and turns out not to manage the task. */
@@ -40,7 +48,7 @@ function work(robot: RobotId) {
   const own = robot === cell.robot.model
   const { plan, outdated } = usePlay.getState()
   const line = useLine.getState()
-  const known = own ? { plan: (!outdated && plan) || undefined, kit: (!line.outdated && line.kit) || undefined } : undefined
+  const known = own ? { plan: (!outdated && !plan?.walker && plan) || undefined, kit: (!line.outdated && line.kit) || undefined } : undefined
   const put = (side: Side | 'failed') => {
     useCompare.setState((s) => (s.cell === cell ? { sides: { ...s.sides, [robot]: side } } : s))
     const { pair } = useCompare.getState()
@@ -81,7 +89,7 @@ export const useCompare = create<CompareState>((set, get) => ({
   speed: 1,
   open() {
     const { wish } = get()
-    const cell = currentCell()
+    const cell = armsPart(currentCell())
     const { teachTab } = useCell.getState()
     const task = hasWork({ items: cell.items, moves: cell.job?.moves ?? [], route: cell.route })
     const job: Job | null = cell.line && (teachTab === 'line' || !task) ? 'line' : task ? 'task' : null

@@ -1,12 +1,14 @@
 import { ROBOT, STAND_HEIGHT } from '../cell/check.ts'
-import { itemName, kinds } from '../cell/items.ts'
+import { isHumanoid, itemName, kinds } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { FLOOR, TURN_STEP, supportOf } from '../cell/place.ts'
 import { mirSpecs } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { PartSection } from './PartSection.tsx'
 import { NumberField } from './NumberField.tsx'
-import { SpecValue } from './SpecCard.tsx'
+import { HumanoidSpecs, SpecValue } from './SpecCard.tsx'
+import { WalkSpeed } from './TeachPanel.tsx'
+import { swapped } from '../cell/humanoid.ts'
 
 /** Position, size and actions of the selected thing. */
 export function Inspector() {
@@ -45,6 +47,7 @@ export function Inspector() {
         </p>
       )}
       {item?.kind === 'box' && <PartSection part={item} />}
+      {item && isHumanoid(item.kind) && <HumanoidSection me={item as Item & { kind: 'apollo' | 'g1' }} />}
       {item?.kind === 'mir' && (
         <button className="button button-main fit-open" onClick={() => useCell.getState().openPath()}>
           {route?.points.length ? 'Show its path' : 'Draw its path'}
@@ -81,7 +84,7 @@ export function Inspector() {
       )}
       {item && (
         <div className="item-actions">
-          {item.kind !== 'mir' && (
+          {item.kind !== 'mir' && !isHumanoid(item.kind) && (
             <button className="button" onClick={() => duplicate(id)}>
               Duplicate
             </button>
@@ -95,11 +98,42 @@ export function Inspector() {
   )
 }
 
+/** What it can do, how fast it walks, and the way to its first task. */
+function HumanoidSection({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
+  const { items, setItems, openTeach, set } = useCell()
+  const other = me.kind === 'apollo' ? 'g1' : 'apollo'
+  return (
+    <>
+      <button
+        className="button button-main fit-open"
+        onClick={() => {
+          set({ doer: 'humanoid' })
+          openTeach()
+        }}
+      >
+        Teach it a task
+      </button>
+      <HumanoidSpecs id={me.kind} />
+      <WalkSpeed me={me} />
+      <button
+        className="button fit-open"
+        onClick={() => {
+          const next = swapped(items, other)
+          setItems(next)
+          set({ selected: `${other}-1` })
+        }}
+      >
+        Use the {kinds[other].label} instead
+      </button>
+    </>
+  )
+}
+
 function Size({ item }: { item: Item }) {
   const resize = useCell((s) => s.resize)
   const { range } = kinds[item.kind]
   if (!range) {
-    return <p className="note-small">Fixed size: {item.size.map((v) => Math.round(v * 1000)).join(' × ')} mm.</p>
+    return <p className="note-small">{isHumanoid(item.kind) ? 'The 3D model takes' : 'Fixed size:'} {item.size.map((v) => Math.round(v * 1000)).join(' × ')} mm{isHumanoid(item.kind) ? ' while it stands with hanging arms' : ''}.</p>
   }
   const names = ['Width', 'Depth', 'Height']
   return (

@@ -6,11 +6,12 @@
 import { create } from 'zustand'
 import type { Fix } from '../cell/fixes.ts'
 import { MAX_MOVES } from '../cell/job.ts'
+import { loadEngine } from '../cell/walker.ts'
 import { runPlan } from '../cell/runPlan.ts'
 import type { PlanMessage } from '../cell/runPlan.ts'
 import { hasWork } from '../cell/shift.ts'
 import { frameAt } from '../cell/planner.ts'
-import type { Failure, Frame, Plan, PlanInput } from '../cell/planner.ts'
+import type { Failure, Frame, Plan, PlanInput, PlanResult } from '../cell/planner.ts'
 import { useCell } from './cell.ts'
 import { storedPlan } from './stored.ts'
 import { useStudio } from './store.ts'
@@ -31,7 +32,9 @@ interface PlayState {
   /** The cell changed after this plan was made. */
   outdated: boolean
   planning: boolean
-  /** Moves planned so far. */
+  /** The user stopped the planning. It begins again with the next change, or when asked to. */
+  stopped: boolean
+  /** Moves planned so far, with the share of the one it is at. */
   done: number
   /** What plays instead of the plan, while production is open. It says nothing while it is not ready. */
   stage: Stage | 'none' | null
@@ -50,6 +53,9 @@ interface PlayState {
   seek: (time: number) => void
   setSpeed: (speed: number) => void
   playWhenReady: () => void
+  /** Stops a planning that takes too long, and starts it again. */
+  cancel: () => void
+  retry: () => void
 }
 
 export const usePlay = create<PlayState>((set, get) => ({
@@ -58,6 +64,7 @@ export const usePlay = create<PlayState>((set, get) => ({
   fixes: null,
   outdated: false,
   planning: false,
+  stopped: false,
   done: 0,
   stage: null,
   mode: 'off',
@@ -86,6 +93,18 @@ export const usePlay = create<PlayState>((set, get) => ({
   playWhenReady: () => {
     set({ wanted: true })
     look()
+  },
+  cancel() {
+    if (!get().planning) return
+    clearTimeout(timer)
+    drop()
+    set({ planning: false, stopped: true, wanted: false, plan: null, failure: null, fixes: null })
+  },
+  retry() {
+    if (!get().stopped) return
+    set({ stopped: false, planning: true, outdated: true, done: 0 })
+    planned = JSON.stringify(inputNow())
+    start(inputNow())
   },
 }))
 
@@ -120,7 +139,15 @@ const inputNow = (): PlanInput => {
 }
 
 let worker: Worker | null = null
+/** Which of the two workers it is: the one for the arm, or the one that also knows the humanoids. */
+let knows: 'arm' | 'humanoid' = 'arm'
 let busy = false
+/** A worker cannot be told to stop, so it is thrown away. */
+const drop = () => {
+  worker?.terminate()
+  worker = null
+  busy = false
+}
 let timer = 0
 let planned = ''
 let look = () => {}
@@ -133,8 +160,19 @@ const hear = (message: PlanMessage) => {
   }
   const { result } = message
   if (result.ok) busy = false
+  if (result.ok && result.plan.walker) {
+    // What moves the humanoid may still be on its way.
+    const asked = planned
+    void loadEngine().then(
+      () => planned === asked && show(result),
+      () => usePlay.setState({ planning: false, fixes: [], failure: { ok: false, cause: 'way', move: 0, blocker: null, why: 'The model of the humanoid did not load. Check your connection and change something to try again.' } }),
+    )
+  } else show(result)
+}
+function show(result: PlanResult) {
   usePlay.setState({
     planning: false,
+    stopped: false,
     outdated: false,
     plan: result.ok ? result.plan : null,
     failure: result.ok ? null : result,
@@ -144,7 +182,10 @@ const hear = (message: PlanMessage) => {
 }
 
 function start(input: PlanInput) {
-  if (typeof Worker === 'undefined') return runPlan(input, hear)
+  if (typeof Worker === 'undefined') {
+    if (!input.moves.some((m) => m.by)) return runPlan(input, hear)
+    return void import('../humanoid/crew.ts').then(({ planAll }) => runPlan(input, hear, planAll))
+  }
   const ready = storedPlan(input)
   if (!ready) return work(input)
   const asked = planned
@@ -155,13 +196,15 @@ function start(input: PlanInput) {
   })
 }
 function work(input: PlanInput) {
-  // One that still works on an old cell cannot be told to stop, so it is replaced.
-  if (busy) {
-    worker?.terminate()
-    worker = null
-  }
+  // One that still works on an old cell is replaced.
+  const needs = input.moves.some((m) => m.by) ? 'humanoid' : 'arm'
+  if (busy || needs !== knows) drop()
   if (!worker) {
-    worker = new Worker(new URL('../cell/plan.worker.ts', import.meta.url), { type: 'module' })
+    knows = needs
+    worker =
+      needs === 'humanoid'
+        ? new Worker(new URL('../cell/humanoid.worker.ts', import.meta.url), { type: 'module' })
+        : new Worker(new URL('../cell/plan.worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = (e: MessageEvent<PlanMessage>) => hear(e.data)
     worker.onerror = () => {
       busy = false
@@ -197,9 +240,9 @@ export function watchPlay(): () => void {
         planned = ''
         if (!hasWork(input)) {
           planned = key
-          usePlay.setState({ plan: null, failure: null, fixes: null, outdated: false, planning: false, mode: 'off', time: 0 })
+          usePlay.setState({ plan: null, failure: null, fixes: null, outdated: false, planning: false, stopped: false, mode: 'off', time: 0 })
         } else {
-          usePlay.setState({ outdated: true, planning: true, done: 0, mode: 'off', time: 0 })
+          usePlay.setState({ outdated: true, planning: true, stopped: false, done: 0, mode: 'off', time: 0 })
           const later = () => {
             const { moving } = useCell.getState()
             const { dragging, change, loading } = useStudio.getState()

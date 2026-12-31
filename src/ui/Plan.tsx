@@ -4,10 +4,12 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { ROBOT, STAND_RADIUS } from '../cell/check.ts'
 import { rectOf } from '../cell/place.ts'
 import { markersOf } from '../cell/dock.ts'
-import { CNC, HOOD, TABLE, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
+import { CNC, HOOD, TABLE, isHumanoid, itemName, surfaces, toCell, toItem } from '../cell/items.ts'
+import { SOLE, printsOf, stepsOf } from '../cell/walker.ts'
+import type { Walker } from '../cell/walker.ts'
 import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
-import { checkPart } from '../cell/load.ts'
+import { markOf } from '../cell/marks.ts'
 import { downReach, outline } from '../cell/reach.ts'
 import { armSolids } from '../collision/arm.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
@@ -154,8 +156,9 @@ function Drawing({ size }: { size: Px }) {
   const line = useCell((s) => s.line)
   const items = frame
     ? frame.items.map((i) => {
-        if (i.id !== frame.held?.id) return i
-        const { pos, quat } = frame.held
+        const held = i.id === frame.held?.id ? frame.held : i.id === frame.carried?.id ? frame.carried : null
+        if (!held) return i
+        const { pos, quat } = held
         const turn = toDeg(2 * Math.atan2(quat[2], quat[3]))
         return { ...i, x: pos[0], y: pos[1], z: pos[2], turn }
       })
@@ -194,6 +197,7 @@ function Drawing({ size }: { size: Px }) {
         </g>
       ))}
       <RouteLines px={px} scale={scale} />
+      {teachOpen && plan?.walker && <Footsteps walker={plan.walker} px={px} scale={scale} />}
       <Arm at={px(place.x, place.y)} scale={scale} standBad={bad.has(ROBOT)} links={links} />
       {sorted.map((item) => {
         // On the machine, the name stands on the back, clear of the parts inside.
@@ -204,6 +208,14 @@ function Drawing({ size }: { size: Px }) {
         // The parts it carries and the point where the arm works do in production.
         if (item.kind === 'mir' && production) return null
         const name = itemName(item)
+        // Under it, because its body is too small for a name.
+        if (isHumanoid(item.kind)) {
+          return (
+            <text key={item.id} className="plan-name" x={lx} y={ly + rectOf(item).half[1] * scale + 16}>
+              {name}
+            </text>
+          )
+        }
         const { half } = rectOf(item)
         const [w, h] = [half[0] * 2 * scale, half[1] * 2 * scale]
         const length = name.length * 6.8
@@ -231,14 +243,14 @@ function Drawing({ size }: { size: Px }) {
           <Dim a={[left, top]} b={[left, bottom]} side={48} text={mm(all.y1 - all.y0)} />
         </g>
       )}
-      {gripper && !(production && frame) &&
+      {!(production && frame) &&
         items.map((item) => {
-          const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
-          if (!first || item.id === selected) return null
+          const mark = markOf(item, items, job.moves, cell.doer, robot, gripper)
+          if (!mark || item.id === selected) return null
           const [x, y] = px(item.x, item.y)
           return (
             <text key={item.id} className="plan-mark" x={x} y={y - rectOf(item).half[1] * scale - 7}>
-              {first.short}
+              {mark}
             </text>
           )
         })}
@@ -289,6 +301,39 @@ const withLine = (line: Line, items: Item[], place: Place): Item[] => {
 }
 
 type ToPx = (x: number, y: number) => Px
+
+/**
+ * Where the humanoid walks: a thin line for the whole task, and the footsteps only for one box. That
+ * is the one it is busy with while the task plays, and else the one that is selected in the plan
+ * or opened in the list. The feet that are down at the moment stand out.
+ */
+function Footsteps({ walker, px, scale }: { walker: Walker; px: ToPx; scale: number }) {
+  const { prints, line } = useMemo(() => printsOf(walker), [walker])
+  const time = usePlay((s) => (s.mode === 'off' ? null : s.time))
+  const now = useFrameNow()?.walker?.job
+  const selected = useCell((s) => s.selected)
+  const row = useCell((s) => s.row)
+  const jobs = walker.jobs.filter((j, i) => (now === undefined ? j.plan.box && (j.plan.box.id === selected || j.move === row) : i === now))
+  const [long, wide] = SOLE[walker.robot].map((v) => v * scale)
+  return (
+    <g className="plan-steps" pointerEvents="none">
+      <polyline points={dots(line, px)} />
+      {jobs.flatMap((j) => stepsOf(prints, j)).map((p, i) => (
+        <rect
+          key={i}
+          data-now={time !== null && time >= p.from && time <= p.to}
+          data-done={time !== null && time > p.to}
+          x={-long / 2}
+          y={-wide / 2}
+          width={long}
+          height={wide}
+          rx={wide * 0.45}
+          transform={`translate(${px(p.x, p.y).map((v) => v.toFixed(1)).join()}) rotate(${((-p.a * 180) / Math.PI).toFixed(1)})`}
+        />
+      ))}
+    </g>
+  )
+}
 const dots = (line: [number, number][], px: ToPx) => line.map((p) => px(...p).map((v) => v.toFixed(1)).join()).join(' ')
 
 /** The path of the mobile robot: a lane as wide as it is, and the line it follows. */
@@ -532,6 +577,18 @@ function Symbol({ item, k }: { item: Item; k: number }) {
         {body(3)}
         <rect className="plan-hollow" x={x0} y={-d / 2 + CNC.back * k} width={2 * s.half[0] * k} height={2 * s.half[1] * k} />
         <path className="plan-door" d={`M${x0 + (item.door ?? 0) * (x1 - x0)} ${d / 2}H${x1 + (item.door ?? 0) * 0.9 * CNC.column * k}`} />
+      </>
+    )
+  }
+  if (isHumanoid(kind)) {
+    // Its footprint, the shoulders and the head. The arrow says which way it looks.
+    const [head, tip] = [Math.min(w, d) * 0.27, w / 2]
+    return (
+      <>
+        <rect className="plan-foot" x={-w / 2} y={-d / 2} width={w} height={d} rx={4} />
+        <rect className="plan-body plan-torso" x={-w * 0.27} y={-d * 0.47} width={w * 0.54} height={d * 0.94} rx={w * 0.26} />
+        <circle className="plan-body plan-torso" r={head} />
+        <path className="plan-arrow" d={`M${tip + 2} ${-head * 0.7}L${tip + 2 + head * 0.7} 0L${tip + 2} ${head * 0.7}`} />
       </>
     )
   }

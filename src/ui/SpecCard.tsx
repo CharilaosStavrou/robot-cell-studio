@@ -1,5 +1,7 @@
 import { catalog } from '../robots/catalog.ts'
 import type { CatalogEntry, Spec } from '../robots/catalog.ts'
+import { HONEST, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import type { HumanoidId } from '../robots/humanoids.ts'
 import { useStudio } from '../state/store.ts'
 
 export function SpecValue({ spec }: { spec: Spec | null }) {
@@ -40,6 +42,39 @@ export function Specs({ robot }: { robot: CatalogEntry }) {
           {i === 0 ? `Source: ${robot.maker} data sheet` : `Source ${i + 1}`}
         </a>
       ))}
+    </div>
+  )
+}
+
+const HUMANOID_ROWS = { payload: 'Payload', weight: 'Weight', height: 'Height', battery: 'Battery' } as const
+/** The figures of a humanoid, each from the page of its maker, and what they do not say. */
+export function HumanoidSpecs({ id }: { id: HumanoidId }) {
+  const specs = humanoidSpecs[id]
+  const { maker, notes } = humanoidCatalog[id]
+  return (
+    <div className="specs specs-humanoid">
+      <dl>
+        {(Object.keys(HUMANOID_ROWS) as (keyof typeof HUMANOID_ROWS)[]).map((key) => (
+          <div key={key}>
+            <dt>{HUMANOID_ROWS[key]}</dt>
+            <dd>
+              {id === 'g1' && key !== 'height' ? 'about ' : ''}
+              <SpecValue spec={specs[key]} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {notes.map((n) => (
+        <p key={n} className="note-small spec-note">
+          {n}
+        </p>
+      ))}
+      <p className="note-small spec-note">
+        {HONEST.walk} {HONEST.grip}
+      </p>
+      <a href={specs.payload.source} target="_blank" rel="noreferrer">
+        Source: {maker}
+      </a>
     </div>
   )
 }

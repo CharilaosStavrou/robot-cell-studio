@@ -187,7 +187,9 @@ describe('the mobile robot in a line', () => {
 })
 
 it('runs a day in no time', () => {
-  const t = performance.now()
+  // Milliseconds that the processor has worked for this test. Other programs do not count.
+  const worked = () => (process.cpuUsage().user + process.cpuUsage().system) / 1000
+  const t = worked()
   simulate({ source: belt(4), machine: null, sink: out, mobile: null, act: () => ten }, 24 * HOUR)
-  expect(performance.now() - t).toBeLessThan(500)
+  expect(worked() - t).toBeLessThan(500)
 })

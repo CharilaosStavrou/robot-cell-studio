@@ -189,4 +189,32 @@ export const examples: Example[] = [
       task: { part: 'box-1', to: 'table-1', x: 0, y: -0.1 },
     },
   },
+  {
+    id: 'humanoid',
+    title: 'Humanoid carries cartons',
+    text: 'Apollo takes four cartons of 8 kg from a table and sets them down on a pallet. It lifts each one with both hands, and its centre of mass stays above its feet while it does. A UR10e works next to it at the same time.',
+    plays: true,
+    cell: {
+      name: 'Humanoid carries cartons',
+      robot: { ...start, joints: [...start.joints] },
+      items: [
+        { id: 'table-1', kind: 'table', x: 0.2, y: 0.85, z: 0, turn: 0, size: [...kinds.table.size] },
+        { id: 'table-2', kind: 'table', x: 0.2, y: -0.85, z: 0, turn: 0, size: [...kinds.table.size] },
+        { id: 'fence-1', kind: 'fence', x: 1.45, y: 0, z: 0, turn: 90, size: [2.6, 0.05, 1.8] },
+        { id: 'table-3', kind: 'table', x: 3.4, y: 1.75, z: 0, turn: 0, size: [2.6, 0.7, 0.75] },
+        { id: 'pallet-1', kind: 'pallet', x: 3.4, y: -1.1, z: 0, turn: 0, size: [...kinds.pallet.size] },
+        { id: 'apollo-1', kind: 'apollo', x: 5.2, y: 0.3, z: 0, turn: 180, size: [...kinds.apollo.size] },
+        ...[0, 1, 2, 3].map((n): Item => ({ id: `box-${n + 1}`, kind: 'box', x: 2.5 + n * 0.6, y: 1.57, z: 0.75, turn: 0, size: [0.4, 0.3, 0.25], weight: 8, make: 'carton' })),
+        metal(5, 0, 0.7),
+        metal(6, 0.2, 0.7),
+        metal(7, 0.4, 0.7),
+      ],
+      job: {
+        moves: [
+          ...[[-0.3, 0.22], [0.3, 0.22], [-0.3, -0.22], [0.3, -0.22]].map(([x, y], n) => ({ part: `box-${n + 1}`, to: 'pallet-1', x, y, turn: 0, by: 'humanoid' as const })),
+          ...[5, 6, 7].map((n) => ({ part: `box-${n}`, to: 'table-2', x: (n - 6) * 0.22, y: 0.12, turn: 0 })),
+        ],
+      },
+    },
+  },
 ]

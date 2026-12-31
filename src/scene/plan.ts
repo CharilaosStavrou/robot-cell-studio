@@ -3,7 +3,9 @@ import { create } from 'zustand'
 import type { Place } from '../cell/check.ts'
 import type { Item } from '../cell/items.ts'
 import { rectOf } from '../cell/place.ts'
+import { printsOf } from '../cell/walker.ts'
 import { useCell } from '../state/cell.ts'
+import { usePlay } from '../state/play.ts'
 
 interface PlanView {
   x: number
@@ -40,9 +42,12 @@ export function lineFoot(): number {
 
 /** Fits the cell and the reach circle into the free part of the picture. */
 export function fitPlan(width: number, height: number, items: readonly Item[], place: Place, reach: number, way: readonly { x: number; y: number }[]) {
-  const b = bounds(items, place, reach, way)
+  // Where a humanoid walks belongs to the picture too, and one more row makes the timeline higher.
+  const { plan, outdated } = usePlay.getState()
+  const walker = useCell.getState().teachOpen && !outdated ? plan?.walker : undefined
+  const b = bounds(items, place, reach, [...way, ...(walker ? printsOf(walker).line.map(([x, y]) => ({ x, y })) : [])])
   // What the panels and the outer dimension lines leave free: left, top, right, bottom.
-  const foot = lineFoot()
+  const foot = lineFoot() || (walker ? (plan!.mir ? 178 : 143) + (window.innerWidth > 860 ? 40 : 0) : 0)
   const free = window.innerWidth > 860 ? [276, 92, width - 372, height - Math.max(204, foot + 62)] : [66, 100, width - 16, height - Math.max(74, foot + 56)]
   const [w, h] = [Math.max(60, free[2] - free[0]), Math.max(60, free[3] - free[1])]
   const best = Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0))

@@ -7,7 +7,8 @@ import type { ArmState, Place } from './check.ts'
 import type { Task } from './fit.ts'
 import { MAX_MOVES, validMoves } from './job.ts'
 import type { Job, Move } from './job.ts'
-import { WEIGHT_RANGE, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
+import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
+import { WEIGHT_RANGE, humanoidOf, isHumanoid, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
 import { RANGE } from './line.ts'
 import type { Line } from './line.ts'
@@ -37,7 +38,7 @@ export const MAX_FILE = 2_000_000
 /** Lengths are metres, weights kilograms and `turn` is degrees; joint angles are radians. */
 export const writeCell = (cell: Cell) => JSON.stringify({ format: FORMAT, version: VERSION, ...cell }, null, 2)
 
-/** `lost` counts steps and path points that did not match the cell, `dropped` mobile robots after the first. */
+/** `lost` counts steps and path points that did not match the cell, `dropped` mobile robots and humanoids after the first. */
 export type ReadResult = { ok: true; cell: Cell; lost: number; dropped: number } | { ok: false; message: string }
 
 /** Thrown inside the reader only; its text is meant for the user. */
@@ -101,6 +102,7 @@ function readItem(v: unknown, n: number, before: Item[]): Item {
       weight: v.weight === undefined ? presets.carton.weight : numberIn(v.weight, ...WEIGHT_RANGE, `${what}: weight`),
       make: makes.includes(v.make as Make) ? (v.make as Make) : 'carton',
     }),
+    ...(isHumanoid(kind) && v.pace !== undefined && { pace: numberIn(v.pace, ...WALK_SPEED.range, `${what}: walking speed`) }),
   }
 }
 
@@ -119,8 +121,8 @@ function readJob(v: unknown, items: Item[]): { job: Job; lost: number } {
   const list = isFields(v) && Array.isArray(v.moves) ? v.moves : []
   const at = (n: unknown) => (typeof n === 'number' && Math.abs(n) <= FLOOR ? n : 0)
   const moves = list.slice(0, MAX_MOVES).flatMap((m): Move[] =>
-    isFields(m) && typeof m.part === 'string' && typeof m.to === 'string'
-      ? [{ part: m.part, to: m.to, x: at(m.x), y: at(m.y), turn: m.turn === 90 ? 90 : 0, ...(typeof m.at === 'string' && { at: m.at }) }]
+    isFields(m) && typeof m.part === 'string' && typeof m.to === 'string' && (m.by === undefined || m.by === 'humanoid')
+      ? [{ part: m.part, to: m.to, x: at(m.x), y: at(m.y), turn: m.turn === 90 ? 90 : 0, ...(typeof m.at === 'string' && { at: m.at }), ...(m.by === 'humanoid' && { by: 'humanoid' as const }) }]
       : [],
   )
   const good = validMoves(moves, items)
@@ -181,10 +183,10 @@ function readBattery(v: unknown, num: Num): Line['battery'] {
   return { start: num(v, 'start', RANGE.battery, usualBattery.start), low, full: Math.max(low + 0.05, num(v, 'full', RANGE.battery, usualBattery.full)) }
 }
 
-/** One mobile robot for now. A file with more keeps the first. */
-function oneMobile(items: Item[]): Item[] {
-  const first = items.find((i) => i.kind === 'mir')
-  return items.filter((i) => i.kind !== 'mir' || i === first)
+/** One mobile robot and one humanoid for now. A file with more keeps the first of each. */
+function oneOfEach(items: Item[]): Item[] {
+  const [mobile, humanoid] = [items.find((i) => i.kind === 'mir'), humanoidOf(items)]
+  return items.filter((i) => (i.kind !== 'mir' || i === mobile) && (!isHumanoid(i.kind) || i === humanoid))
 }
 
 /** Reads a cell. It never throws: a bad file gives a message for the user instead. */
@@ -205,7 +207,7 @@ export function readCell(text: string): ReadResult {
     if (data.items.length > MAX_ITEMS) throw new Problem(`It has more than ${MAX_ITEMS} objects.`)
     const all: Item[] = []
     data.items.forEach((v, n) => all.push(readItem(v, n, all)))
-    const items = oneMobile(all)
+    const items = oneOfEach(all)
     const { job, lost } = readJob(data.job, items)
     const { route, lost: gone } = readRoute(data.route, items)
     // A move whose station is gone finds another one by itself.

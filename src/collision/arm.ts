@@ -57,7 +57,7 @@ const SELF_MARGIN = 0.005
 const marginFor = (a: number, b: number) => (b - a > 2 ? SELF_MARGIN : 0)
 
 /** A piece that moves. Most checks end at the ball around it, so its points are placed only when asked for. */
-class Moved implements Solid {
+export class Moved implements Solid {
   readonly center: Vec3
   readonly radius: number
   private readonly rest: Solid
@@ -76,7 +76,7 @@ class Moved implements Solid {
 
 /** The pieces of a part, each in the frame of its link. */
 const resting = new WeakMap<PartModel, Solid[][]>()
-function piecesOf(part: PartModel): Solid[][] {
+export function piecesOf(part: PartModel): Solid[][] {
   const pieces = resting.get(part) ?? part.links.map((l) => l.shapes.map(solid))
   resting.set(part, pieces)
   return pieces

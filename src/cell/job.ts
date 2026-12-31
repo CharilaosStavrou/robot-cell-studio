@@ -3,7 +3,7 @@ import { itemsOverlap } from './check.ts'
 import type { Place } from './check.ts'
 import { freeSpotOn, gripSides, onSurface, placedPart } from './fit.ts'
 import type { Task } from './fit.ts'
-import { halfExtent, surfaces, toItem } from './items.ts'
+import { halfExtent, humanoidOf, surfaces, toItem } from './items.ts'
 import type { Item } from './items.ts'
 
 /** One part and where it goes: a point on another item, and the turn of the part on it in degrees. */
@@ -12,6 +12,8 @@ export interface Move extends Task {
   turn: number
   /** The point of the path where the mobile robot stands meanwhile, when the user chose one. */
   at?: string
+  /** Who does it. Without it, the arm. */
+  by?: 'humanoid'
 }
 export interface Job {
   moves: Move[]
@@ -45,15 +47,19 @@ export function itemsAfter(items: readonly Item[], moves: readonly Move[], count
 export const validMoves = (moves: readonly Move[], items: readonly Item[]): Move[] =>
   moves.filter((m) => {
     const [part, to] = [m.part, m.to].map((id) => items.find((i) => i.id === id))
-    return part?.kind === 'box' && to !== undefined && to !== part && surfaces(to).length > 0
+    return part?.kind === 'box' && to !== undefined && to !== part && surfaces(to).length > 0 && (!m.by || humanoidOf(items) !== undefined)
   })
 
 /** Room between parts in a grid. The open fingers need more than the sides they do not touch. */
 const SIDE_GAP = 0.02
 const OPEN_HALF = 0.08
 
+/** Room for the hand of a humanoid on each of the two sides that it holds, so that it can let go. */
+const PALM_GAP = 0.2
+
 /** Free space the hand needs beside a part, along its width and its depth. */
-function handRoom(part: Pick<Item, 'size'>): [number, number] {
+function handRoom(part: Pick<Item, 'size'>, by?: Move['by']): [number, number] {
+  if (by) return [PALM_GAP, 0.03]
   const across = gripSides(part)[0]
   const gap: [number, number] = [SIDE_GAP, SIDE_GAP]
   gap[across] = Math.max(SIDE_GAP, OPEN_HALF - part.size[across] / 2)
@@ -61,9 +67,9 @@ function handRoom(part: Pick<Item, 'size'>): [number, number] {
 }
 
 /** Where a part goes when the user points at a spot: there, or at the nearest spot with room for the hand. */
-export function spotNear(part: Item, to: Item, x: number, y: number, world: readonly Item[]): [number, number] {
+export function spotNear(part: Item, to: Item, x: number, y: number, world: readonly Item[], by?: Move['by']): [number, number] {
   const want = onSurface(part, to, x, y)
-  const gap = handRoom(part)
+  const gap = handRoom(part, by)
   const wide: Item = { ...part, size: [part.size[0] + 2 * gap[0], part.size[1] + 2 * gap[1], part.size[2]] }
   const others = world.filter((i) => i.id !== part.id && i.id !== to.id)
   const free = (p: Item, at: [number, number]) => !others.some((o) => itemsOverlap(placedPart(p, to, ...at), o))
@@ -71,6 +77,30 @@ export function spotNear(part: Item, to: Item, x: number, y: number, world: read
   const roomy = freeSpotOn(wide, to, world, want)
   return free(wide, roomy) ? onSurface(part, to, ...roomy) : freeSpotOn(part, to, world, want)
 }
+
+/**
+ * A humanoid reaches over the edge of a table or a pallet, but not far. A place in the middle is
+ * pulled to the nearest edge, or to the one on the side of the humanoid when it is about the same.
+ */
+export function easySpot(part: Item, to: Item, [x, y]: readonly [number, number], from: [number, number]): [number, number] {
+  const { at, half } = surfaces(to)[0]
+  const own = [part.size[0] / 2, part.size[1] / 2]
+  const [fx, fy] = toItem(to, ...from)
+  const edges = ([0, 1] as const).flatMap((k) =>
+    [1, -1].map((side) => {
+      const v = k ? y : x
+      const edge = at[k] + side * half[k]
+      return { k, side, edge, far: side * (edge - v), near: side * ((k ? fy : fx) - at[k]) > 0 ? 0 : 0.1 }
+    }),
+  )
+  const best = edges.reduce((a, b) => (b.far + b.near < a.far + a.near ? b : a))
+  const margin = own[best.k] + 0.03
+  if (edges.some((e) => e.far <= own[e.k] + REACH_IN)) return [x, y]
+  const pulled = best.edge - best.side * margin
+  return best.k ? [x, pulled] : [pulled, y]
+}
+/** Metres that the box may be away from the edge. */
+const REACH_IN = 0.12
 
 export interface Grid {
   columns: number
@@ -81,9 +111,9 @@ interface Layout extends Grid {
   pitch: [number, number]
 }
 /** The largest grid of parts like this one that fits on a surface. */
-export function gridRoom(part: Pick<Item, 'size'>, to: Item, turn = 0): Layout {
+export function gridRoom(part: Pick<Item, 'size'>, to: Item, turn = 0, by?: Move['by']): Layout {
   const { half } = surfaces(to)[0]
-  const gap = handRoom(part)
+  const gap = handRoom(part, by)
   const quarter = Math.abs(turn) % 180 === 90
   const own = halfExtent(turn, part.size[0], part.size[1])
   const spare = quarter ? [gap[1], gap[0]] : gap
@@ -115,10 +145,11 @@ export function gridMoves(
   place: Place,
   items: readonly Item[],
   turn = 0,
+  by?: Move['by'],
 ): Move[] {
   if (!parts.length) return []
   const { at } = surfaces(to)[0]
-  const { pitch } = gridRoom(parts[0], to, turn)
+  const { pitch } = gridRoom(parts[0], to, turn, by)
   const robot = toItem(to, place.x, place.y)
   const moving = new Set(parts.map((p) => p.id))
   const others = items.filter((i) => i.id !== to.id && !moving.has(i.id))
@@ -131,5 +162,5 @@ export function gridMoves(
     .filter(([x, y]) => !others.some((o) => itemsOverlap(placedPart(parts[0], to, x, y, turn), o)))
     .sort((a, b) => far(b) - far(a))
     .slice(0, parts.length)
-    .map(([x, y], i) => ({ part: parts[i].id, to: to.id, x: Math.round(x * 1e4) / 1e4, y: Math.round(y * 1e4) / 1e4, turn }))
+    .map(([x, y], i) => ({ part: parts[i].id, to: to.id, x: Math.round(x * 1e4) / 1e4, y: Math.round(y * 1e4) / 1e4, turn, ...(by && { by }) }))
 }

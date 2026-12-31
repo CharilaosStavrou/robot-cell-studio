@@ -1,9 +1,11 @@
 import type { CSSProperties } from 'react'
-import { WEIGHT_RANGE, makes, presetOf, presets, weightOf } from '../cell/items.ts'
+import { WEIGHT_RANGE, humanoidOf, kinds, makes, presetOf, presets, weightOf } from '../cell/items.ts'
+import { markOf } from '../cell/marks.ts'
 import type { Item } from '../cell/items.ts'
 import { COMFORT, checkPart, kg } from '../cell/load.ts'
 import type { PartCheck } from '../cell/load.ts'
 import { catalog, gripperSpecs } from '../robots/catalog.ts'
+import { humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
 import { NumberField } from './NumberField.tsx'
@@ -15,6 +17,9 @@ export function PartSection({ part }: { part: Item }) {
   const preset = presetOf(part)
   const weight = weightOf(part)
   const check = checkPart(part, robotId, gripper)
+  const items = useCell((s) => s.items)
+  const me = humanoidOf(items)
+  const no = me && markOf(part, items, [], 'humanoid', robotId, false)
   return (
     <div className="part">
       <h3>What is it?</h3>
@@ -62,6 +67,12 @@ export function PartSection({ part }: { part: Item }) {
             {p.text}
           </p>
         ))}
+      {me && (
+        <p className={`load-text load-${no ? 'red' : 'green'}`}>
+          {kinds[me.kind].label}: {no ? `${no.toLowerCase()}, ` : ''}
+          {kg(weight, humanoidSpecs[me.kind].payload.value)} of {humanoidSpecs[me.kind].payload.value} kg
+        </p>
+      )}
       {!gripper && (
         <button className="link" onClick={() => setGripper(true)}>
           Put the gripper on

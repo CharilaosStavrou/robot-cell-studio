@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { itemName, surfaces, weightOf } from '../cell/items.ts'
+import { Suspense, lazy, useState } from 'react'
+import { humanoidOf, itemName, kinds, surfaces, weightOf } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { MAX_MOVES, gridMoves, gridRoom, gridShape, itemsAfter, stepWords } from '../cell/job.ts'
 import type { Move } from '../cell/job.ts'
@@ -9,20 +9,24 @@ import type { Failure } from '../cell/planner.ts'
 import { onSurface } from '../cell/fit.ts'
 import { SPEED } from '../cell/swing.ts'
 import { ASSUMED } from '../cell/track.ts'
+import { stageWords } from '../cell/walker.ts'
+import { HONEST, LOWEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { catalog } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
-import { LinePanel } from './LinePanel.tsx'
 import { MobilePanel } from './MobilePanel.tsx'
 import { NumberField } from './NumberField.tsx'
+
+const LinePanel = lazy(() => import('./LinePanel.tsx').then((m) => ({ default: m.LinePanel })))
 
 const holds = (i: Item) => surfaces(i).length > 0
 
 export function TeachPanel() {
   const tab = useCell((s) => s.teachTab)
   const set = useCell((s) => s.set)
+  const humanoid = useCell((s) => humanoidOf(s.items) !== undefined)
   const show = (teachTab: 'arm' | 'mobile' | 'line') => set({ teachTab, picking: null, draft: null, point: null })
   return (
     <section className="section section-teach" aria-label="Teach a task">
@@ -34,7 +38,7 @@ export function TeachPanel() {
       </div>
       <div className="segmented teach-tabs" role="group" aria-label="What to teach">
         <button aria-pressed={tab === 'arm'} onClick={() => show('arm')}>
-          Arm
+          {humanoid ? 'Parts' : 'Arm'}
         </button>
         <button aria-pressed={tab === 'mobile'} onClick={() => show('mobile')}>
           Mobile robot
@@ -43,14 +47,15 @@ export function TeachPanel() {
           Production
         </button>
       </div>
-      {tab === 'arm' ? <ArmTask /> : tab === 'mobile' ? <MobilePanel /> : <LinePanel />}
+      {tab === 'arm' ? <ArmTask /> : tab === 'mobile' ? <MobilePanel /> : <Suspense><LinePanel /></Suspense>}
     </section>
   )
 }
 
 function ArmTask() {
-  const { items, job, picking, draft, set, add } = useCell()
-  const [open, setOpen] = useState<number | null>(null)
+  const { items, job, picking, draft, doer, row: open, set, add } = useCell()
+  const me = humanoidOf(items)
+  const setOpen = (row: number | null) => set({ row })
   const [grid, setGrid] = useState(false)
   const boxes = items.filter((i) => i.kind === 'box')
   const places = items.filter((i) => i.kind !== 'box' && holds(i))
@@ -67,7 +72,7 @@ function ArmTask() {
       {boxes.length === 0 || places.length === 0 ? (
         <>
           <p className="blurb">
-            {boxes.length === 0 ? 'The arm needs something to pick up.' : 'The part needs somewhere to go: a table, a conveyor or a pallet.'}
+            {boxes.length === 0 ? `${me ? 'The robots need' : 'The arm needs'} something to pick up.` : 'The part needs somewhere to go: a table, a conveyor or a pallet.'}
           </p>
           <button
             className="button fit-open"
@@ -104,6 +109,7 @@ function ArmTask() {
               ))}
             </ol>
           )}
+          {me && <Doer kind={me.kind} doer={doer} />}
           <div className="teach-add">
             <button
               className={`button${moves.length === 0 ? ' button-main' : ''}`}
@@ -129,10 +135,30 @@ function ArmTask() {
             )}
           </div>
           {grid && <GridForm boxes={boxes} places={places} close={() => setGrid(false)} />}
-          {moves.length > 0 && <Method />}
+          {moves.some((m) => m.by) && me && <WalkMethod me={me} />}
+          {moves.some((m) => !m.by) && <Method />}
         </>
       )}
     </>
+  )
+}
+
+/** Who picks up the next part. */
+function Doer({ kind, doer }: { kind: 'apollo' | 'g1'; doer: 'arm' | 'humanoid' }) {
+  const arm = useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
+  const set = useCell((s) => s.set)
+  return (
+    <div className="doer">
+      <span id="doer">Who does it</span>
+      <div className="segmented" role="group" aria-labelledby="doer">
+        <button aria-pressed={doer === 'arm'} onClick={() => set({ doer: 'arm' })}>
+          {arm}
+        </button>
+        <button aria-pressed={doer === 'humanoid'} onClick={() => set({ doer: 'humanoid' })}>
+          {kinds[kind].short ?? kinds[kind].label}
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -161,6 +187,13 @@ const ADVICE: Partial<Record<Failure['cause'], string>> = {
   station: 'Open a point of the path under "Mobile robot" and choose what happens there.',
   order: 'Change the order of the parts, or link them to other stations.',
   top: 'Put fewer or smaller parts on the MiR250.',
+  heavy: 'Use a lighter box, or let another robot carry it.',
+  size: 'Use a box of another size, or let another robot carry it.',
+  height: 'Choose a table that is lower or higher.',
+  edge: 'Move the box or its destination closer to an edge.',
+  room: 'Leave about one metre of free floor in front of the box and in front of its destination.',
+  tight: 'Move things farther apart, or choose a place closer to an edge.',
+  between: 'Move the humanoid farther away from the arm, or change the order of the parts.',
 }
 
 /** Why the task cannot be done, and what would change that. */
@@ -207,12 +240,15 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
   const plan = usePlay((s) => (s.outdated ? null : s.plan))
   const failed = usePlay((s) => !s.outdated && s.failure?.move === index && s.failure.cause !== 'empty' && s.failure.cause !== 'start' && s.failure.cause !== 'drive')
   const now = usePlay((s) => shownFrame(s)?.step ?? -1)
+  const walker = usePlay((s) => shownFrame(s)?.walker)
   const seek = usePlay((s) => s.seek)
+  const me = humanoidOf(items)
   const [part, to] = [move.part, move.to].map((id) => items.find((i) => i.id === id))
   if (!part || !to) return null
   const link = route?.points.length ? linkMoves(items, job.moves, route)[index] : null
-  const steps = plan?.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.move === index) ?? []
-  const current = plan?.steps[now]?.move === index
+  const steps = move.by ? [] : (plan?.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.move === index) ?? [])
+  const walk = move.by ? plan?.walker?.jobs.find((j) => j.move === index && j.plan.box) : undefined
+  const current = move.by ? walk !== undefined && walker?.job === plan!.walker!.jobs.indexOf(walk) && walker.stage !== null : plan?.steps[now]?.move === index
   const edit = (patch: Partial<Move>) => {
     const next = { ...move, ...patch }
     const target = items.find((i) => i.id === next.to)!
@@ -227,8 +263,9 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
           <i>{index + 1}</i>
           <span>
             <strong>{name}</strong> to {itemName(to)}
+            {me && <small>{move.by ? kinds[me.kind].label : (catalog[robot].short ?? catalog[robot].name)}</small>}
           </span>
-          <em>{failed ? 'Does not work' : steps.length ? seconds(steps.reduce((sum, { s }) => sum + s.seconds, 0)) : ''}</em>
+          <em>{failed ? 'Does not work' : walk ? seconds(walk.plan.seconds) : steps.length ? seconds(steps.reduce((sum, { s }) => sum + s.seconds, 0)) : ''}</em>
         </button>
         <span className="move-tools">
           <button aria-label={`Do ${name} earlier`} title="Earlier" disabled={!up} onClick={up}>
@@ -244,6 +281,21 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
       </div>
       {open && (
         <div className="move-body">
+          {me && (
+            <label className="move-to">
+              <span>Done by</span>
+              <select
+                value={move.by ?? 'arm'}
+                onChange={(e) => {
+                  const { by: _, ...rest } = move
+                  setMoves(job.moves.map((m, i) => (i === index ? (e.target.value === 'arm' ? rest : { ...rest, by: 'humanoid' }) : m)))
+                }}
+              >
+                <option value="arm">{catalog[robot].name}</option>
+                <option value="humanoid">{kinds[me.kind].label}</option>
+              </select>
+            </label>
+          )}
           <label className="move-to">
             <span>Goes to</span>
             <select
@@ -268,9 +320,22 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
               Turn 90°
             </button>
           </div>
-          <p className="note-small">Millimetres from the middle of {itemName(to)}. {checkPart(part, robot).text}.</p>
+          <p className="note-small">Millimetres from the middle of {itemName(to)}. {move.by && me ? `The box weighs ${kg(weightOf(part))}, and ${kinds[me.kind].label} lifts up to ${kg(humanoidSpecs[me.kind].payload.value)}.` : `${checkPart(part, robot).text}.`}</p>
           {link && link.at >= 0 && (
             <p className="note-small">The MiR250 stands at {pointName(link.at)} meanwhile, and leaves when the arm is done there.</p>
+          )}
+          {walk && (
+            <ul className="steps">
+              {walk.plan.stages.map((s) => (
+                <li key={s.kind}>
+                  <button aria-current={current && walker?.stage === s.kind} onClick={() => seek(walk.start + s.start + 1e-3)}>
+                    <strong>{stageWords[s.kind].label}</strong>
+                    <em>{seconds(s.seconds)}</em>
+                    <span>{stageWords[s.kind].text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
           {steps.length > 0 && (
             <ul className="steps">
@@ -301,7 +366,9 @@ const Arrow = ({ way }: { way: keyof typeof ways }) => (
 
 /** Lays out all boxes of one size in rows on a pallet or a table. */
 function GridForm({ boxes, places, close }: { boxes: Item[]; places: Item[]; close: () => void }) {
-  const { items, place, job, setMoves, say } = useCell()
+  const { items, place, job, doer, setMoves, say } = useCell()
+  const me = humanoidOf(items)
+  const by = doer === 'humanoid' && me ? 'humanoid' : undefined
   const used = new Set(job.moves.map((m) => m.part))
   const left = boxes.filter((b) => !used.has(b.id))
   const sizes = [...new Map(left.map((b) => [b.size.join(), b])).values()]
@@ -321,10 +388,10 @@ function GridForm({ boxes, places, close }: { boxes: Item[]; places: Item[]; clo
       </div>
     )
   }
-  const room = gridRoom(parts[0], to)
+  const room = gridRoom(parts[0], to, 0, by)
   const { columns, rows } = shape ?? gridShape(parts.length, room)
   const grid = { columns: Math.min(columns, room.columns), rows: Math.min(rows, room.rows) }
-  const next = gridMoves(parts, to, grid, place, world)
+  const next = gridMoves(parts, to, grid, by ? { x: me!.x, y: me!.y, turn: 0 } : place, world, 0, by)
   const spots = grid.columns * grid.rows
   return (
     <div className="grid-form">
@@ -354,7 +421,7 @@ function GridForm({ boxes, places, close }: { boxes: Item[]; places: Item[]; clo
       </div>
       <p className="note-small">
         {spots} {spots === 1 ? 'spot' : 'spots'}, {parts.length} {parts.length === 1 ? 'box' : 'boxes'} free. Up to {room.columns} by {room.rows} fit, with
-        room for the fingers between them.
+        room for the {by ? 'hands' : 'fingers'} between them.
       </p>
       <div className="teach-add">
         <button
@@ -401,6 +468,59 @@ function Method() {
         <li>Not included: delays in the controller, cameras, and waiting for parts.</li>
       </ul>
       <p>Collisions are checked with simplified shapes. This is not a safety assessment.</p>
+    </details>
+  )
+}
+
+/** The walking speed, which is an assumption, and what a plan with a humanoid does not say. */
+export function WalkSpeed({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
+  const setItems = useCell((s) => s.setItems)
+  const items = useCell((s) => s.items)
+  const { usual, range } = WALK_SPEED
+  return (
+    <>
+      <div className="fields walk-speed">
+        <NumberField
+          label="Walking speed"
+          name="Walking speed in metres per second, an assumption"
+          unit=" m/s"
+          digits={2}
+          step={0.1}
+          fine={0.05}
+          min={range[0]}
+          max={range[1]}
+          value={me.pace ?? usual}
+          onChange={(v) => setItems(items.map((i) => (i.id === me.id ? (({ pace: _, ...rest }) => (Math.abs(v - usual) < 1e-6 ? rest : { ...rest, pace: v }))(i) : i)))}
+        />
+      </div>
+      <p className="note-small">
+        <strong>Assumption.</strong> {humanoidCatalog[me.kind].maker} gives no walking speed on its page. So {range[1]} m/s is also the most that can be set here.
+      </p>
+    </>
+  )
+}
+
+function WalkMethod({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
+  const { name, maker } = humanoidCatalog[me.kind]
+  const { payload } = humanoidSpecs[me.kind]
+  return (
+    <details className="method">
+      <summary>How {name} is planned</summary>
+      <WalkSpeed me={me} />
+      <ul>
+        <li>
+          The box may weigh up to {payload.value} kg, from{' '}
+          <a href={payload.source} target="_blank" rel="noreferrer">
+            {maker}
+          </a>
+          .{me.kind === 'g1' && ' That is the value for the arm. It is not doubled for two hands.'}
+        </li>
+        <li>Calculated: every footstep, joint limits, collisions with everything in the cell, and the centre of mass while it stands and lifts.</li>
+        <li>
+          {HONEST.walk} {HONEST.grip}
+        </li>
+        <li>Assumptions: the time for bending, gripping and lifting, and that it takes boxes only from {LOWEST * 1000} mm above the floor up.</li>
+      </ul>
     </details>
   )
 }

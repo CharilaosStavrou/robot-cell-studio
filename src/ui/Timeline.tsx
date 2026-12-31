@@ -5,6 +5,8 @@ import { stepWords } from '../cell/job.ts'
 import { stretchAt } from '../cell/planner.ts'
 import type { Plan, Stretch } from '../cell/planner.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
+import { jobAt, stageAt, stageWords } from '../cell/walker.ts'
+import { kinds } from '../cell/items.ts'
 import { catalog } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
@@ -33,6 +35,17 @@ function mobileText(plan: Plan, time: number): string {
   if (s.kind === 'turn') return `The MiR250 turns on the spot at ${pointName(s.node)}.`
   if (s.kind === 'hand') return `The MiR250 stands at ${pointName(s.node)}. ${stretchLabel(s)} by hand is not shown.`
   return `The MiR250 stands at ${pointName(s.node)}${s.kind === 'wait' ? ' and waits' : ''}.`
+}
+
+/** What the humanoid does at a moment, in one line. */
+function walkerTitle(plan: Plan, time: number): string {
+  const { robot, jobs } = plan.walker!
+  const { short, label } = kinds[robot]
+  const job = jobs[jobAt(plan.walker!, time)]
+  const stage = stageAt(plan.walker!, time)
+  const name = short ?? label
+  if (!stage) return `${name}: ${time > job.start + job.plan.seconds && job === jobs.at(-1) ? 'done' : 'waits'}`
+  return `${name}: ${stageWords[stage].label}${job.plan.box ? `, ${nameOf(plan, job.move)}` : ''}`
 }
 
 /** Play, or pause, and reset. */
@@ -67,23 +80,29 @@ export function useTimelineHeight() {
 
 /** Plays the task: every step in its real length, from the first approach to the return. */
 export function Timeline() {
-  const { plan, outdated, planning, done, failure, mode, speed, setSpeed } = usePlay()
+  const { plan, outdated, planning, stopped, done, failure, mode, speed, setSpeed, cancel, retry } = usePlay()
   const step = usePlay((s) => shownFrame(s)?.step ?? null)
   const parts = useCell((s) => s.job.moves.length)
   const busy = useCell((s) => hasWork({ items: s.items, moves: s.job.moves, route: s.route }))
   const mobile = useCell((s) => s.teachTab === 'mobile')
   const drives = useCell((s) => Boolean(s.route?.points.length))
   const arm = useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
-  const tick = usePlay((s) => (s.plan?.mir ? Math.floor(s.time * 4) / 4 : 0))
+  const tick = usePlay((s) => (s.plan?.mir || s.plan?.walker ? Math.floor(s.time * 4) / 4 : 0))
+  const walks = useCell((s) => s.job.moves.some((m) => m.by))
   // Something to plan, even when it is only a path to drive.
   const count = busy ? Math.max(1, parts) : 0
   const picking = useCell((s) => s.picking)
   const ready = plan !== null && !outdated
   const now = ready && step !== null ? plan.steps[step] : null
-  const finished = now && plan!.mir && tick >= now.start + now.seconds
+  const finished = now && (plan!.mir || plan!.walker) && tick >= now.start + now.seconds
   let [title, text] = ['Teach the first part', 'Click a box, then click where it goes.']
   if (!busy && mobile) [title, text] = ['Draw the path', 'Click on the floor where the MiR250 should drive.']
-  if (now && plan!.mir) {
+  const armTitle = () => (finished || now!.kind === 'wait' || !plan!.loads[now!.move] && now!.kind !== 'return' ? '' : now!.kind === 'return' ? `${arm}: Return` : `${arm}: ${stepWords[now!.kind].label}, ${nameOf(plan!, now!.move)}`)
+  if (now && plan!.walker) {
+    const stage = stageAt(plan!.walker, tick)
+    title = walkerTitle(plan!, tick)
+    text = [stage ? stageWords[stage].text : '', armTitle() && `${armTitle()}.`, plan!.mir ? mobileText(plan!, tick) : ''].filter(Boolean).slice(0, 2).join(' ')
+  } else if (now && plan!.mir) {
     title = !parts ? 'The MiR250 drives its path' : finished ? `${arm}: done` : now.kind === 'wait' ? `${arm}: waits for the MiR250` : now.kind === 'return' ? `${arm}: Return` : `${arm}: ${stepWords[now.kind].label}, ${nameOf(plan!, now.move)}`
     text = mobileText(plan!, tick)
   } else if (now) {
@@ -91,7 +110,9 @@ export function Timeline() {
     text = now.note ?? stepWords[now.kind].text
   } else if (planning && count) {
     title = plan ? 'Outdated, planning again' : 'Planning'
-    text = parts ? `Working out the movements and checking them for collisions: ${done} of ${count} ${count === 1 ? 'part' : 'parts'} done.` : 'Working out the way and checking it for collisions.'
+    text = parts ? `${walks ? 'Checking every step for collisions and balance' : 'Working out the movements and checking them for collisions'}: ${Math.floor(done)} of ${count} ${count === 1 ? 'part' : 'parts'} done.` : 'Working out the way and checking it for collisions.'
+  } else if (stopped && count) {
+    ;[title, text] = ['Planning stopped', 'Change something in the cell or in the task, or plan it again as it is.']
   } else if (failure && count) {
     ;[title, text] = ['This does not work yet', failure.why]
   } else if (ready) {
@@ -107,6 +128,16 @@ export function Timeline() {
           <strong>{title}</strong>
           <p>{text}</p>
         </div>
+        {planning && count > 0 && walks && (
+          <button className="button" onClick={cancel}>
+            Stop planning
+          </button>
+        )}
+        {stopped && count > 0 && (
+          <button className="button" onClick={retry}>
+            Plan again
+          </button>
+        )}
         <div className="segmented tl-speed" role="group" aria-label="Playback speed">
           {SPEEDS.map((s) => (
             <button key={s} aria-pressed={speed === s} onClick={() => setSpeed(s)}>
@@ -119,17 +150,17 @@ export function Timeline() {
             {ready && mode !== 'off' && <Clock />}
             {ready ? `${plan.seconds.toFixed(1)} s` : '–'}
           </strong>
-          <span>{plan?.mir || drives ? 'Total time, estimate' : 'Cycle time, estimate'}</span>
+          <span>{plan?.mir || plan?.walker || drives || walks ? 'Total time, estimate' : 'Cycle time, estimate'}</span>
         </div>
       </div>
       {plan && count > 0 ? (
-        plan.mir ? (
+        plan.mir || plan.walker ? (
           <Rows plan={plan} off={outdated} arm={arm} />
         ) : (
           <Track plan={plan} off={outdated} />
         )
       ) : (
-        <div className="tl-track tl-empty">{planning && count > 0 && <span style={{ width: `${((done + 0.4) / count) * 100}%` }} />}</div>
+        <div className="tl-track tl-empty">{planning && count > 0 && <span style={{ width: `${Math.min(100, ((done + (walks ? 0.05 : 0.4)) / count) * 100)}%` }} />}</div>
       )}
     </section>
   )
@@ -140,21 +171,30 @@ function Clock() {
   return <i>{time.toFixed(1)} / </i>
 }
 
-/** Two robots on one scale of time, each with how long it waits. */
+/** Every robot on one scale of time, each with how long it waits. */
 function Rows({ plan, off, arm }: { plan: Plan; off: boolean; arm: string }) {
-  const { waits } = plan.mir!
-  const idle = plan.loads.length === 0
+  const { mir, walker } = plan
+  const idle = plan.loads.length === 0 || (walker !== undefined && plan.steps.every((s) => s.kind === 'wait'))
+  const waits = (mir && !walker ? mir.waits.arm : 0) + (walker?.waits.arm ?? 0)
   return (
-    <div className="tl-rows">
+    <div className="tl-rows" data-rows={1 + (mir ? 1 : 0) + (walker ? 1 : 0)}>
       <div className="tl-names">
         <span>
           <strong>{arm}</strong>
-          {idle ? 'No task' : `Waits ${waits.arm.toFixed(1)} s`}
+          {idle ? 'No task' : `Waits ${waits.toFixed(1)} s`}
         </span>
-        <span>
-          <strong>MiR250</strong>
-          Waits {waits.mir.toFixed(1)} s
-        </span>
+        {mir && (
+          <span>
+            <strong>MiR250</strong>
+            Waits {mir.waits.mir.toFixed(1)} s
+          </span>
+        )}
+        {walker && (
+          <span>
+            <strong>{kinds[walker.robot].short ?? kinds[walker.robot].label}</strong>
+            Waits {walker.waits.walker.toFixed(1)} s
+          </span>
+        )}
       </div>
       <Track plan={plan} off={off} />
       <p className="tl-key" aria-hidden>
@@ -188,7 +228,9 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     seek(time + by * (e.shiftKey ? 10 : 1))
   }
   const px = (s: number) => (s / plan.seconds) * width
-  const { mir } = plan
+  const { mir, walker } = plan
+  const many = mir !== undefined || walker !== undefined
+  const idle = walker !== undefined && plan.steps.every((s) => s.kind === 'wait')
   const stretch = usePlay((s) => (mir && s.mode !== 'off' ? stretchAt(mir, s.time) : null))
   const groups = plan.steps.reduce<{ move: number; start: number; seconds: number }[]>((all, s) => {
     const last = all.at(-1)
@@ -197,11 +239,11 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     return all
   }, [])
   const share = (s: number) => `${(s / plan.seconds) * 100}%`
-  const label = plan.steps[step] && plan.loads.length ? stepWords[plan.steps[step].kind].label : 'Start'
+  const label = walker && time > 0 ? walkerTitle(plan, time) : plan.steps[step] && plan.loads.length ? stepWords[plan.steps[step].kind].label : 'Start'
   return (
     <div
       ref={root}
-      className={`tl-track${mir ? ' tl-both' : ''}`}
+      className={`tl-track${many ? ' tl-both' : ''}`}
       data-off={off}
       role="slider"
       tabIndex={off ? -1 : 0}
@@ -222,7 +264,7 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     >
       {groups.map((g) => (
         <span key={g.start} className="tl-part" style={{ left: share(g.start), width: share(g.seconds) }}>
-          {mir || g.move === plan.loads.length ? '' : px(g.seconds) > 60 ? nameOf(plan, g.move) : px(g.seconds) > 18 ? g.move + 1 : ''}
+          {many || g.move === plan.loads.length ? '' : px(g.seconds) > 60 ? nameOf(plan, g.move) : px(g.seconds) > 18 ? g.move + 1 : ''}
         </span>
       ))}
       {plan.steps.map((s, i) => (
@@ -230,9 +272,9 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
           key={i}
           className="tl-step"
           data-kind={s.kind}
-          data-state={mir && (s.kind === 'wait' ? 'waiting' : s.kind === 'grip' || s.kind === 'release' ? 'working' : 'moving')}
-          data-now={i === step && !(mir && time > s.start + s.seconds)}
-          hidden={plan.loads.length === 0}
+          data-state={many && (s.kind === 'wait' ? 'waiting' : s.kind === 'grip' || s.kind === 'release' ? 'working' : 'moving')}
+          data-now={i === step && !(many && time > s.start + s.seconds)}
+          hidden={plan.loads.length === 0 || idle}
           title={`${stepWords[s.kind].label}, ${s.seconds.toFixed(1)} s`}
           style={{ left: share(s.start), width: share(s.seconds) }}
         >
@@ -254,6 +296,24 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
           </span>
         )
       })}
+      {walker?.jobs.flatMap((j, k) =>
+        j.plan.stages.map((s) => {
+          const { label: name, state } = stageWords[s.kind]
+          const start = j.start + s.start
+          return (
+            <span
+              key={`w${k} ${s.kind}`}
+              className="tl-step tl-walker"
+              data-state={state}
+              data-now={time > 0 && time >= start && time < start + s.seconds}
+              title={`${name}, ${s.seconds.toFixed(1)} s`}
+              style={{ left: share(start), width: share(s.seconds) }}
+            >
+              {px(s.seconds) > name.length * 7.4 + 10 ? name : ''}
+            </span>
+          )
+        }),
+      )}
       <span className="tl-head" style={{ transform: `translateX(${px(time)}px)` }} />
     </div>
   )
