@@ -1,9 +1,13 @@
 import { catalog, extras } from '../robots/catalog.ts'
+import { humanoidCatalog, DEX3_PAGE, HONEST } from '../robots/humanoidCatalog.ts'
+import type { HumanoidId } from '../robots/humanoids.ts'
 import { parts } from '../robots/models.ts'
 import type { ModelId } from '../robots/models.ts'
 import { Modal } from './Modal.tsx'
 
-const entries = { ...catalog, ...extras }
+const entries = { ...catalog, ...extras, ...humanoidCatalog }
+/** The commit of the MuJoCo Menagerie that both humanoids come from. A test keeps it equal to the data of the models, which are not loaded here. */
+export const HUMANOID_COMMIT = '0b8773a'
 
 const KEYS = [
   ['N, Shift N', 'Select the next or previous object. While the app asks for a part or a place, Enter chooses it.'],
@@ -39,7 +43,7 @@ export function Credits() {
       </dl>
       <h3>Robot models</h3>
       <ul className="credit-list">
-        {(Object.keys(entries) as ModelId[]).map((id) => {
+        {(Object.keys(entries) as (ModelId | HumanoidId)[]).map((id) => {
           const { name, maker, license } = entries[id]
           return (
             <li key={id}>
@@ -51,7 +55,7 @@ export function Credits() {
                 <a href={license.originUrl} target="_blank" rel="noreferrer">
                   {license.origin}
                 </a>
-                , commit {parts[id].source.commit.slice(0, 7)}.
+                , commit {id === 'apollo' || id === 'g1' ? HUMANOID_COMMIT : parts[id].source.commit.slice(0, 7)}.
               </p>
               <p>{license.changes}</p>
               <p>
@@ -89,6 +93,19 @@ export function Credits() {
         Joint positions, axes and limits come from the source models. The app solves the joint angles numerically and
         keeps every joint inside its limits. While you drag, it takes the solution closest to the present pose and changes
         posture only when it finds no way on.
+      </p>
+      <h3>How a humanoid moves</h3>
+      <p className="lead">
+        Every footstep is planned on a free way over the floor, and the angles of legs and arms are solved from where the feet and the
+        palms have to be. A foot on the floor does not slide. Joint limits, collisions with the cell, the arm, the MiR250 and its own body, and
+        the centre of mass above the feet while it stands and lifts are checked in steps of 10 ms. {HONEST.walk} {HONEST.grip}
+      </p>
+      <p className="lead">
+        The limit of 3 kg for a box in the hands of the G1 is our reading of the value that Unitree gives for the arm. Unitree tested the{' '}
+        <a href={DEX3_PAGE} target="_blank" rel="noreferrer">
+          Dex3-1 hand
+        </a>{' '}
+        with 500 g on a 5 cm cylinder. The fingers of Apollo do not move, because the joints in its model are fixed.
       </p>
       <h3>How collisions are found</h3>
       <p className="lead">

@@ -10,8 +10,8 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 | 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | done, OK on 31 December 2026 |
 | 2b. Neutral wrists, taller walk, balance with both weights, G1 lifts a carton | done |
 | 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | done |
-| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | in progress |
-| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | open |
+| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | done |
+| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | in progress |
 
 ## Plan
 
@@ -128,3 +128,14 @@ The G1 takes boxes up to 3 kg from tables of 40 to 75 cm and puts them on tables
 - `/?humanoids` is gone.
 
 Known limits: Apollo needs a box near an edge (about 30 cm to the middle of the box on a pallet), and does not take boxes from the floor.
+
+## Step 4, everywhere else in the app
+
+- **Gallery:** two cards with a picture, the official figures with their links, and what they do not say. The 3D model is loaded only when the humanoid is in the cell.
+- **Panel of the humanoid:** the same card, the walking speed as a labelled assumption (0.3 to 0.7 m/s), "Teach it a task", and a button for the other humanoid.
+- **2D plan:** footprint, shoulders, head and which way it looks; every footstep and the line it walks. While it plays, the feet that are down now stand out.
+- **Timeline:** a row for the humanoid under the arm and the MiR250, with its waiting time.
+- **Undo, saving, JSON, link:** work as for every other item. Walking speed, humanoids and "done by" are checked as strictly as the rest: out of range is refused with a message, a second humanoid and moves that nobody can do are left out and counted.
+- **PDF:** the humanoid, its heaviest box against its own limit, footsteps in the layout, waiting times, and its assumptions.
+- **Compare robots** compares arms only. What the humanoid does counts as done.
+- Three numbers in `tests/cell.test.ts` changed, because the test adds one of every kind of item and there is one more now.

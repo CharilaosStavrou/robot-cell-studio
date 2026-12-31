@@ -14,6 +14,10 @@ import { crewFixes } from '../src/humanoid/fixes.ts'
 import { findWay, groundOf, roomAt } from '../src/humanoid/way.ts'
 import { startHistory, useCell } from '../src/state/cell.ts'
 import { useStudio } from '../src/state/store.ts'
+import { readFileSync } from 'node:fs'
+import { printsOf } from '../src/cell/walker.ts'
+import { reportPage } from '../src/report/page.ts'
+import { HUMANOID_COMMIT } from '../src/ui/Credits.tsx'
 import { alone, box, carton, cellOf, fence, pallet, table, who } from './humanoid-cells.ts'
 
 const change = (input: PlanInput, id: string, patch: Partial<Item>): PlanInput => ({ ...input, items: input.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })
@@ -178,5 +182,28 @@ describe('teaching a humanoid', () => {
     expect(s().job.moves).toHaveLength(1)
     expect(humanoidOf(s().items)?.id).toBe('apollo-1')
     expect(s().doer).toBe('humanoid')
+  })
+})
+
+describe('what is drawn and written about a humanoid', () => {
+  it('has every footstep in the plan from above, each foot in one place at a time', () => {
+    const result = planAll(alone)
+    if (!result.ok) throw new Error(result.why)
+    const walker = result.plan.walker!
+    const { prints, line } = printsOf(walker)
+    const steps = walker.jobs.reduce((n, j) => n + j.plan.steps.length, 0)
+    expect(prints).toHaveLength(steps + 2)
+    expect(line).toHaveLength(steps + 1)
+    for (let t = 0; t < result.plan.seconds; t += 0.05) {
+      const down = prints.filter((p) => p.from <= t && p.to >= t).length
+      expect([1, 2]).toContain(down)
+    }
+    const { robot, gripper, closed, joints, place, items, moves } = alone
+    const pdf = reportPage({ cell: { name: 'Apollo', robot: { model: robot, gripper, closed, joints, ...place }, items, job: { moves } }, picture: null, date: '1 January 2027', line: null, plan: result.plan, drawText: () => null })
+    const text = [...Buffer.from(pdf.bytes('Apollo')).toString('latin1').matchAll(/<([0-9a-f]*)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join(' ')
+    for (const words of ['Apptronik Apollo', '8.0 of 25 kg', 'Walking speed, assumed', 'Balance while walking', 'Small shapes: footsteps']) expect(text).toContain(words)
+  }, 60_000)
+  it('names the commit that both models come from', () => {
+    for (const id of ['apollo', 'g1']) expect(JSON.parse(readFileSync(`src/robots/data/${id}.json`, 'utf8')).source.commit.slice(0, 7)).toBe(HUMANOID_COMMIT)
   })
 })

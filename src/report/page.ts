@@ -1,6 +1,6 @@
 /** What stands on the one page of the report, and where. It knows nothing of the browser. */
 import type { Cell } from '../cell/file.ts'
-import { itemName, toCell, weightOf } from '../cell/items.ts'
+import { humanoidOf, isHumanoid, itemName, toCell, weightOf } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { STAND_RADIUS } from '../cell/check.ts'
 import { checkPart, percent } from '../cell/load.ts'
@@ -9,7 +9,9 @@ import type { Shares, State } from '../cell/production.ts'
 import type { Plan } from '../cell/planner.ts'
 import type { Result } from '../cell/runLine.ts'
 import { ASSUMED } from '../cell/track.ts'
+import { SOLE, printsOf } from '../cell/walker.ts'
 import { catalog, mirSpecs } from '../robots/catalog.ts'
+import { HONEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { armModel } from '../robots/models.ts'
 import { PAGE, Pdf, textWidth, wrap, writable } from './pdf.ts'
 import type { Color, Photo } from './pdf.ts'
@@ -66,7 +68,7 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
   const middle = LEFT + 285
   const top = y
   heading(pdf, LEFT, top, 'Layout, in millimetres')
-  drawLayout(pdf, cell, { x: LEFT, y: top + 10, w: 262, h: 214 })
+  drawLayout(pdf, cell, line ? null : plan, { x: LEFT, y: top + 10, w: 262, h: 214 })
   heading(pdf, middle, top, 'Results, estimated')
   let r = top + 18
   const fact = (label: string, value: string) => {
@@ -85,11 +87,22 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     }
   }
   fact('Robot arm', name)
-  const parts = line ? [line.line.part] : plan ? plan.loads.map((l) => items.find((i) => i.id === l.id)!).filter(Boolean) : items.filter((i) => i.kind === 'box')
+  const me = humanoidOf(items)
+  const walker = line ? undefined : plan?.walker
+  const carried = (walker?.jobs ?? []).flatMap((j) => j.plan.box ?? [])
+  if (me) fact('Humanoid', `${humanoidCatalog[me.kind].maker} ${humanoidCatalog[me.kind].name}`)
+  // Each robot is held against its own limit.
+  const own = plan?.walker ? new Set(plan.steps.flatMap((s) => (s.kind === 'lift' ? plan.loads[s.move].id : []))) : null
+  const parts = line ? [line.line.part] : plan ? plan.loads.filter((l) => !own || own.has(l.id)).map((l) => items.find((i) => i.id === l.id)!).filter(Boolean) : items.filter((i) => i.kind === 'box')
   const heavy = [...parts].sort((a, b) => weightOf(b) - weightOf(a))[0]
   if (heavy) {
     const { load, payload, share } = checkPart(heavy, robot.model, robot.gripper)
     fact('Heaviest part, with gripper', payload === null ? `${load.toFixed(1)} kg, payload not verified` : `${load.toFixed(1)} of ${payload} kg (${percent(share!)})`)
+  }
+  if (me && carried.length) {
+    const most = Math.max(...carried.map(weightOf))
+    const { payload } = humanoidSpecs[me.kind]
+    fact(`Heaviest box, ${itemName(me)}`, `${most.toFixed(1)} of ${payload.value} kg (${percent(most / payload.value)})`)
   }
   if (line) {
     const { outcome } = line
@@ -107,10 +120,14 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     r += 3
     say(neckText(line, name)[0], INK)
   } else if (plan) {
-    fact(plan.mir ? 'Total time' : 'Cycle time', `${plan.seconds.toFixed(1)} s`)
+    fact(plan.mir || walker ? 'Total time' : 'Cycle time', `${plan.seconds.toFixed(1)} s`)
     fact('Parts moved', String(plan.loads.length))
-    if (plan.loads.length) fact('Parts per hour, if repeated', ((plan.loads.length * 3600) / plan.seconds).toFixed(0))
-    if (plan.mir) fact('Waiting', `arm ${plan.mir.waits.arm.toFixed(1)} s, MiR250 ${plan.mir.waits.mir.toFixed(1)} s`)
+    if (plan.loads.length && !walker) fact('Parts per hour, if repeated', ((plan.loads.length * 3600) / plan.seconds).toFixed(0))
+    if (me && walker) {
+      fact(`Carried by ${itemName(me)}`, String(carried.length))
+      fact('Walking speed, assumed', `${walker.speed} m/s`)
+      if (carried.length < plan.loads.length) fact('Waiting', `arm ${walker.waits.arm.toFixed(1)} s, ${itemName(me)} ${walker.waits.walker.toFixed(1)} s`)
+    } else if (plan.mir) fact('Waiting', `arm ${plan.mir.waits.arm.toFixed(1)} s, MiR250 ${plan.mir.waits.mir.toFixed(1)} s`)
   } else {
     r += 2
     say('No task has been planned in this cell, so there are no times.')
@@ -156,6 +173,12 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     'The load check compares weights only. The centre of gravity, speed and acceleration also matter, so check the payload diagram of the maker.',
     ...(line ? ['Every shift runs without breakdowns, breaks or missing parts. The door and process times are the values set in the app.'] : []),
     ...(mobile ? [`The MiR250 drives at up to ${mirSpecs.speed.value} m/s (data sheet). Its acceleration, and the speed at which it docks, are assumed.`] : []),
+    ...(me && walker
+      ? [
+          `${itemName(me)}: up to ${humanoidSpecs[me.kind].payload.value} kg (${humanoidCatalog[me.kind].maker})${me.kind === 'g1' ? ', the value for the arm, not doubled for two hands' : ''}. The walking speed of ${walker.speed} m/s${walker.speed === WALK_SPEED.usual ? '' : ', set in the app,'} and the time for bending and gripping are assumed.`,
+          `The centre of mass is above the feet while it stands and lifts. ${HONEST.walk} ${HONEST.grip}`,
+        ]
+      : []),
     'Collisions are checked with simplified shapes. People are not simulated.',
   ]
   for (const n of notes) {
@@ -177,10 +200,11 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
 const heading = (pdf: Pdf, x: number, y: number, text: string) => pdf.text(x, y, text, { size: 11, bold: true })
 
 /** The cell from above, with the size of everything together and the reach of the arm. */
-function drawLayout(pdf: Pdf, { items, robot, route }: Cell, box: { x: number; y: number; w: number; h: number }) {
+function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, box: { x: number; y: number; w: number; h: number }) {
   const corner = (i: Item) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => toCell(i, (a * i.size[0]) / 2, (b * i.size[1]) / 2))
   const way = [...(items.filter((i) => i.kind === 'mir').map((i): [number, number] => [i.x, i.y])), ...(route?.points ?? []).map((p): [number, number] => [p.x, p.y])]
-  const all = [...items.flatMap(corner), [robot.x - STAND_RADIUS, robot.y - STAND_RADIUS], [robot.x + STAND_RADIUS, robot.y + STAND_RADIUS], ...way]
+  const steps = plan?.walker ? printsOf(plan.walker) : null
+  const all = [...(steps?.line ?? []), ...items.flatMap(corner), [robot.x - STAND_RADIUS, robot.y - STAND_RADIUS], [robot.x + STAND_RADIUS, robot.y + STAND_RADIUS], ...way]
   const [x0, x1] = [Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0]))]
   const [y0, y1] = [Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[1]))]
   // Room for the two dimension lines on the left and below.
@@ -191,6 +215,14 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, box: { x: number; y
   const paint: Record<Item['kind'], Color> = { table: [238, 240, 242], conveyor: [226, 230, 234], pallet: [240, 226, 200], box: [214, 190, 156], fence: [240, 190, 60], cnc: [222, 226, 230], mir: [110, 118, 126], apollo: [198, 206, 214], g1: [198, 206, 214] }
   if (route?.points.length) pdf.shape(way.map(at), { line: BLUE, width: 1, open: true, dash: '4 3' })
   for (const i of [...items].sort((a, b) => a.z - b.z)) pdf.shape(corner(i).map(at), { fill: paint[i.kind], line: INK, width: 0.6 })
+  if (steps) {
+    const [long, wide] = SOLE[plan!.walker!.robot]
+    pdf.shape(steps.line.map(at), { line: BLUE, width: 0.5, open: true })
+    for (const { x, y, a } of steps.prints) {
+      const foot = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [x + (Math.cos(a) * u * long - Math.sin(a) * v * wide) / 2, y + (Math.sin(a) * u * long + Math.cos(a) * v * wide) / 2])
+      pdf.shape(foot.map(at), { line: BLUE, width: 0.4 })
+    }
+  }
   const [rx, ry] = at([robot.x, robot.y])
   pdf.circle(rx, ry, STAND_RADIUS * k, { fill: [255, 255, 255], line: INK, width: 0.9 })
   pdf.circle(rx, ry, 1.6, { fill: BLUE })
@@ -213,10 +245,10 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, box: { x: number; y
     const label = itemName(i)
     const own = corner(i).map(at)
     const [x0, x1, y0] = [Math.min(...own.map((p) => p[0])), Math.max(...own.map((p) => p[0])), Math.min(...own.map((p) => p[1]))]
-    const inside = textWidth(label, 6.5) < x1 - x0 - 2
+    const inside = !isHumanoid(i.kind) && textWidth(label, 6.5) < x1 - x0 - 2
     pdf.text(cx, inside ? cy + 2.3 : y0 - 2.5, label, { size: 6.5, align: 'middle', color: inside && i.kind === 'mir' ? [255, 255, 255] : INK })
   }
-  pdf.text(box.x, box.y + box.h + 9, `Dashed circle: reach of the arm with gripper, ${mm(reach)}.${route?.points.length ? ' Dashed line: path of the MiR250.' : ''}`, { size: 7, color: GREY })
+  pdf.text(box.x, box.y + box.h + 9, `Dashed circle: reach of the arm with gripper, ${mm(reach)}.${route?.points.length ? ' Dashed line: path of the MiR250.' : ''}${steps ? ' Small shapes: footsteps.' : ''}`, { size: 7, color: GREY })
   // Dimensions of everything together.
   const [a, b] = [at([x0, y0]), at([x1, y1])]
   const [below, left] = [a[1] + 11, a[0] - 11]
