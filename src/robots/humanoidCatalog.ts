@@ -25,6 +25,12 @@ export const humanoidSpecs: Record<HumanoidId, { height: Spec; weight: Spec; pay
   },
 }
 
+/** The same page of Unitree: the battery holds 9000 mAh, and the charger gives 54 V and 5 A. Apptronik says nothing about charging. */
+export const g1Battery: { holds: Spec; charger: Spec } = {
+  holds: { value: 9, unit: 'Ah', source: G1_PAGE },
+  charger: { value: 5, unit: 'A', source: G1_PAGE },
+}
+
 export interface HumanoidEntry extends PartEntry {
   short: string
   blurb: string

@@ -6,8 +6,8 @@ Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before 
 
 | Step | State |
 | --- | --- |
-| 1. Battery of the humanoids, calculation and tests | in work |
-| 2. Vacuum gripper for the arms | open |
+| 1. Battery of the humanoids, calculation and tests | done |
+| 2. Vacuum gripper for the arms | in work |
 | 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | open |
 | 4. "Humanoid or arm?" | after the OK |
 | 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | after the OK |
@@ -25,6 +25,18 @@ Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 **Battery station.** A new thing for the cell, drawn by us. One per cell. When there is none, the app looks for a free place with a way to it and offers that.
 
 **First page.** 2658 kB on `main`, and not more after this. What only production or a humanoid needs is loaded when it is opened.
+
+## Step 1, battery
+
+- `src/cell/power.ts` keeps the batteries, `simulate` in `production.ts` asks it between two boxes. Nothing of it is used by an arm.
+- **By hand:** 8 h, full at the start, swap at 20 %, 30 s for a box, 130 s for a stop. Apollo goes at 11,530 s and 23,180 s: 2 swaps, 951 boxes. The G1 goes at 5,770, 11,660, 17,550 and 23,440 s: 4 swaps, 942 boxes. `tests/power.test.ts` has the sums.
+- **Charging time** means from empty to full, and it goes evenly: a battery that still has 20 % needs 80 % of it. That fits the 1.8 h for the G1, which are for all of its 9 Ah.
+- For the G1 the charging time is never less than 1.8 h, whatever is set.
+- A spare battery goes to its charger when the swap is done. Each spare one has a charger of its own.
+- While it waits at the station for a spare one, the robot is on and its battery goes down.
+- It goes when the battery reaches the level while it waits for a box, or else after the box that it has begun.
+- Our start values: swap at 20 %, 2 min for a swap, 2 h for charging, 3 batteries with the one in the robot. The same for both robots.
+- The bottleneck is found by making each one 10 % quicker. With that rule the robot itself always comes before its battery, because a quicker robot moves more boxes with every charge. So the sentence has to say how much time the battery costs too.
 
 # Phase 5A: two humanoid robots
 

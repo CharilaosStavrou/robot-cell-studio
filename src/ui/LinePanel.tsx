@@ -280,7 +280,7 @@ function WhatIf({ result }: { result: Result }) {
   )
 }
 
-const short = { machine: 'Machine', belt: 'Conveyor', arm: 'Arm', mobile: 'MiR250', change: 'Pallet change' }
+const short = { machine: 'Machine', belt: 'Conveyor', arm: 'Arm', mobile: 'MiR250', change: 'Pallet change', battery: 'Battery' }
 function Compare({ before, after, title, show, arm, busy, done }: {
   before: Result
   after: Result | null
