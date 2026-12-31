@@ -4,7 +4,7 @@
  * its checks and the picture, so what is checked is what is seen.
  */
 import type { Pose } from '../kinematics/fk.ts'
-import { norm, quatFromAxisAngle, quatMul, rotate, rotationError, scale, sub } from '../kinematics/math.ts'
+import { add, quatFromAxisAngle, quatMul, rotate, scale, sub } from '../kinematics/math.ts'
 import type { Quat, Vec3 } from '../kinematics/math.ts'
 import type { HumanoidModel, Pair } from '../kinematics/model.ts'
 import type { Item } from '../cell/items.ts'
@@ -14,7 +14,7 @@ import { bodyPoses, within } from './body.ts'
 import type { BodyPose } from './body.ts'
 import { ease, smoothAt, soleAt, weightKnots } from './gait.ts'
 import type { Feet, Footstep, Stride } from './gait.ts'
-import { armOf, legOf, solveLimb } from './limb.ts'
+import { armOf, endOf, legOf, solveLimb } from './limb.ts'
 import type { Limb } from './limb.ts'
 
 /** What differs from robot to robot in how it moves. Not from a data sheet: chosen so that it looks right. */
@@ -27,31 +27,35 @@ export interface Manner {
   stride: Stride
   /** Angles of the left leg with a bent knee, where the search for a leg starts. */
   bent: number[]
-  /** Angles of the left arm when it hangs. The right one mirrors them. */
+  /** Angles of the left arm when it hangs, with the palm to the thigh and the fingers down. The right one mirrors them. */
   hang: number[]
-  /** Which joint of an arm swings it, and which bends the elbow. Both go forward with negative angles. */
+  /**
+   * Which joint of an arm swings it, which bends the elbow and which tips the hand ahead. The first
+   * two go forward with negative angles. The third goes against them, so that the hand hangs down.
+   */
   shoulder: number
   elbow: number
+  wrist: number
   /** +1 for the joints of the right arm that turn the same way as the left ones, else -1. */
   mirror: number[]
   mirrorLeg: number[]
 }
 export const manners: Record<HumanoidId, Manner> = {
   apollo: {
-    hip: 1.035, weight: 0.92, taller: 0.035,
+    hip: 1.075, weight: 0.92, taller: 0.008,
     stride: { half: 0.125, length: 0.42, seconds: 0.6, turn: 0.42, lift: 0.075 },
     bent: [0.08, 0.1, -0.48, 1.03, -0.03, -0.58],
-    hang: [0.16, 0, 0.12, -0.42, 0, 0, 0.1],
-    shoulder: 2, elbow: 3,
+    hang: [0.2, 0, 0.1, -0.34, 0.283, 0.132, -0.134],
+    shoulder: 2, elbow: 3, wrist: 5,
     mirror: [-1, -1, 1, 1, -1, 1, -1],
     mirrorLeg: [-1, -1, 1, 1, -1, 1],
   },
   g1: {
-    hip: 0.73, weight: 0.62, taller: 0.052,
+    hip: 0.755, weight: 0.62, taller: 0.027,
     stride: { half: 0.1185, length: 0.28, seconds: 0.4, turn: 0.36, lift: 0.055 },
     bent: [-0.35, 0, 0, 0.7, -0.35, 0],
-    hang: [0.12, 0.2, 0, 1.18, 0, 0, 0],
-    shoulder: 0, elbow: 3,
+    hang: [0.1, 0.26, 0, 1.25, -0.024, 0.124, -0.256],
+    shoulder: 0, elbow: 3, wrist: 5,
     mirror: [1, -1, -1, 1, -1, 1, -1],
     mirrorLeg: [1, -1, -1, 1, 1, -1],
   },
@@ -86,13 +90,14 @@ export type ArmPhase = { start: number; seconds: number } & (
   /** The palms press, or let go, and nothing moves. */
   | { kind: 'press'; box: Pose }
   /**
-   * From where the box stands to where it is carried, or back. `rest` and `ride` say how it sits in
-   * front of the chest at both ends, so that arms and body work together. Close to where it stands
-   * it goes straight up or down.
+   * From where the box stands to where it is carried, or back. `rest` and `ride` are the angles of
+   * the arms at both ends. In between the arms go from one to the other, so that no joint leaves
+   * the range between two good poses, and the box goes along. Close to where it stands it goes
+   * straight up or down.
    */
-  | { kind: 'lift' | 'lower'; rest: Pose; ride: Pose }
+  | { kind: 'lift' | 'lower'; rest: Pair<number[]>; ride: Pair<number[]> }
   /** The box rides along with the chest. */
-  | { kind: 'carry'; angles: Pair<number[]>; ride: Pose }
+  | { kind: 'carry'; angles: Pair<number[]> }
 )
 
 /** Share of a lift in which the body bends or straightens. The rest is the straight way at the box. */
@@ -120,10 +125,12 @@ export interface HumanoidPlan {
 }
 
 const SWING = 0.62
-const FLEX = 0.45
+const FLEX = 0.32
+const LEVEL = 0.5
 const TWIST = 0.13
 const COUNTER = 0.7
-const BOB = 0.07
+/** The pelvis comes down when the feet are far apart, about 5 cm for Apollo, as with a person. Without it the knees would have to stay more bent. */
+const BOB = 0.3
 /** Seconds that the eyes are ahead of the body in a turn. */
 const GLANCE = 0.7
 
@@ -145,20 +152,37 @@ export const postureAt = (plan: Pick<HumanoidPlan, 'posture' | 'changes'>, time:
   }, plan.posture)
 
 const about = (axis: 0 | 1 | 2, angle: number): Quat => quatFromAxisAngle([0, 1, 2].map((k) => (k === axis ? 1 : 0)) as Vec3, angle)
-/** Part of the way from one place to another. */
-function toward(a: Pose, b: Pose, share: number): Pose {
-  const turn = rotationError(a.quat, b.quat)
-  const angle = norm(turn)
-  return {
-    pos: a.pos.map((v, k) => v + (b.pos[k] - v) * share) as Vec3,
-    quat: angle < 1e-9 ? b.quat : quatMul(quatFromAxisAngle(scale(turn, 1 / angle), angle * share), a.quat),
-  }
+/** Where the box is while it is put down (or lifted, backwards), for a share `v` of the time, and what the arms stay close to. */
+export function boxBetween(id: HumanoidId, chest: Pose, grip: Grip, ride: Pair<number[]>, rest: Pair<number[]>, v: number): { box: Pose; near: Pair<number[]> } {
+  const share = ease(v / BENDS)
+  const near = ride.map((from, side) => from.map((q, i) => q + (rest[side][i] - q) * share)) as Pair<number[]>
+  const { pos, quat } = within(chest, boxInHands(id, grip, near))
+  return { box: { pos: [pos[0], pos[1], pos[2] + HOVER * ease(v / 0.5) * (1 - ease((v - 0.5) / 0.5))], quat }, near }
 }
-
-/** Where the box is while it is put down (or lifted, backwards), for a share `v` of the time. */
-export function boxBetween(chest: Pose, ride: Pose, rest: Pose, v: number): Pose {
-  const { pos, quat } = within(chest, toward(ride, rest, ease(v / BENDS)))
-  return { pos: [pos[0], pos[1], pos[2] + HOVER * ease(v / 0.5) * (1 - ease((v - 0.5) / 0.5))], quat }
+/**
+ * The place of a box between two palms, seen from the chest. The arms mirror each other, so the box
+ * stays in the middle and does not roll. How far ahead it is, how high and how much it leans come
+ * from the average of both hands.
+ */
+export function boxInHands(id: HumanoidId, grip: Grip, angles: Pair<number[]>): Pose {
+  const model = humanoids[id]
+  const { arms } = limbsOf(id)
+  let [x, z, sin, cos] = [0, 0, 0, 0]
+  arms.forEach((arm, side) => {
+    const palm = endOf(model, arm, angles[side])
+    const ahead = rotate(palm.quat, [1, 0, 0])
+    x += palm.pos[0] / 2
+    z += palm.pos[2] / 2
+    cos += ahead[0]
+    sin -= ahead[2]
+  })
+  // The same direction and the middle between the palms, seen from the box.
+  const middle = scale(add(grip.palms[0].pos, grip.palms[1].pos), 0.5)
+  const fingers = rotate(grip.palms[0].quat, [1, 0, 0])
+  const facing = Math.atan2(fingers[1], fingers[0])
+  const down = Math.atan2(-fingers[2], Math.hypot(fingers[0], fingers[1]))
+  const quat = quatMul(about(1, Math.atan2(sin, cos) - down), about(2, -facing))
+  return { pos: sub([x, 0, z], rotate(quat, middle)), quat }
 }
 /** The same for the hands on their way to a box or from it: how far aside and above they are. */
 export const openAt = (open: Opening, v: number): Opening => [open[0] * ease(v / 0.7), open[1] * ease((v - 0.25) / 0.75)]
@@ -228,6 +252,16 @@ export function chestOf(model: HumanoidModel, { root, waist }: Pick<Trunk, 'root
   return pose
 }
 
+/** Metres that the elbows stick out past the shoulders to the side, on the side where it is more. */
+export function flare(id: HumanoidId, angles: Pair<number[]>): number {
+  const model = humanoids[id]
+  return Math.max(...limbsOf(id).arms.map((arm, side) => {
+    const elbow = arm.links.findIndex((l) => model.links[l].joint === arm.joints[3])
+    const at = endOf(model, { ...arm, links: arm.links.slice(0, elbow + 1), end: { link: arm.links[elbow], pos: [0, 0, 0], quat: [0, 0, 0, 1] } }, angles[side])
+    return Math.abs(at.pos[1]) - Math.abs(model.links[arm.links[0]].pos[1])
+  }))
+}
+
 /** Angles for joints that turn about one axis of the body each: yaw, roll, pitch. */
 export function spread(model: HumanoidModel, joints: readonly number[], [yaw, roll, pitch]: readonly number[], q: number[]) {
   for (const j of joints) {
@@ -240,7 +274,7 @@ export function spread(model: HumanoidModel, joints: readonly number[], [yaw, ro
 /** Where an arm that holds a box likes to be: elbows down and a little out. */
 export const HOLD: Record<HumanoidId, number[]> = {
   apollo: [0.25, 0, -0.35, -1.35, 0, 0, 0.2],
-  g1: [-0.3, 0.25, 0, 0.35, 0, 0, 0],
+  g1: [0.15, 0.12, 0, 0.05, 0, 0, 0],
 }
 export const holding = (id: HumanoidId): Pair<number[]> => [HOLD[id], mirrored(manners[id], HOLD[id])]
 
@@ -275,6 +309,7 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
   let box: Pose | null = null
   let palms: Pair<Pose> | null = null
   let angles: Pair<number[]> | null = null
+  let near = holding(plan.robot)
   if (phase.kind === 'free') {
     const k = ease(u)
     angles = phase.from.map((from, side) => from.map((v, i) => v + (phase.to[side][i] - v) * k)) as Pair<number[]>
@@ -283,6 +318,7 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
       const forward = (side ? -1 : 1) * trunk.swing
       a[manner.shoulder] -= SWING * forward
       a[manner.elbow] -= FLEX * forward
+      a[manner.wrist] += LEVEL * forward
     })
   } else if (phase.kind === 'close' || phase.kind === 'open') {
     const v = phase.kind === 'open' ? u : 1 - u
@@ -291,16 +327,17 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
     palms = palmsAt(plan.grip!, phase.box)
   } else if (phase.kind === 'carry') {
     angles = phase.angles
-    box = within(chestOf(model, trunk), phase.ride)
+    box = within(chestOf(model, trunk), boxInHands(plan.robot, plan.grip!, angles))
   } else if (phase.kind === 'lift' || phase.kind === 'lower') {
-    box = boxBetween(chestOf(model, trunk), phase.ride, phase.rest, phase.kind === 'lower' ? u : 1 - u)
+    const now = boxBetween(plan.robot, chestOf(model, trunk), plan.grip!, phase.ride, phase.rest, phase.kind === 'lower' ? u : 1 - u)
+    ;({ box, near } = now)
     palms = palmsAt(plan.grip!, box)
   }
   const chest = palms && chestOf(model, trunk)
   arms.forEach((arm, side) => {
     let own = angles?.[side]
     if (palms && chest) {
-      const s = solveLimb(model, arm, chest, palms[side], holding(plan.robot)[side])
+      const s = solveLimb(model, arm, chest, palms[side], near[side])
       own = s.q
       off = Math.max(off, s.off)
     }
@@ -312,16 +349,20 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
 
 /** Fingers close around a box while the palms come close, and open again after. */
 function fingersAt(model: HumanoidModel, plan: HumanoidPlan, time: number, q: number[]) {
-  const { hold } = model
-  if (!hold) return
+  if (!model.hold) return
   const shut = plan.arms.reduce((sum, p) => {
     if (p.kind !== 'close' && p.kind !== 'open') return sum
     return sum + (p.kind === 'close' ? 1 : -1) * ease((time - p.start) / p.seconds)
   }, 0)
-  model.groups.fingers.forEach((list, side) => list.forEach((j, i) => (q[j] = hold[side][i] * shut + (1 - shut) * open(model, j, hold[side][i]))))
+  bendFingers(model, q, shut)
 }
-/** Open fingers are straight, except for the thumb, which stays out of the way. */
-const open = (model: HumanoidModel, j: number, held: number) => (model.joints[j].name.includes('thumb') ? held : 0)
+/** From open (0) to closed around a box (1). A hand without finger joints stays as it is. */
+export function bendFingers(model: HumanoidModel, q: number[], shut: number) {
+  const { hold, groups } = model
+  if (hold) groups.fingers.forEach((list, side) => list.forEach((j, i) => (q[j] = hold[side][i] * shut + (1 - shut) * open(model, j, hold[side][i]))))
+}
+/** Open fingers are almost straight, except for the thumb, which stays out of the way. */
+const open = (model: HumanoidModel, j: number, held: number) => (model.joints[j].name.includes('thumb') ? held : held * 0.15)
 
 /** All links in the cell at one moment. */
 export const linksAt = (plan: HumanoidPlan, moment: Moment): Pose[] => bodyPoses(humanoids[plan.robot], moment)

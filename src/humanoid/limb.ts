@@ -7,7 +7,7 @@
  * far gives way more easily than one that cannot, which keeps the wrist off its limits.
  */
 import type { Pose } from '../kinematics/fk.ts'
-import { quatConj, quatMul, rotate, rotationError, sub } from '../kinematics/math.ts'
+import { quatConj, quatFromAxisAngle, quatMul, rotate, rotationError, sub } from '../kinematics/math.ts'
 import type { Quat, Vec3 } from '../kinematics/math.ts'
 import type { HumanoidModel, ToolFrame } from '../kinematics/model.ts'
 import { within } from './body.ts'
@@ -202,6 +202,17 @@ function towards(n: number, held: number, off: number, give: number[]) {
     for (let r = 0; r < 6; r++) sum += J[7 * r + i] * y[r]
     step[i] = pull[i] + sum * give[i]
   }
+}
+
+/** Where the palm or sole is, seen from the link that carries the limb. */
+export function endOf(model: HumanoidModel, limb: Limb, q: readonly number[]): Pose {
+  let pose: Pose = { pos: [0, 0, 0], quat: [0, 0, 0, 1] }
+  for (const l of limb.links) {
+    const link = model.links[l]
+    pose = within(pose, link)
+    if (link.joint !== null) pose = { pos: pose.pos, quat: quatMul(pose.quat, quatFromAxisAngle(model.joints[link.joint].axis, q[limb.joints.indexOf(link.joint)])) }
+  }
+  return within(pose, limb.end)
 }
 
 /** Where something is, seen from a frame. */

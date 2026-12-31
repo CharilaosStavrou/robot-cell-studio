@@ -44,7 +44,8 @@ export default function HumanoidSlice() {
   const [plan, setPlan] = useState<HumanoidPlan | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
-    fetch(planUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then(setPlan, () => setFailed(true))
+    const file = import.meta.env.DEV && query.get('file')
+    fetch(file || planUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((f) => setPlan(f.plan ?? f), () => setFailed(true))
   }, [])
   if (failed) return <p className="slice-note">The plan did not load. Reload the page to try again.</p>
   return plan ? <Show plan={plan} /> : <p className="slice-note">Loading the robots</p>
@@ -212,7 +213,7 @@ function Cell({ plan, weight }: { plan: HumanoidPlan; weight: boolean }) {
   }, -1)
   return (
     <>
-      {sliceInput.items.map((item) => {
+      {plan.worlds[0].map((item) => {
         const Shape = shapes[item.kind]
         return (
           <group key={item.id} ref={item.id === sliceInput.box ? box : undefined} position={[item.x, item.z, -item.y]} rotation={[0, (item.turn * Math.PI) / 180, 0]}>
@@ -220,8 +221,8 @@ function Cell({ plan, weight }: { plan: HumanoidPlan; weight: boolean }) {
           </group>
         )
       })}
-      <Humanoid id="apollo" pose={now} />
-      <Humanoid id="g1" pose={() => still} />
+      <Humanoid id={plan.robot} pose={now} />
+      {plan.robot === 'apollo' && <Humanoid id="g1" pose={() => still} />}
       {weight && <Weight plan={plan} now={now} />}
     </>
   )
@@ -236,10 +237,10 @@ function Weight({ plan, now }: { plan: HumanoidPlan; now: () => Moment }) {
   useFrame(() => {
     const m = now()
     const load = loadAt(plan, m, clock.time)
-    const { at } = balance('apollo', m, load)
+    const { at } = balance(plan.robot, m, load)
     dot.current?.position.set(at[0], 0.006, -at[1])
     ball.current?.position.set(at[0], at[2], -at[1])
-    const model = humanoids.apollo
+    const model = humanoids[plan.robot]
     const poses = bodyPoses(model, m)
     const area = walking(plan, clock.time) ? [] : support(model, model.soles.map((s) => frameOf(poses, s)))
     const key = area.flat().map((v) => v.toFixed(3)).join()

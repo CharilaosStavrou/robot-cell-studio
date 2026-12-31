@@ -7,10 +7,11 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 | Step | State |
 | --- | --- |
 | 1. Convert Apollo and G1, check against MuJoCo | done |
-| 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | done, waits for the OK |
-| 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | waits for the OK |
-| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | waits for the OK |
-| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop** | waits for the OK |
+| 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | done, OK on 31 December 2026 |
+| 2b. Neutral wrists, taller walk, balance with both weights, G1 lifts a carton | done |
+| 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | open |
+| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | open |
+| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | open |
 
 ## Plan
 
@@ -85,3 +86,31 @@ First page load without a humanoid: 1.5 kB more than `main`, of 2657 kB.
 
 - Unitree's page for the Dex3-1 hand of the G1 gives a load of 500 g in a test with a 5 cm cylinder. The limit of 3 kg for a box between both hands comes from the arm. To be said in the app.
 - Official values still have to be read on the pages of the makers (see above).
+
+## After the OK: what changed in the brief
+
+- Official values, read by Charilaos on the pages of the makers. Apollo ([Apptronik, 23 August 2023](https://apptronik.com/news-collection/apptronik-unveils-apollo)): 5 ft 8 in, 160 lb, lifts 55 lb, 4 h per battery, swappable. G1 EDU ([Unitree](https://www.unitree.com/g1)): 1320 x 450 x 200 mm standing, about 35 kg with battery, arm load about 3 kg (varies greatly with the posture of the arm), about 2 h, 9000 mAh, quick release. No walking speed for either: 0.7 m/s stays a labelled assumption.
+- Balance is checked with the weight of the model and with the official weight (all link masses scaled), and the worse result counts. Tested up to 25 kg.
+- The app and the README say: grip force and friction are not calculated, and 3 kg for a box is our limit from the arm value, because Unitree tested the Dex3-1 hand with 500 g on a 5 cm cylinder.
+- One job: progress, cancel, reuse for several boxes. Report planning time for 1 and 6 boxes.
+- `/?humanoids` goes away when "Teach a task" works. `docs/review/5a` stays until Charilaos says so.
+- No pull request, no merge into `main`.
+
+## Step 2b, small fixes
+
+- **Wrists.** Solved so that the palm faces the thigh and the fingers point down. The wrist works against the swing of the arm, so it stays like that while walking (at most 11 degrees off). The thumb of Apollo still points ahead, because the fingers of the model are fixed.
+- **Taller walk.** Pelvis of Apollo 4 cm higher (1.075 m), G1 2.5 cm (0.755 m). To reach that without straight knees the pelvis comes down 5 cm when the feet are far apart, as with a person. Knees bend at least 31 and 26 degrees. One centimetre more and a knee gets straight and jumps.
+- **Balance with two weights.** Model (80.9 kg) and official (72.6 kg), the worse one counts. With 25 kg the pelvis goes back when it lifts, and the stance is the middle between with and without the box.
+- **The box follows the arms** between two good poses while it is lifted, not the other way around. That keeps joints away from their limits and works with 25 kg too. Elbows stay down.
+
+| Played in 5 ms steps, apart from the planner | Apollo 8 kg | Apollo 25 kg | G1 3 kg |
+| --- | --- | --- | --- |
+| Foot slide | 0.38 mm | 0.38 mm | 0.43 mm |
+| Into the floor | 0 | 0 | 0 |
+| Room to the nearest joint limit | 2.6 deg | 1.4 deg | outer finger joints straight, as in the pose of the maker |
+| Fastest joint | 4.3 rad/s | 5.1 rad/s | 6.4 rad/s |
+| Poses checked for collisions, found | 4471, none | 4492, none | 3609, none |
+| Centre of mass inside the feet | 60 mm | 25 mm | 68 mm |
+| Box off its place | 0.00 mm | 0.00 mm | 0.00 mm |
+
+The G1 takes boxes up to 3 kg from tables of 40 to 75 cm and puts them on tables and pallets (10 of 12 jobs tried). Not yet: a table of 90 cm, and a carton of 40 x 30 x 25 cm. The general planner of step 3 has to do them or say why not.

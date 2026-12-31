@@ -8,12 +8,12 @@ import { humanoids } from '../robots/humanoids.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
 import { bodyMass, bodyPoses, together } from './body.ts'
 import type { BodyPose } from './body.ts'
-import type { Held } from './check.ts'
+import type { Load } from './check.ts'
 import { feetAt } from './gait.ts'
 import type { Spot } from './gait.ts'
 import { solveLimb } from './limb.ts'
 import type { Limb } from './limb.ts'
-import { chestOf, holding, limbsOf, manners, palmsAt, spread } from './plan.ts'
+import { bendFingers, chestOf, holding, limbsOf, manners, palmsAt, spread } from './plan.ts'
 import type { Grip, Opening, Posture } from './plan.ts'
 
 /** How it holds a box, before it is known where the robot stands. */
@@ -65,7 +65,7 @@ export interface Stance {
  */
 export function standAt(
   id: HumanoidId, spot: Spot, lean: { drop: number; pelvis: number; waist: number; head: number },
-  hands: { grip: Grip; box: Pose; open?: Opening } | { angles: Pair<number[]> }, load: Held | null, guess = 0, still = false,
+  hands: { grip: Grip; box: Pose; open?: Opening } | { angles: Pair<number[]> }, load: Load | null, guess = 0, still = false,
 ): Stance {
   const model = humanoids[id]
   const manner = manners[id]
@@ -102,11 +102,14 @@ export function standAt(
       return r.q
     }) as Pair<number[]>
     arms.forEach((arm, side) => arm.joints.forEach((j, i) => (q[j] = own[side][i])))
+    bendFingers(model, q, palms && !(hands as { open?: Opening }).open ? 1 : 0)
     const body = { root, q }
     out = { posture: [ahead, lean.drop, lean.pelvis, lean.waist, lean.head, 0], body, arms: own, off }
     const mass = bodyMass(model, bodyPoses(model, body))
-    const all = load ? together([mass, { kg: load.weight, at: add(load.at.pos, [0, 0, load.size[2] / 2]) }]) : mass
-    const error = (all.at[0] - spot.x) * c + (all.at[1] - spot.y) * s
+    const offMiddle = (at: Vec3) => (at[0] - spot.x) * c + (at[1] - spot.y) * s
+    const both = load ? together([mass, { kg: load.weight, at: add(load.at.pos, rotate(load.at.quat, [0, 0, load.size[2] / 2])) }]) : mass
+    // While the box still rests on something, its weight comes and goes. The middle of both is safest.
+    const error = load?.on === undefined ? offMiddle(both.at) : (offMiddle(both.at) + offMiddle(mass.at)) / 2
     // Far out of reach stays out of reach, wherever the pelvis goes.
     if (still || Math.abs(error) < 0.0005 || off > 0.15) break
     ahead -= error

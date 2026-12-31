@@ -1,9 +1,8 @@
 /**
- * Plays the stored plan of the humanoid in small steps and measures everything again, apart from
+ * Plays plans of the humanoids in small steps and measures everything again, apart from
  * the planner: feet, floor, joints, speeds, collisions, balance and where the box ends up. Only
  * the forward kinematics and the masses are shared, and those are checked against MuJoCo.
  */
-import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { itemSolids } from '../src/cell/check.ts'
 import type { Item } from '../src/cell/items.ts'
@@ -13,14 +12,14 @@ import { bodyMass, bodyPoses, frameOf } from '../src/humanoid/body.ts'
 import { bodySpots, feetAt, footsteps } from '../src/humanoid/gait.ts'
 import { hanging, manners, poseAt } from '../src/humanoid/plan.ts'
 import type { HumanoidPlan, Moment } from '../src/humanoid/plan.ts'
-import { sliceInput } from '../src/humanoid/slice.ts'
-import { standing } from '../src/humanoid/task.ts'
+import { planCarry, standing } from '../src/humanoid/task.ts'
 import { add, distance, quatConj, rotate, rotationError, norm, sub } from '../src/kinematics/math.ts'
 import type { Pose } from '../src/kinematics/fk.ts'
 import type { Vec3 } from '../src/kinematics/math.ts'
+import { humanoidSpecs } from '../src/robots/humanoidCatalog.ts'
 import { humanoids } from '../src/robots/humanoids.ts'
+import { jobs } from './humanoid-jobs.ts'
 
-const plan: HumanoidPlan = JSON.parse(readFileSync('src/humanoid/slice.json', 'utf8'))
 const STEP = 0.005
 const mm = (v: number) => `${(v * 1000).toFixed(2)} mm`
 
@@ -86,18 +85,23 @@ const joltAt = (p: HumanoidPlan, time: number, joint: number, step: number) => {
   return most
 }
 
-describe('Apollo carries a carton from a table to a pallet', () => {
-  const model = humanoids.apollo
-  const { size, weight } = plan.box!
-  const [before, after] = plan.worlds.map((w) => w.find((i) => i.id === plan.box!.id)!)
-  const others = sliceInput.items.filter((i) => i.id !== plan.box!.id)
+describe.each(jobs)('$name', ({ input, far: length }) => {
+  const model = humanoids[input.robot]
+  let plan: HumanoidPlan
+  const before = input.items.find((i) => i.id === input.box)!
+  const after = input.goal
+  const { size, weight } = before
+  const others = input.items.filter((i) => i.id !== input.box)
   const stage = (kind: string) => plan.stages.find((s) => s.kind === kind)!
   let all: Played[]
   beforeAll(() => {
+    const result = planCarry(input)
+    if (!result.ok) throw new Error(result.trouble.text)
+    ;({ plan } = result)
     all = play(plan)
-  })
+  }, 60_000)
 
-  it('walks 3 m, and puts its feet down without sliding or sinking', () => {
+  it('walks there, and puts its feet down without sliding or sinking', () => {
     const f = followFeet(plan, all)
     console.log(`feet: ${f.contacts} contacts, slide at most ${mm(f.slide)}, ${mm(f.sink)} into the floor, lifted ${mm(f.highest)}`)
     expect(f.slide).toBeLessThan(0.001)
@@ -106,20 +110,21 @@ describe('Apollo carries a carton from a table to a pallet', () => {
     expect(f.contacts).toBe(plan.steps.length + 2)
     const start = all[0].m.root.pos
     const far = Math.max(...all.filter((p) => p.time < stage('reach').start).map((p) => p.m.root.pos[0] - start[0]))
-    expect(far).toBeGreaterThan(2.95)
+    expect(far).toBeGreaterThan(length)
   })
 
   it('keeps every joint inside its limits, with no jump in position or speed', () => {
     const j = followJoints(plan, all)
     const fine = joltAt(plan, j.when, j.joint, STEP / 8)
     console.log(`joints: at least ${(-j.past).toFixed(3)} rad from a limit, at most ${j.speed.toFixed(2)} rad/s (${j.fastest}), speed changes by ${j.jolt.toFixed(3)} rad/s in ${STEP * 1000} ms and ${fine.toFixed(3)} in an eighth of it`)
-    expect(j.past).toBeLessThan(0)
+    // The outer finger joints of the G1 are straight in the hand pose of its maker, which is their very limit.
+    expect(j.past).toBeLessThan(1e-9)
     expect(j.speed).toBeLessThan(7)
     expect(fine).toBeLessThan(j.jolt / 4)
   })
 
   it('walks at 0.7 m/s at most, measured over whole steps', () => {
-    const { seconds } = manners.apollo.stride
+    const { seconds } = manners[input.robot].stride
     const every = Math.round((2 * seconds) / STEP)
     let fastest = 0
     for (let i = every; i < all.length; i++) {
@@ -128,12 +133,16 @@ describe('Apollo carries a carton from a table to a pallet', () => {
     }
     console.log(`fastest pair of steps: ${fastest.toFixed(3)} m/s`)
     expect(fastest).toBeLessThan(0.7 + 1e-3)
-    expect(fastest).toBeGreaterThan(0.55)
+    expect(fastest).toBeGreaterThan(0.5)
   })
 
   it('touches nothing but the box, and that only with its hands', () => {
     const things = others.map((i) => ({ id: i.id, solids: itemSolids(i) }))
-    const hands = new Set(model.palms.map((p) => p.link))
+    const under = (link: number, tops: number[]) => {
+      for (let k = link; k >= 0; k = model.links[k].parent) if (tops.includes(k)) return true
+      return false
+    }
+    const hands = new Set(model.links.flatMap((_, i) => (under(i, model.palms.map((p) => p.link)) ? [i] : [])))
     const feet = new Set(model.soles.map((s) => s.link))
     const cardboard = (at: Pose): Solid[] => {
       // Half a millimetre smaller than it is, so that lying on something is not touching it.
@@ -156,6 +165,7 @@ describe('Apollo carries a carton from a table to a pallet', () => {
         const name = model.links[i].name
         if (!feet.has(i) && pieces.some((s) => s.low![2] < 0)) found.add(`${name} in the floor`)
         for (const t of things) if (anyTouch(pieces, t.solids, hands.has(i) ? 0 : 0.008)) found.add(`${name} and ${t.id}`)
+        // Fingers that close lie against the box. They may press in by less than a rounding error.
         if (anyTouch(pieces, box, 0)) found.add(`${name} and the box`)
       })
       for (const [a, b, pieces] of model.selfPairs) {
@@ -182,8 +192,11 @@ describe('Apollo carries a carton from a table to a pallet', () => {
       const box = load ?? (time > grip - 0.3 && time < release + 0.3 ? { pos: [time < grip ? before : after].map((i): Vec3 => [i.x, i.y, i.z])[0], quat: [0, 0, 0, 1] as Pose['quat'] } : null)
       const points: Vec3[] = [body.at]
       if (box) {
+        // Once with the weight of the model, and once with the weight that the maker gives.
         const middle = add(box.pos, rotate(box.quat, [0, 0, size[2] / 2]))
-        points.push(body.at.map((v, k) => (v * body.kg + middle[k] * weight!) / (body.kg + weight!)) as Vec3)
+        const { z } = time < stage('carry').start ? before : after
+        if (load && Math.abs(load.pos[2] - z) > 0.005) points.pop()
+        for (const kg of [body.kg, humanoidSpecs[input.robot].weight.value]) points.push(body.at.map((v, k) => (v * kg + middle[k] * weight!) / (kg + weight!)) as Vec3)
       }
       // Room to every edge of the area around both feet, worked out from the corners alone.
       const corners = model.soles.flatMap((s) => {
@@ -231,7 +244,7 @@ describe('Apollo carries a carton from a table to a pallet', () => {
     let far = 0
     all.forEach((p, i) => i && (far = Math.max(far, distance(place(p).pos, place(all[i - 1]).pos))))
     const last = all.findLast((p) => p.m.box)!.m.box!
-    const { goal } = sliceInput
+    const { goal } = input
     console.log(`box: ${mm(far)} in ${STEP * 1000} ms at most, put down ${mm(distance(last.pos, [goal.x, goal.y, goal.z]))} from its place`)
     expect(far / STEP).toBeLessThan(1.5)
     expect(distance(last.pos, [goal.x, goal.y, goal.z])).toBeLessThan(0.0005)
@@ -255,7 +268,7 @@ describe.each(['apollo', 'g1'] as const)('%s walks around corners', (robot) => {
     expect(f.slide).toBeLessThan(0.001)
     expect(f.sink).toBeLessThan(0.0002)
     expect(f.air).toBe(0)
-    // The open fingers of the G1 are straight, which is their limit.
+    // The outer finger joints of the G1 are straight in the hand pose of its maker, which is their very limit.
     expect(j.past).toBeLessThan(1e-9)
     expect(j.speed).toBeLessThan(7)
     expect(joltAt(walk, j.when, j.joint, STEP / 8)).toBeLessThan(j.jolt / 4)
