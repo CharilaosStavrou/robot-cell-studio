@@ -79,3 +79,12 @@ export const HONEST = {
   walk: 'Balance while walking, motors and control are not simulated.',
   grip: 'Grip force and friction are not calculated.',
 }
+
+/**
+ * Sizes that the hands can hold, in metres: from palm to palm, and the height of the box. Found by
+ * trying boxes from table to table with this planner, not from a data sheet.
+ */
+export const HANDS: Record<HumanoidId, { across: [number, number]; tall: [number, number] }> = {
+  apollo: { across: [0.12, 0.7], tall: [0.12, 0.7] },
+  g1: { across: [0.06, 0.7], tall: [0.05, 0.6] },
+}

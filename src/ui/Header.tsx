@@ -1,7 +1,8 @@
 import type { QualityChoice } from '../state/quality.ts'
 import { useCell } from '../state/cell.ts'
 import { useCompare } from '../state/compare.ts'
-import { startPerf } from '../state/perf.ts'
+import { humanoidOf } from '../cell/items.ts'
+import { HEAVIEST, startPerf } from '../state/perf.ts'
 import { useLevel, useStudio } from '../state/store.ts'
 import type { Look } from '../state/store.ts'
 import { useTour } from '../state/tour.ts'
@@ -147,7 +148,7 @@ function Settings() {
           </label>
           {showFps && <p className="note-small">The 3D view now draws all the time, so it uses more battery.</p>}
           {[
-            { label: 'Test performance', act: startPerf },
+            { label: 'Test performance', act: () => startPerf(humanoidOf(useCell.getState().items) ? 'humanoid' : HEAVIEST) },
             { label: 'Guided tour', act: () => useTour.getState().start() },
             { label: 'Keyboard, credits and method', act: () => set({ dialog: 'credits' }) },
           ].map(({ label, act }) => (

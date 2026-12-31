@@ -9,7 +9,7 @@ import { placedPart } from '../cell/fit.ts'
 import { isHumanoid } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { itemsAfter } from '../cell/job.ts'
-import { checkPart } from '../cell/load.ts'
+import { markOf } from '../cell/marks.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell, useProblems } from '../state/cell.ts'
 import { lineNow, useBlocker } from '../state/line.ts'
@@ -198,19 +198,19 @@ const Solid = memo(function Solid({ item, bad }: { item: Item; bad: boolean }) {
   )
 })
 
-/** A label over every part the arm cannot pick, with the reason. */
+/** A label over every part that cannot be picked by whoever has to, with the reason. */
 function Marks() {
-  // The humanoid has limits of its own, and the task says so when it is over them.
-  const humanoid = useCell((s) => s.doer === 'humanoid')
+  const doer = useCell((s) => s.doer)
+  const moves = useCell((s) => s.job.moves)
   const robot = useStudio((s) => s.robotId)
   const gripper = useStudio((s) => s.gripper)
   const items = useCell((s) => s.items)
   const flat = useCell((s) => s.view === '2d')
   const main = useCell((s) => (s.fitOpen ? s.task?.part : s.selected))
-  if (flat || !gripper || humanoid) return null
+  if (flat) return null
   const marked = items.flatMap((item) => {
-    const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
-    return first ? [{ item, text: first.short }] : []
+    const text = markOf(item, items, moves, doer, robot, gripper)
+    return text ? [{ item, text }] : []
   })
   return marked.map(({ item, text }) => (
     <Html key={item.id} position={[item.x, item.z + item.size[2] + 0.05, -item.y]} center zIndexRange={[1, 0]} pointerEvents="none">

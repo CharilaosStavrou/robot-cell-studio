@@ -9,7 +9,7 @@ import { SOLE, printsOf } from '../cell/walker.ts'
 import type { Walker } from '../cell/walker.ts'
 import { placedPart } from '../cell/fit.ts'
 import type { Item } from '../cell/items.ts'
-import { checkPart } from '../cell/load.ts'
+import { markOf } from '../cell/marks.ts'
 import { downReach, outline } from '../cell/reach.ts'
 import { armSolids } from '../collision/arm.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
@@ -243,14 +243,14 @@ function Drawing({ size }: { size: Px }) {
           <Dim a={[left, top]} b={[left, bottom]} side={48} text={mm(all.y1 - all.y0)} />
         </g>
       )}
-      {gripper && cell.doer === 'arm' && !(production && frame) &&
+      {!(production && frame) &&
         items.map((item) => {
-          const [first] = item.kind === 'box' ? checkPart(item, robot).problems : []
-          if (!first || item.id === selected) return null
+          const mark = markOf(item, items, job.moves, cell.doer, robot, gripper)
+          if (!mark || item.id === selected) return null
           const [x, y] = px(item.x, item.y)
           return (
             <text key={item.id} className="plan-mark" x={x} y={y - rectOf(item).half[1] * scale - 7}>
-              {first.short}
+              {mark}
             </text>
           )
         })}

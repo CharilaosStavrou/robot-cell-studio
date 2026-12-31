@@ -15,9 +15,9 @@ import { checkPart } from '../cell/load.ts'
 import { moveItem, resizeItem, supportOf } from '../cell/place.ts'
 import type { Failure, PlanInput } from '../cell/planner.ts'
 import { toRad } from '../kinematics/math.ts'
-import { WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HANDS, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { planAll } from './crew.ts'
-import { HANDS, planCarry } from './task.ts'
+import { planCarry } from './task.ts'
 
 const cm = (m: number) => `${Math.round(m * 1000)} mm`
 /** Milliseconds after which no new idea is tried. */

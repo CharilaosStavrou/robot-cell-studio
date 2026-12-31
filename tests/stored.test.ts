@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { planLine } from '../src/cell/acts.ts'
 import { examples } from '../src/cell/examples.ts'
 import { light, resultOf } from '../src/cell/runLine.ts'
-import { planTask } from '../src/cell/shift.ts'
+import { planAll } from '../src/humanoid/crew.ts'
 import { keyOf, lineInputOf, planInputOf, writeStored } from '../src/cell/stored.ts'
 import type { Stored } from '../src/cell/stored.ts'
 
@@ -20,7 +20,7 @@ function make(cell: (typeof examples)[number]['cell']): Stored {
   const [task, line] = [planInputOf(cell), lineInputOf(cell)]
   const out: Stored = {}
   if (task) {
-    const r = planTask(task)
+    const r = planAll(task)
     if (!r.ok) throw new Error(r.why)
     out.task = { key: keyOf(task), plan: r.plan }
   }

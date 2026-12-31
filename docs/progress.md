@@ -11,7 +11,7 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 | 2b. Neutral wrists, taller walk, balance with both weights, G1 lifts a carton | done |
 | 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | done |
 | 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | done |
-| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | in progress |
+| 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | done, waits for Charilaos |
 
 ## Plan
 
@@ -139,3 +139,21 @@ Known limits: Apollo needs a box near an edge (about 30 cm to the middle of the 
 - **PDF:** the humanoid, its heaviest box against its own limit, footsteps in the layout, waiting times, and its assumptions.
 - **Compare robots** compares arms only. What the humanoid does counts as done.
 - Three numbers in `tests/cell.test.ts` changed, because the test adds one of every kind of item and there is one more now.
+
+## Step 5, example, README and checks
+
+- **Example "Humanoid carries cartons":** Apollo takes four cartons of 8 kg from a table to a pallet, 153.8 s, while a UR10e moves three steel parts behind a fence. Stored plan 78 kB (12 kB sent). The stored plans of the other examples are byte for byte the same as before. One of the tests plays the very file that visitors get.
+- **Planning time** in the browser, on this computer without a graphics card: 1 box 2.3 s, 6 boxes onto one pallet 10.6 s.
+- **First page:** 2658.1 kB against 2657.2 kB on `main`. Nothing of a humanoid is loaded before it is asked for. The picture of the new example comes when its card is in view. Credits, the performance window and the production panel are loaded when they are opened, which makes up for the new code.
+- **Performance test of 15 s** (`Settings`, `Test performance`), low quality, on this computer, which draws without a graphics card:
+
+  | Picture | Full line (heaviest before) | Humanoid carries cartons |
+  | --- | --- | --- |
+  | 1280 x 720 | 3.4 FPS on average, 2.3 lowest | 2.7 on average, 2.3 lowest |
+  | 640 x 42, so that only the shapes count | 43.8 FPS, 38.3 lowest | 12.3 FPS, 10.1 lowest |
+
+  The new example has more to draw: 295,000 triangles, 222,000 of them Apollo. What that means on a real graphics card has to be measured there. The test in the settings plays the humanoid example when the open cell has a humanoid.
+- **Keyboard:** a whole task from an empty cell to playing, without a mouse. **Phone:** refusal, task, adding, panel, gallery and timeline at 390 x 844, nothing outside the screen.
+- **Pictures** 10 to 15 in `docs/review/5a`.
+
+Not checked: real phones, Safari and Firefox, and a computer with a graphics card.

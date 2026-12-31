@@ -18,6 +18,9 @@ import { add, distance, norm, quatFromAxisAngle, quatMul, rotate, rotationError,
 import type { Vec3 } from '../src/kinematics/math.ts'
 import { humanoids } from '../src/robots/humanoids.ts'
 import { models } from '../src/robots/models.ts'
+import { readFileSync } from 'node:fs'
+import { examples } from '../src/cell/examples.ts'
+import { planInputOf } from '../src/cell/stored.ts'
 import { alone, handOver, loading, meeting, shared, withMobile } from './humanoid-cells.ts'
 
 setEngine(engine)
@@ -28,7 +31,8 @@ const cardboard = (size: Item['size'], { pos, quat }: { pos: Vec3; quat: Frame['
   return solid([-1, 1].flatMap((a) => [-1, 1].flatMap((b) => [-1, 1].map((c): Vec3 => add(pos, rotate(quat, [a * half[0], b * half[1], size[2] / 2 + c * half[2]]))))))
 }
 
-const cells: { name: string; input: PlanInput; waits: boolean }[] = [
+const cells: { name: string; input: PlanInput; waits: boolean; stored?: string }[] = [
+  { name: 'the example that comes with its plan', input: planInputOf(examples.find((e) => e.id === 'humanoid')!.cell)!, waits: false, stored: 'humanoid' },
   { name: 'Apollo alone', input: alone, waits: false },
   { name: 'the G1 and the arm at one table', input: shared, waits: false },
   { name: 'the G1 brings a box for the arm', input: handOver, waits: true },
@@ -36,9 +40,11 @@ const cells: { name: string; input: PlanInput; waits: boolean }[] = [
   { name: 'Apollo and the MiR250, whose ways cross', input: withMobile, waits: true },
   { name: 'Apollo, the arm and the MiR250', input: loading, waits: false },
 ]
-describe.each(cells)('$name', ({ input, waits }) => {
+describe.each(cells)('$name', ({ input, waits, stored }) => {
   let plan: Plan
   beforeAll(() => {
+    // The very file that visitors get.
+    if (stored) return void (plan = JSON.parse(readFileSync(`src/cell/plans/${stored}.json`, 'utf8')).task.plan)
     const result = planAll(input)
     if (!result.ok) throw new Error(result.why)
     ;({ plan } = result)

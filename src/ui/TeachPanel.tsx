@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { humanoidOf, itemName, kinds, surfaces, weightOf } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { MAX_MOVES, gridMoves, gridRoom, gridShape, itemsAfter, stepWords } from '../cell/job.ts'
@@ -16,9 +16,10 @@ import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
-import { LinePanel } from './LinePanel.tsx'
 import { MobilePanel } from './MobilePanel.tsx'
 import { NumberField } from './NumberField.tsx'
+
+const LinePanel = lazy(() => import('./LinePanel.tsx').then((m) => ({ default: m.LinePanel })))
 
 const holds = (i: Item) => surfaces(i).length > 0
 
@@ -46,7 +47,7 @@ export function TeachPanel() {
           Production
         </button>
       </div>
-      {tab === 'arm' ? <ArmTask /> : tab === 'mobile' ? <MobilePanel /> : <LinePanel />}
+      {tab === 'arm' ? <ArmTask /> : tab === 'mobile' ? <MobilePanel /> : <Suspense><LinePanel /></Suspense>}
     </section>
   )
 }

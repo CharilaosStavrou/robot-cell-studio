@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { examples } from '../cell/examples.ts'
 import type { Example } from '../cell/examples.ts'
 import { loadRobot } from '../robots/load.ts'
 import { useCompare } from '../state/compare.ts'
 import { useCell } from '../state/cell.ts'
 import { usePlay } from '../state/play.ts'
+import { humanoidOf } from '../cell/items.ts'
 import { warmUp } from '../state/stored.ts'
 import { useStudio } from '../state/store.ts'
 import { useTour } from '../state/tour.ts'
@@ -57,7 +58,8 @@ export function Start() {
     let here = true
     void picturesSeen(dialog).then(() => {
       if (!here) return
-      examples.forEach((e) => e.plays && warmUp(e.id))
+      // What a humanoid needs is loaded when it is asked for.
+      examples.forEach((e) => e.plays && !humanoidOf(e.cell.items) && warmUp(e.id))
       void loadRobot('ur10e').catch(() => {})
       void loadRobot('gripper2f85').catch(() => {})
     })
@@ -102,7 +104,7 @@ export function Start() {
         <div className="start-cards">
           {examples.map((e, i) => (
             <button key={e.id} className="example" onClick={() => show(e)}>
-              <img src={`/examples/${e.id}.webp`} alt="" width="768" height="480" loading={i < 3 ? 'eager' : 'lazy'} />
+              {humanoidOf(e.cell.items) ? <LatePicture src={`/examples/${e.id}.webp`} /> : <img src={`/examples/${e.id}.webp`} alt="" width="768" height="480" loading={i < 3 ? 'eager' : 'lazy'} />}
               <span>
                 <strong>{e.title}</strong>
                 {e.text}
@@ -120,4 +122,16 @@ export function Start() {
       </section>
     </dialog>
   )
+}
+
+/** Loaded only when it comes into view. The lazy loading of the browser begins much earlier. */
+function LatePicture({ src }: { src: string }) {
+  const ref = useRef<HTMLImageElement>(null)
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const watch = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: '120px' })
+    watch.observe(ref.current!)
+    return () => watch.disconnect()
+  }, [])
+  return <img ref={ref} src={near ? src : undefined} alt="" width="768" height="480" />
 }

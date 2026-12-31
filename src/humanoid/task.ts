@@ -13,7 +13,7 @@ import { itemName, toItem, weightOf, wrapTurn } from '../cell/items.ts'
 import { ROBOT, itemsOverlap } from '../cell/check.ts'
 import { kg } from '../cell/load.ts'
 import { supportOf, ridersOf } from '../cell/place.ts'
-import { humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HANDS, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import type { Pose } from '../kinematics/fk.ts'
 import { quatFromAxisAngle, quatMul, toRad } from '../kinematics/math.ts'
 import type { Pair } from '../kinematics/model.ts'
@@ -871,11 +871,3 @@ function* take<T>(from: Generator<T>, count: number): Generator<T> {
 }
 /** Is the floor free at a spot? A quick look before anything is worked out. */
 const roomToStand = ({ x, y }: Spot, things: readonly Thing[]) => !things.some((t) => t.solids.some((s) => s.low && s.high && s.low[2] < 1.2 && x > s.low[0] && x < s.high[0] && y > s.low[1] && y < s.high[1]))
-/**
- * Sizes that the hands can hold, in metres: from palm to palm, and the height of the box. Found by
- * trying boxes from table to table with this planner, not from a data sheet.
- */
-export const HANDS: Record<HumanoidId, { across: [number, number]; tall: [number, number] }> = {
-  apollo: { across: [0.12, 0.7], tall: [0.12, 0.7] },
-  g1: { across: [0.06, 0.7], tall: [0.05, 0.6] },
-}

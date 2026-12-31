@@ -52,7 +52,7 @@ export function HumanoidSpecs({ id }: { id: HumanoidId }) {
   const specs = humanoidSpecs[id]
   const { maker, notes } = humanoidCatalog[id]
   return (
-    <div className="specs">
+    <div className="specs specs-humanoid">
       <dl>
         {(Object.keys(HUMANOID_ROWS) as (keyof typeof HUMANOID_ROWS)[]).map((key) => (
           <div key={key}>

@@ -11,7 +11,10 @@ import { usePlay } from './play.ts'
 import type { QualityChoice, QualityLevel } from './quality.ts'
 import { useStudio } from './store.ts'
 
-/** Measured: of all examples, this one has the most triangles, and it is among the slowest to draw. */
+/**
+ * Measured: of the examples without a humanoid, this one has the most triangles, and it is among
+ * the slowest to draw. The one with a humanoid has more, but its model is loaded only when it is asked for.
+ */
 export const HEAVIEST = 'full-line'
 export const SECONDS = 15
 const WARM_UP = 2
@@ -19,6 +22,8 @@ const WARM_UP = 2
 const FROM = 4
 
 export interface PerfResult {
+  /** Title of the example. */
+  title?: string
   average: number
   lowest: number
   /** Milliseconds of the slowest single frame. */
@@ -45,6 +50,8 @@ export function frameStats(times: readonly number[]): { average: number; lowest:
 }
 
 interface PerfState {
+  /** Title of the example that is played. */
+  title: string
   phase: 'off' | 'prepare' | 'warm' | 'run' | 'done' | 'failed'
   /** Seconds left of the measurement. */
   left: number
@@ -53,7 +60,7 @@ interface PerfState {
   /** What the browser calls the graphics card. */
   card: string
 }
-export const usePerf = create<PerfState>(() => ({ phase: 'off', left: SECONDS, why: '', result: null, card: '' }))
+export const usePerf = create<PerfState>(() => ({ title: '', phase: 'off', left: SECONDS, why: '', result: null, card: '' }))
 
 let giveBack: (() => void) | null = null
 let times: number[] = []
@@ -66,11 +73,12 @@ const levelNow = () => {
   return quality === 'auto' ? autoLevel : quality
 }
 
-export function startPerf() {
+/** Another example can be asked for, to compare the two on one computer. */
+export function startPerf(id: string = HEAVIEST) {
   if (giveBack) return
   const studio = useStudio.getState()
   if (studio.loading || !studio.started) return useCell.getState().say('Wait until the robot has loaded.')
-  const { cell } = examples.find((e) => e.id === HEAVIEST)!
+  const { cell, title } = examples.find((e) => e.id === id)!
   usePlay.getState().reset()
   const playSpeed = usePlay.getState().speed
   const camera = cameraMemory.keep?.()
@@ -79,7 +87,7 @@ export function startPerf() {
   const { what } = useLine.getState()
   useLine.getState().setWhat(null)
   studio.set({ dialog: 'perf', showReach: false })
-  usePerf.setState({ phase: 'prepare', left: SECONDS, why: '', result: null })
+  usePerf.setState({ title, phase: 'prepare', left: SECONDS, why: '', result: null })
   studio.resetView()
   giveBack = () => {
     usePlay.getState().reset()
@@ -96,7 +104,8 @@ export function startPerf() {
     const { loading, loadError } = useStudio.getState()
     if (phase !== 'prepare') return
     if (loadError || (failure && !outdated)) return fail('The example could not be prepared.')
-    if (loading || !run || outdated || usePlay.getState().stage === 'none' || !usePlay.getState().stage) return
+    const { stage, plan, outdated: old } = usePlay.getState()
+    if (loading || (cell.line ? !run || outdated || stage === 'none' || !stage : old || !plan)) return
     times = []
     start = 0
     usePerf.setState({ phase: 'warm' }) // first, because playback wakes this function again
@@ -145,7 +154,7 @@ export function countFrame(now: number, pixels: string) {
   if (rest !== left) usePerf.setState({ left: rest })
   if (passed < SECONDS * 1000) return
   const stats = frameStats(times)!
-  const result: PerfResult = { ...stats, quality: useStudio.getState().quality, levels: [first, levelNow()], card, pixels }
+  const result: PerfResult = { title: usePerf.getState().title, ...stats, quality: useStudio.getState().quality, levels: [first, levelNow()], card, pixels }
   // Not while the scene is being drawn.
   setTimeout(() => {
     if (usePerf.getState().phase !== 'run') return
@@ -162,7 +171,7 @@ export function qualityText({ quality, levels: [a, b] }: PerfResult): string {
 export const cardText = (card: string) => card || 'The browser does not say'
 export const perfText = (r: PerfResult) =>
   [
-    `Robot Cell Studio performance test, ${SECONDS} seconds`,
+    `Robot Cell Studio performance test, ${SECONDS} seconds${r.title ? ` of "${r.title}"` : ''}`,
     `Average: ${Math.round(r.average)} FPS`,
     `Lowest: ${Math.round(r.lowest)} FPS`,
     `Slowest frame: ${Math.round(r.slowest)} ms`,

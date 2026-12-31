@@ -16,6 +16,7 @@ import { startHistory, useCell } from '../src/state/cell.ts'
 import { useStudio } from '../src/state/store.ts'
 import { readFileSync } from 'node:fs'
 import { printsOf } from '../src/cell/walker.ts'
+import { markOf } from '../src/cell/marks.ts'
 import { reportPage } from '../src/report/page.ts'
 import { HUMANOID_COMMIT } from '../src/ui/Credits.tsx'
 import { alone, box, carton, cellOf, fence, pallet, table, who } from './humanoid-cells.ts'
@@ -205,5 +206,21 @@ describe('what is drawn and written about a humanoid', () => {
   }, 60_000)
   it('names the commit that both models come from', () => {
     for (const id of ['apollo', 'g1']) expect(JSON.parse(readFileSync(`src/robots/data/${id}.json`, 'utf8')).source.commit.slice(0, 7)).toBe(HUMANOID_COMMIT)
+  })
+})
+
+describe('the mark over a box', () => {
+  it('goes by the robot that has to carry it', () => {
+    const items = alone.items
+    const carton8 = items.find((i) => i.id === 'box-1')!
+    const heavy = { ...carton8, weight: 30 }
+    // In the task of Apollo 8 kg are fine, whoever is chosen for the next part.
+    expect(markOf(carton8, items, alone.moves, 'arm', 'ur5e', true)).toBeNull()
+    expect(markOf(heavy, items, alone.moves, 'arm', 'ur5e', true)).toBe('Too heavy')
+    // Outside the task the chosen robot counts, and without a humanoid always the arm.
+    expect(markOf(carton8, items, [], 'arm', 'ur5e', true)).toBe('Too heavy')
+    expect(markOf(carton8, items, [], 'humanoid', 'ur5e', true)).toBeNull()
+    expect(markOf(carton8, items.filter((i) => i.kind !== 'apollo'), [], 'humanoid', 'ur5e', true)).toBe('Too heavy')
+    expect(markOf({ ...carton8, size: [0.3, 0.3, 0.05] }, items, alone.moves, 'arm', 'ur5e', true)).toBe('Wrong size')
   })
 })
