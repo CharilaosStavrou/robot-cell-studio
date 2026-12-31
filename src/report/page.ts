@@ -96,7 +96,7 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
   const parts = line ? [line.line.part] : plan ? plan.loads.filter((l) => !own || own.has(l.id)).map((l) => items.find((i) => i.id === l.id)!).filter(Boolean) : items.filter((i) => i.kind === 'box')
   const heavy = [...parts].sort((a, b) => weightOf(b) - weightOf(a))[0]
   if (heavy) {
-    const { load, payload, share } = checkPart(heavy, robot.model, robot.gripper)
+    const { load, payload, share } = checkPart(heavy, robot.model, robot.gripper, robot.hand)
     fact('Heaviest part, with gripper', payload === null ? `${load.toFixed(1)} kg, payload not verified` : `${load.toFixed(1)} of ${payload} kg (${percent(share!)})`)
   }
   if (me && carried.length) {
@@ -229,7 +229,7 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
   pdf.circle(rx, ry, STAND_RADIUS * k, { fill: [255, 255, 255], line: INK, width: 0.9 })
   pdf.circle(rx, ry, 1.6, { fill: BLUE })
   // The circle of the reach is cut where the drawing ends.
-  const reach = armModel(robot.model, robot.gripper).reach.radius
+  const reach = armModel(robot.model, robot.gripper, robot.hand).reach.radius
   let run: [number, number][] = []
   const flush = () => {
     if (run.length > 1) pdf.shape(run, { line: BLUE, width: 0.7, open: true, dash: '2 2' })

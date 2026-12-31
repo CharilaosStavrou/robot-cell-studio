@@ -5,6 +5,7 @@ import { freeSpotOn, gripSides, onSurface, placedPart } from './fit.ts'
 import type { Task } from './fit.ts'
 import { halfExtent, humanoidOf, surfaces, toItem } from './items.ts'
 import type { Item } from './items.ts'
+import type { Hand } from '../robots/models.ts'
 
 /** One part and where it goes: a point on another item, and the turn of the part on it in degrees. */
 export interface Move extends Task {
@@ -32,6 +33,14 @@ export const stepWords: Record<StepKind, { label: string; text: string }> = {
   return: { label: 'Return', text: 'The arm goes back to where it started, ready for the next round.' },
   wait: { label: 'Wait', text: 'The arm stands still until the mobile robot is where it should be.' },
 }
+
+/** What differs with the vacuum gripper. */
+const suctionWords: Partial<typeof stepWords> = {
+  approach: { label: 'Approach', text: 'The arm goes above the part and then straight down, until the cups lie on its top.' },
+  grip: { label: 'Suction on', text: 'The cups take hold of the top. Whether suction holds the real part is not calculated.' },
+  release: { label: 'Suction off', text: 'The cups let go of the part.' },
+}
+export const wordsOf = (kind: StepKind, hand?: Hand) => (hand && suctionWords[kind]) || stepWords[kind]
 
 /** The items after the first `count` moves. Moves whose part or destination is gone change nothing. */
 export function itemsAfter(items: readonly Item[], moves: readonly Move[], count = moves.length): Item[] {

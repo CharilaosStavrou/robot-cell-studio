@@ -7,7 +7,8 @@ import type { Pose } from '../kinematics/fk.ts'
 import { add, distance, rotate } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import type { PartModel, RobotModel } from '../kinematics/model.ts'
-import { gripper, gripperAngles } from '../robots/models.ts'
+import { VACUUM, gripper, gripperAngles } from '../robots/models.ts'
+import type { Hand } from '../robots/models.ts'
 import { gap, touches } from './gjk.ts'
 
 /** A convex piece in place, with a ball around it for quick rejection. */
@@ -95,6 +96,12 @@ function handAt(grip: number): Solid[] {
   return pieces
 }
 
+/** The vacuum gripper: its hub, and one flat piece around the frame and all cups. It ends just above the part it holds. */
+const cups: Solid[] = (({ half, height, hub, plate, air }) => [
+  solid(Array.from({ length: 16 }, (_, i): Vec3 => [hub * Math.cos((i * Math.PI) / 4), hub * Math.sin((i * Math.PI) / 4), i < 8 ? 0 : plate])),
+  solid([-half, half].flatMap((x) => [-half, half].flatMap((y) => [plate, height - air].map((z): Vec3 => [x, y, z])))),
+])(VACUUM)
+
 export interface ArmSolids {
   /** Pieces of each link, in the robot base frame. */
   links: Solid[][]
@@ -103,11 +110,11 @@ export interface ArmSolids {
 }
 
 /** `flange` is the bare arm: its tool frame is where the gripper is bolted on. */
-export function armSolids(flange: RobotModel, q: readonly number[], grip: number | null): ArmSolids {
+export function armSolids(flange: RobotModel, q: readonly number[], grip: number | null, hand?: Hand): ArmSolids {
   const poses = linkPoses(flange, q)
   if (grip === null) return { links: placeLinks(flange, poses), gripper: [] }
   const mount = toolPoseFrom(flange, poses)
-  return { links: placeLinks(flange, poses), gripper: handAt(grip).map((p) => new Moved(p, mount)) }
+  return { links: placeLinks(flange, poses), gripper: (hand ? cups : handAt(grip)).map((p) => new Moved(p, mount)) }
 }
 
 /** The box around all pieces of something that does not move. Lists of moving pieces have none. */

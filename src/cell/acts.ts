@@ -7,7 +7,7 @@
 import { solvePostures } from '../kinematics/ik.ts'
 import { quatFromAxisAngle, quatMul } from '../kinematics/math.ts'
 import type { RobotModel } from '../kinematics/model.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { isFree, obstacles, poseHits } from './check.ts'
 import type { Obstacle, Place } from './check.ts'
 import { markersOf } from './dock.ts'
@@ -28,6 +28,8 @@ import { armPhrases } from './words.ts'
 export interface LineInput {
   robot: RobotId
   gripper: boolean
+  /** Which gripper, when it is not the 2F-85. */
+  hand?: Hand
   /** The pose the arm waits in. It has to be clear of the door and of the path of the mobile robot. */
   joints: number[]
   place: Place
@@ -147,12 +149,12 @@ const plain = (why: string) =>
     .replace(/^The part: Too heavy/, 'The part is too heavy')
 
 function build(input: LineInput, progress?: (done: number, of: number) => void): Kit {
-  const { robot, gripper, joints, place, line, route } = input
+  const { robot, gripper, joints, place, line, route, hand } = input
   const wrong = lineProblem(line, input.items, route)
   if (wrong) throw new Stuck('empty', wrong.why, { blocker: wrong.blocker })
   if (!gripper) throw new Stuck('no-gripper', 'The arm has no gripper to pick parts with.')
   const bare = lineBase(line, input.items, place)
-  const planner = new Planner(robot, place, line.pace)
+  const planner = new Planner(robot, place, line.pace, hand)
   planner.via = joints
   planner.choices = 2
   const { part } = line
@@ -270,9 +272,9 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const waiting = obstacles(place, [...base.map((i) => (i.door === undefined ? i : { ...i, door: 0 })), ...queue, ...(pick ? [partAt(layout, base, pick, other(599))] : []), ...gone, ...placed(stack, upTo(stack.length))])
   /** What is wrong with a pose to wait in, or null. */
   const unfit = (q: readonly number[]): { why: string; blocker: string | null } | null => {
-    const hits = poseHits(robot, q, 0, waiting, null, CLEARANCE)
+    const hits = poseHits(robot, q, 0, waiting, null, CLEARANCE, hand)
     if (!isFree(hits)) return { why: `In the pose where the arm waits, ${armPhrases(robot, hits, base)[0]} or comes too close to it.`, blocker: hits.items[0]?.id ?? null }
-    if (way.length && poseHits(robot, q, 0, way, null, APART).items.length) return { why: 'In the pose where the arm waits, it is in the way of the MiR250.', blocker: mir!.id }
+    if (way.length && poseHits(robot, q, 0, way, null, APART, hand).items.length) return { why: 'In the pose where the arm waits, it is in the way of the MiR250.', blocker: mir!.id }
     return null
   }
   const bad = unfit(joints)
@@ -280,7 +282,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
 
   /** Plans one movement of the arm: take, carry, put down, and back to the waiting pose if asked. */
   const make = (q: number[], move: Move, world: Item[], home: boolean): Act => {
-    const key = JSON.stringify([robot, place, line.pace, q, move, world, home, joints, wayKey, pick, drop, part])
+    const key = JSON.stringify([robot, place, line.pace, q, move, world, home, joints, wayKey, pick, drop, part, ...(hand ? [hand] : [])])
     let found = kept.get(key)
     if (!found) {
       found = compute(q, move, world, home)
@@ -295,7 +297,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const found = planMove(planner, q, 0, move, 0, world)
     if (!found.ok) return found
     const after = itemsAfter(world, [move])
-    const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [world, after], loads: [found.load], begin: { joints: q, grip: 0 } }
+    const plan: Plan = { robot, ...(hand && { hand }), place, steps: [], seconds: 0, worlds: [world, after], loads: [found.load], begin: { joints: q, grip: 0 } }
     const push = (index: number, kind: StepKind, legs: Leg[]) => {
       const seconds = legs.reduce((sum, l) => sum + l.seconds, 0)
       plan.steps.push({ move: index, kind, start: plan.seconds, seconds, legs, path: [] })
@@ -313,7 +315,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
       let t = plan.seconds
       while (t > since) {
         const { joints: j, grip, load } = armAt(plan, t)
-        if (!isFreeOf(poseHits(robot, j, grip, space, load, CLEARANCE))) return t >= plan.seconds ? null : Math.min(plan.seconds, t + step)
+        if (!isFreeOf(poseHits(robot, j, grip, space, load, CLEARANCE, hand))) return t >= plan.seconds ? null : Math.min(plan.seconds, t + step)
         t -= step
       }
       return since
@@ -332,7 +334,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     let crosses = false
     for (let t = 0; way.length && t < plan.seconds && !crosses; t += 0.05) {
       const { joints: j, grip, load } = armAt(plan, t)
-      crosses = !isFreeOf(poseHits(robot, j, grip, way, load, APART))
+      crosses = !isFreeOf(poseHits(robot, j, grip, way, load, APART, hand))
     }
     return { plan, seconds: plan.seconds, taken, lifted, clear, placing, put, gone: Math.max(put, away), crosses }
   }

@@ -13,7 +13,7 @@ import { checkPart } from '../cell/load.ts'
 import { catalog } from '../robots/catalog.ts'
 import { robotIds } from '../robots/models.ts'
 import { nodesOf } from '../cell/route.ts'
-import { mirSpecs } from '../robots/catalog.ts'
+import { SUCTION, mirSpecs } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { lineNow, useLine } from '../state/line.ts'
 import { usePlay } from '../state/play.ts'
@@ -85,13 +85,26 @@ function LineTrouble() {
   const { failure, outdated } = useLine()
   if (!failure || outdated) return null
   const { joints } = failure
+  const { hand } = useStudio.getState()
   const part = useCell.getState().line!.part
-  const strong = failure.cause === 'load' ? robotIds.filter((r) => checkPart(part, r).ok) : []
+  const strong = failure.cause === 'load' ? robotIds.filter((r) => checkPart(part, r, true, hand).ok) : []
+  const { robotId } = useStudio.getState()
+  const swap = failure.cause === 'load' && !checkPart(part, robotId, true, hand).ok && checkPart(part, robotId, true, hand ? undefined : 'vacuum').ok
   return (
     <div className="trouble" role="alert">
       <strong>This does not work yet</strong>
       <p>{failure.why}</p>
-      {failure.cause === 'load' && strong.length === 0 && <p>No arm in this app can carry it with this gripper. Choose a lighter part in the setup.</p>}
+      {failure.cause === 'load' && strong.length === 0 && !swap && <p>No arm in this app can carry it with this gripper. Choose a lighter part in the setup.</p>}
+      {swap && (
+        <ul>
+          <li>
+            <span>{hand ? 'The fingers of the 2F-85 can hold this part.' : `The generic vacuum gripper can take this part from above. ${SUCTION}`}</span>
+            <button className="button" onClick={() => useStudio.getState().setGripper(true, hand ? null : 'vacuum')}>
+              Use the {hand ? '2F-85' : 'vacuum gripper'}
+            </button>
+          </li>
+        </ul>
+      )}
       {strong.length > 0 && (
         <ul>
           <li>
@@ -108,7 +121,7 @@ function LineTrouble() {
         <ul>
           <li>
             <span>There is a free pose between the stations where the arm can wait.</span>
-            <button className="button" onClick={() => useStudio.getState().setArm(joints, true, false)}>
+            <button className="button" onClick={() => useStudio.getState().setArm(joints, true, false, hand)}>
               Let it wait there
             </button>
           </li>

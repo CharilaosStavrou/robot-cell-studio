@@ -5,8 +5,8 @@
 import { catalog } from '../robots/catalog.ts'
 import { norm, toRad } from '../kinematics/math.ts'
 import type { RobotModel } from '../kinematics/model.ts'
-import { models } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import { VACUUM, models } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { armHits } from './check.ts'
 import type { ArmHits, ArmState, Place } from './check.ts'
 import type { Item } from './items.ts'
@@ -47,12 +47,13 @@ export function swingAt({ via, seconds }: Swing, time: number): number[] {
 /** Metres that no point of the arm travels more than between two checks. */
 export const CHECK_STEP = 0.02
 /** For each joint, a distance that no point it moves is farther away than. */
-const arms = new Map<RobotModel, number[]>()
-export function leverOf(model: RobotModel): number[] {
-  const known = arms.get(model)
+const arms = { fingers: new Map<RobotModel, number[]>(), vacuum: new Map<RobotModel, number[]>() }
+export function leverOf(model: RobotModel, held?: Hand): number[] {
+  const all = arms[held ?? 'fingers']
+  const known = all.get(model)
   if (known) return known
   // From the shapes of each link outward along the chain; the gripper sits on the last one.
-  const hand = norm(model.tool.pos) + 0.2
+  const hand = norm(model.tool.pos) + (held ? Math.hypot(VACUUM.half, VACUUM.half, VACUUM.height) : 0.2)
   const far = model.links.map((l) => Math.max(0, ...l.shapes.flat().map(norm)))
   far[model.tool.link] = Math.max(far[model.tool.link], hand)
   for (let i = model.links.length - 1; i > 0; i--) {
@@ -60,7 +61,7 @@ export function leverOf(model: RobotModel): number[] {
     if (parent >= 0) far[parent] = Math.max(far[parent], norm(pos) + far[i])
   }
   const levers = model.joints.map((_, j) => far[model.links.findIndex((l) => l.joint === j)])
-  arms.set(model, levers)
+  all.set(model, levers)
   return levers
 }
 
@@ -85,7 +86,7 @@ export function pathHits(
 ): ArmHits | null {
   const end = armHits({ ...arm, joints: to.slice() }, place, items)
   if (keys(end).length > 0) return end
-  const levers = leverOf(models[arm.model])
+  const levers = leverOf(models[arm.model], arm.hand)
   const way = arm.joints.reduce((sum, v, i) => sum + Math.abs(to[i] - v) * levers[i], 0)
   const steps = Math.max(1, Math.ceil(way / CHECK_STEP))
   let old = new Set(keys(armHits(arm, place, items)))

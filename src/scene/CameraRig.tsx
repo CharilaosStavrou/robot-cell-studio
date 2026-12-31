@@ -191,10 +191,10 @@ export function CameraRig() {
   }, [showcase])
 
   useEffect(() => {
-    const { robotId, gripper } = useStudio.getState()
+    const { robotId, gripper, hand } = useStudio.getState()
     const { items, place, route, picking, view: now } = useCell.getState()
     // While a path is drawn, there has to be free floor around the cell.
-    const room = armModel(robotId, gripper).reach.radius + (picking === 'path' ? 0.6 : 0)
+    const room = armModel(robotId, gripper, hand).reach.radius + (picking === 'path' ? 0.6 : 0)
     if (now === '2d') fitPlan(width, height, items, place, room, route?.points ?? [])
     const c = controls.current
     if (!c || !started) return
@@ -252,9 +252,9 @@ export function CameraRig() {
       const c = controls.current
       if (!c) return
       flight.current.from ??= shotOf(camera.position.clone(), c.getTarget(new Vector3()))
-      const { robotId, gripper } = useStudio.getState()
+      const { robotId, gripper, hand } = useStudio.getState()
       const { items, place, route } = useCell.getState()
-      fitPlan(width, height, items, place, armModel(robotId, gripper).reach.radius, route?.points ?? [])
+      fitPlan(width, height, items, place, armModel(robotId, gripper, hand).reach.radius, route?.points ?? [])
     } else usePlan.setState({ shown: false })
     invalidate()
     // eslint-disable-next-line react-hooks/exhaustive-deps

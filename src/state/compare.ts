@@ -97,7 +97,7 @@ export const useCompare = create<CompareState>((set, get) => ({
     // The other arm should at least carry the part. The strongest one that is left does that best.
     const [part] = job ? partsOf(cell, job) : []
     const others = robotIds.filter((r) => r !== own)
-    const fits = part ? others.filter((r) => checkPart(part, r, cell.robot.gripper).ok) : others
+    const fits = part ? others.filter((r) => checkPart(part, r, cell.robot.gripper, cell.robot.hand).ok) : others
     const other = wish && wish !== own ? wish : (fits[0] ?? others[0])
     asked.clear()
     first = wish ? null : other

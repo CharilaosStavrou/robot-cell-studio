@@ -16,11 +16,11 @@ const surroundings = () => {
 }
 
 export function startSwing() {
-  const { change, robotId, gripper, closed, goal } = useStudio.getState()
+  const { change, robotId, gripper, hand, closed, goal } = useStudio.getState()
   if (!change) return
   const { items, place } = useCell.getState()
   checked = surroundings()
-  const plan = planSwing({ model: robotId, gripper, closed, joints: goal }, change.options, place, items)
+  const plan = planSwing({ model: robotId, gripper, hand, closed, joints: goal }, change.options, place, items)
   const { options, then } = change
   useStudio.setState({
     change: plan.ok

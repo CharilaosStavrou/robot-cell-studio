@@ -137,8 +137,8 @@ const HOME: Place = { x: 0, y: 0, turn: 0 }
 /** Everything undo has to bring back. */
 function capture(): Cell {
   const { name, items, place, task, job, route, line } = useCell.getState()
-  const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
+  const { robotId, gripper, hand, closed, goal } = useStudio.getState()
+  return { name, items, robot: { model: robotId, gripper, ...(hand && { hand }), closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
 }
 // The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
 const key = ({ items, robot, job, route, line }: Cell) => JSON.stringify([items, robot, job?.moves ?? [], route ?? null, line ?? null])
@@ -162,7 +162,7 @@ function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
     doer: humanoidOf(items) ? (job?.moves.at(-1) ? (job.moves.at(-1)!.by ?? 'arm') : useCell.getState().doer) : 'arm',
   })
   const studio = useStudio.getState()
-  studio.setArm(studio.robotId === robot.model ? robot.joints : studio.goal, robot.gripper, robot.closed)
+  studio.setArm(studio.robotId === robot.model ? robot.joints : studio.goal, robot.gripper, robot.closed, robot.hand)
   if (studio.robotId !== robot.model) void studio.selectRobot(robot.model, robot.joints)
 }
 
@@ -573,7 +573,7 @@ function restoreFirst(cell: Cell) {
     doer: humanoidOf(cell.items) ? (cell.job?.moves.at(-1)?.by ?? 'humanoid') : 'arm',
   })
   useStudio.setState({ robotId: robot.model })
-  useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)
+  useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed, robot.hand)
 }
 /** Starts the history from what is on screen now. */
 /** Shows another cell for a while. The function it returns brings back what was open, as if nothing had happened. */
@@ -643,11 +643,11 @@ let last: { from: unknown[]; found: Problems } | null = null
 /** What is wrong right now. Computed once per change, however many places ask. */
 export function problems(): Problems {
   const { items, place } = useCell.getState()
-  const { robotId, gripper, closed, goal } = useStudio.getState()
-  const from = [items, place, robotId, gripper, closed, goal]
+  const { robotId, gripper, hand, closed, goal } = useStudio.getState()
+  const from = [items, place, robotId, gripper, closed, goal, hand]
   if (last && from.every((v, i) => v === last!.from[i])) return last.found
   const pairs = overlaps(items, place)
-  const arm = armHits({ model: robotId, gripper, closed, joints: goal }, place, items)
+  const arm = armHits({ model: robotId, gripper, hand, closed, joints: goal }, place, items)
   const found = {
     overlaps: pairs,
     arm,
@@ -664,6 +664,7 @@ export function useProblems(): Problems {
   useStudio((s) => s.goal)
   useStudio((s) => s.closed)
   useStudio((s) => s.gripper)
+  useStudio((s) => s.hand)
   return problems()
 }
 export const nameOf = (id: string) => nameIn(useCell.getState().items, id)

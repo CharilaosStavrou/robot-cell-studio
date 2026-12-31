@@ -2,7 +2,7 @@
 import { toolPose } from '../kinematics/fk.ts'
 import { solveTarget } from '../kinematics/ik.ts'
 import { armModel, models } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { planLine } from './acts.ts'
 import type { Kit } from './acts.ts'
 import type { Cell } from './file.ts'
@@ -57,8 +57,8 @@ const FAR = 1.5
  * gripper pointing down as in the task. It is tried with the real joints and their limits, at
  * every place where the task takes or puts a part. The smallest value counts.
  */
-export function reachMargin(robot: RobotId, gripper: boolean, plans: readonly Pick<Plan, 'steps'>[]): number | null {
-  const model = armModel(robot, gripper)
+export function reachMargin(robot: RobotId, gripper: boolean, plans: readonly Pick<Plan, 'steps'>[], hand?: Hand): number | null {
+  const model = armModel(robot, gripper, hand)
   const seen = new Set<string>()
   let least: number | null = null
   for (const { kind, legs } of plans.flatMap((p) => p.steps)) {
@@ -97,7 +97,7 @@ export function compareSide(task: CompareJob): Side {
 
 function tryArm(cell: Cell, { robot, job, known }: CompareJob): { side: Side; wait?: number[] } {
   const [part] = partsOf(cell, job)
-  const check = part ? checkPart(part, robot, cell.robot.gripper) : null
+  const check = part ? checkPart(part, robot, cell.robot.gripper, cell.robot.hand) : null
   const side: Side = { robot, cell, why: null, plan: null, kit: null, cycle: null, perHour: null, load: check?.load ?? null, payload: check?.payload ?? null, reach: null }
   if (job === 'line') {
     const input = lineInputOf(cell)
@@ -105,12 +105,12 @@ function tryArm(cell: Cell, { robot, job, known }: CompareJob): { side: Side; wa
     if (!r?.ok) return { side: { ...side, why: r?.why ?? 'There is no production in this cell.' }, wait: r?.joints }
     const kit = light(r.kit)
     const { outcome } = resultOf(kit).result
-    return { side: { ...side, kit, cycle: outcome.cycle, perHour: outcome.perHour, reach: reachMargin(robot, cell.robot.gripper, Object.values(kit.acts).map((a) => a.plan)) } }
+    return { side: { ...side, kit, cycle: outcome.cycle, perHour: outcome.perHour, reach: reachMargin(robot, cell.robot.gripper, Object.values(kit.acts).map((a) => a.plan), cell.robot.hand) } }
   }
   const input = planInputOf(cell)
   const r = known?.plan ? { ok: true as const, plan: known.plan } : input && planTask(input)
   if (!r?.ok) return { side: { ...side, why: r?.why ?? 'There is no task in this cell.' }, wait: r?.joints }
   const { plan } = r
   const count = plan.loads.length
-  return { side: { ...side, plan, cycle: count ? plan.seconds / count : null, perHour: count ? (count * 3600) / plan.seconds : null, reach: reachMargin(robot, cell.robot.gripper, [plan]) } }
+  return { side: { ...side, plan, cycle: count ? plan.seconds / count : null, perHour: count ? (count * 3600) / plan.seconds : null, reach: reachMargin(robot, cell.robot.gripper, [plan], cell.robot.hand) } }
 }

@@ -63,10 +63,13 @@ function readRobot(v: unknown): Cell['robot'] {
   if (!Array.isArray(v.joints) || v.joints.length !== joints.length) {
     throw new Problem(`The robot needs ${joints.length} joint angles.`)
   }
+  // Cells without a word about it have the 2F-85.
+  if (v.hand !== undefined && v.hand !== 'vacuum') throw new Problem(`It uses a gripper this app does not have: "${String(v.hand).slice(0, 40)}".`)
   return {
     model,
     gripper: v.gripper !== false,
-    closed: v.closed === true,
+    ...(v.hand === 'vacuum' && { hand: 'vacuum' as const }),
+    closed: v.closed === true && v.hand === undefined,
     joints: v.joints.map((q, i) => clamp(numberIn(q, -100, 100, `Joint ${i + 1}`), joints[i].min, joints[i].max)),
     x: numberIn(v.x, -FLOOR, FLOOR, 'The robot position X'),
     y: numberIn(v.y, -FLOOR, FLOOR, 'The robot position Y'),

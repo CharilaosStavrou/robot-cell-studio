@@ -51,7 +51,7 @@ export function ToolHandle() {
     // While held, or when the target is out of reach, the handle shows the request.
     // Otherwise it rides on the arm.
     const onTarget = now.dragging || now.change !== null || now.status === 'out-of-reach' || now.status === 'angle-locked'
-    const pos = onTarget ? now.target.pos : toolPose(armModel(now.robotId, now.gripper), motion.q).pos
+    const pos = onTarget ? now.target.pos : toolPose(armModel(now.robotId, now.gripper, now.hand), motion.q).pos
     root.current.position.set(...pos)
     const cam = camera as PerspectiveCamera
     const distance = cam.position.distanceTo(baseToWorld(pos, useCell.getState().place))
@@ -209,7 +209,7 @@ function TargetLine({ scaleOf }: { scaleOf: RefObject<Group | null> }) {
     if (!ref.current || !scaleOf.current || motion.q.length === 0) return
     const s = useStudio.getState()
     line.from.set(...s.target.pos)
-    line.to.set(...toolPose(armModel(s.robotId, s.gripper), motion.q).pos).sub(line.from)
+    line.to.set(...toolPose(armModel(s.robotId, s.gripper, s.hand), motion.q).pos).sub(line.from)
     const length = line.to.length() / scaleOf.current.scale.x
     ref.current.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), line.to.normalize())
     const dots = ref.current.children

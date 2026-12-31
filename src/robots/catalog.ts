@@ -1,5 +1,6 @@
+import type { Vec3 } from '../kinematics/math.ts'
 import { models } from './models.ts'
-import type { ModelId, RobotId } from './models.ts'
+import type { Hand, ModelId, RobotId } from './models.ts'
 
 /** A value read from an official document, or null when it could not be verified. */
 export interface Spec {
@@ -235,6 +236,21 @@ export const gripperSpecs: Record<'stroke' | 'payload' | 'weight', Spec> = {
   payload: { value: 5, unit: 'kg', source: ROBOTIQ_MANUAL },
   weight: { value: 0.925, unit: 'kg', source: ROBOTIQ_MANUAL },
 }
+/** Data sheet of the VG10, read by Charilaos Stavrou. The gripper in this app is a generic one with these numbers. */
+const VG10_SHEET = 'https://onrobot.com/storage/datasheets/vg10.pdf'
+export const vacuumSpecs: Record<'weight' | 'payload' | 'grip' | 'release', Spec> & { size: { value: Vec3; unit: string; source: string } } = {
+  weight: { value: 1.62, unit: 'kg', source: VG10_SHEET },
+  /** Rated load. Whether suction holds the real carton is not calculated. */
+  payload: { value: 10, unit: 'kg', source: VG10_SHEET },
+  /** Time to grip, and to let go. */
+  grip: { value: 0.35, unit: 's', source: VG10_SHEET },
+  release: { value: 0.2, unit: 's', source: VG10_SHEET },
+  size: { value: [390, 390, 105], unit: 'mm', source: VG10_SHEET },
+}
+/** Said wherever the vacuum gripper is. */
+export const SUCTION = 'Whether suction holds the real carton is not calculated.'
+/** Kilograms on the flange before the arm has taken anything. */
+export const handWeight = (hand?: Hand) => (hand ? vacuumSpecs : gripperSpecs).weight.value
 /** Every value is from the specification page of MiR. */
 export type MirSpec =
   | 'payload' | 'weight' | 'height' | 'speed' | 'corridor' | 'corridorMuted'

@@ -42,8 +42,8 @@ export function No3d() {
     const show = () => {
       const { items, place, route, view } = useCell.getState()
       if (view !== '2d') return useCell.setState({ view: '2d' })
-      const { robotId, gripper } = useStudio.getState()
-      fitPlan(innerWidth, document.querySelector('.stage')?.clientHeight ?? innerHeight, items, place, armModel(robotId, gripper).reach.radius, route?.points ?? [])
+      const { robotId, gripper, hand } = useStudio.getState()
+      fitPlan(innerWidth, document.querySelector('.stage')?.clientHeight ?? innerHeight, items, place, armModel(robotId, gripper, hand).reach.radius, route?.points ?? [])
       usePlan.setState({ shown: true })
     }
     useCell.setState({ view: '2d' })

@@ -4,7 +4,8 @@ import { markOf } from '../cell/marks.ts'
 import type { Item } from '../cell/items.ts'
 import { COMFORT, checkPart, kg } from '../cell/load.ts'
 import type { PartCheck } from '../cell/load.ts'
-import { catalog, gripperSpecs } from '../robots/catalog.ts'
+import { catalog, handWeight } from '../robots/catalog.ts'
+import type { Hand } from '../robots/models.ts'
 import { humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { useCell } from '../state/cell.ts'
 import { useStudio } from '../state/store.ts'
@@ -13,10 +14,10 @@ import { NumberField } from './NumberField.tsx'
 /** Weight of a part, and whether the arm in the cell may carry it. */
 export function PartSection({ part }: { part: Item }) {
   const { editPart, openFit } = useCell()
-  const { robotId, gripper, setGripper } = useStudio()
+  const { robotId, gripper, hand, setGripper } = useStudio()
   const preset = presetOf(part)
   const weight = weightOf(part)
-  const check = checkPart(part, robotId, gripper)
+  const check = checkPart(part, robotId, gripper, hand)
   const items = useCell((s) => s.items)
   const me = humanoidOf(items)
   const no = me && markOf(part, items, [], 'humanoid', robotId, false)
@@ -58,7 +59,7 @@ export function PartSection({ part }: { part: Item }) {
         <h3>Load on the {catalog[robotId].name}</h3>
         <strong data-ok={check.ok}>{check.ok ? 'Can be picked' : 'Not pickable'}</strong>
       </div>
-      <PayloadBar check={check} weight={weight} gripper={gripper} />
+      <PayloadBar check={check} weight={weight} gripper={gripper} hand={hand} />
       <p className={`load-text load-${check.level}`}>{check.text}</p>
       {check.problems
         .filter((p) => p.text !== check.text)
@@ -87,11 +88,11 @@ export function PartSection({ part }: { part: Item }) {
 }
 
 /** Gripper and part on one scale, with marks at 80 % and 100 % of the rated payload. */
-export function PayloadBar({ check, weight, gripper }: { check: PartCheck; weight: number; gripper: boolean }) {
+export function PayloadBar({ check, weight, gripper, hand: kind }: { check: PartCheck; weight: number; gripper: boolean; hand?: Hand }) {
   const { payload, load, level } = check
   if (payload === null) return null
   const full = Math.max(payload * 1.12, load)
-  const hand = gripper ? gripperSpecs.weight.value : 0
+  const hand = gripper ? handWeight(kind) : 0
   const style = {
     '--hand': `${(hand / full) * 100}%`,
     '--part': `${(weight / full) * 100}%`,
@@ -110,7 +111,7 @@ export function PayloadBar({ check, weight, gripper }: { check: PartCheck; weigh
         <span>Limit {kg(payload)}</span>
       </div>
       <p className="payload-key">
-        {gripper && <span className="key-hand">Gripper {gripperSpecs.weight.value} kg</span>}
+        {gripper && <span className="key-hand">Gripper {hand} kg</span>}
         <span className="key-part">Part {kg(weight)}</span>
       </p>
     </div>

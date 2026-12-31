@@ -7,8 +7,8 @@ Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before 
 | Step | State |
 | --- | --- |
 | 1. Battery of the humanoids, calculation and tests | done |
-| 2. Vacuum gripper for the arms | in work |
-| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | open |
+| 2. Vacuum gripper for the arms | done |
+| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | in work |
 | 4. "Humanoid or arm?" | after the OK |
 | 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | after the OK |
 
@@ -37,6 +37,16 @@ Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 - It goes when the battery reaches the level while it waits for a box, or else after the box that it has begun.
 - Our start values: swap at 20 %, 2 min for a swap, 2 h for charging, 3 batteries with the one in the robot. The same for both robots.
 - The bottleneck is found by making each one 10 % quicker. With that rule the robot itself always comes before its battery, because a quicker robot moves more boxes with every charge. So the sentence has to say how much time the battery costs too.
+
+## Step 2, vacuum gripper
+
+- `hand: 'vacuum'` next to `gripper: true`. Without it nothing changes: no key in files, links, stored plans or fingerprints. Any other value is refused with a message.
+- Shape: a frame of profiles with 16 cups and a block for the valves, drawn in `src/scene/vacuum.ts` and loaded only when an arm carries it. For collisions it is a hub and one flat piece of 390 x 390 mm around frame and cups, which ends 3 mm above the part.
+- It takes a part at the middle of its top. The top has to be 80 x 80 mm at least, so that the four cups in the middle lie on it. That limit comes from our shape. The rated 10 kg count however many cups lie on the part.
+- The gripper is square, so four ways to turn it are equally good. The planner is `steady` with it, as with a humanoid. `tests/vacuum-digits.test.ts` plans with other last digits, and fails when that is switched off.
+- `tests/vacuum.test.ts` plays plans of all six arms again in steps of 10 ms, with a gripper that it builds from the data sheet itself: no collision.
+- When a part is too wide for the 2F-85 and the arm can do the whole task with the vacuum gripper, the app offers it.
+- The data sheet could not be opened from here (onrobot.com is blocked). The numbers are the ones in the brief.
 
 # Phase 5A: two humanoid robots
 

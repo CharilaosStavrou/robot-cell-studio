@@ -4,7 +4,7 @@ import type { Solid } from '../collision/arm.ts'
 import { toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import { GRIPPER_CLOSED, models } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { blocks, toCell } from './items.ts'
 import type { Block, Item } from './items.ts'
 
@@ -23,6 +23,8 @@ export interface Place {
 export interface ArmState {
   model: RobotId
   gripper: boolean
+  /** Which gripper, when it is not the 2F-85. */
+  hand?: Hand
   closed: boolean
   joints: number[]
 }
@@ -136,9 +138,10 @@ export function poseHits(
   world: readonly Obstacle[],
   load: Solid | null = null,
   margin = 0,
+  hand?: Hand,
 ): ArmHits {
   const model = models[robot]
-  const solids = armSolids(model, joints, grip)
+  const solids = armSolids(model, joints, grip, hand)
   const floor = model.links.flatMap((l, i) => (l.parent >= 0 && under(solids.links[i], margin) ? [i] : []))
   if (under(solids.gripper, margin)) floor.push(model.links.length)
   const hits: ArmHits = {
@@ -167,4 +170,4 @@ export const isFree = ({ self, floor, stand, items, load }: ArmHits) =>
 
 /** Checks the arm in one pose against itself, the floor, its stand and every item. */
 export const armHits = (arm: ArmState, place: Place, items: readonly Item[]): ArmHits =>
-  poseHits(arm.model, arm.joints, arm.gripper ? (arm.closed ? GRIPPER_CLOSED : 0) : null, obstacles(place, items))
+  poseHits(arm.model, arm.joints, arm.gripper ? (arm.closed ? GRIPPER_CLOSED : 0) : null, obstacles(place, items), null, 0, arm.hand)

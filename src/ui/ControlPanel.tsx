@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { toDeg, toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
-import { catalog, gripperSpecs } from '../robots/catalog.ts'
+import { SUCTION, catalog, gripperSpecs, vacuumSpecs } from '../robots/catalog.ts'
 import { models } from '../robots/models.ts'
 import { useCell } from '../state/cell.ts'
 import { limitedJoints, useStudio } from '../state/store.ts'
@@ -86,7 +86,7 @@ function RobotSection() {
 
 function ToolSection() {
   const { gizmo, set, lockAngle, setLockAngle, pointDown, target, moveTool } = useStudio()
-  const { gripper, setGripper, closed, setClosed } = useStudio()
+  const { gripper, hand, setGripper, closed, setClosed } = useStudio()
   return (
     <section className="section section-tool">
       <div className="section-head">
@@ -118,7 +118,7 @@ function ToolSection() {
           />
         ))}
       </div>
-      <p className="note-small">Millimetres from the centre of the robot base to {gripper ? 'the point between the fingers' : 'the flange'}.</p>
+      <p className="note-small">Millimetres from the centre of the robot base to {!gripper ? 'the flange' : hand ? 'the middle of the cups' : 'the point between the fingers'}.</p>
       <div className="row">
         <label className="switch">
           <input type="checkbox" checked={lockAngle} onChange={(e) => setLockAngle(e.target.checked)} />
@@ -128,12 +128,22 @@ function ToolSection() {
           Point down
         </button>
       </div>
-      <div className="row">
-        <label className="switch">
-          <input type="checkbox" checked={gripper} onChange={(e) => setGripper(e.target.checked)} />
-          <span>Gripper 2F-85</span>
-        </label>
-        {gripper && (
+      <div className="doer">
+        <span id="hand">Gripper</span>
+        <div className="segmented" role="group" aria-labelledby="hand">
+          <button aria-pressed={gripper && !hand} onClick={() => setGripper(true, null)}>
+            2F-85
+          </button>
+          <button aria-pressed={gripper && hand === 'vacuum'} onClick={() => setGripper(true, 'vacuum')}>
+            Vacuum
+          </button>
+          <button aria-pressed={!gripper} onClick={() => setGripper(false)}>
+            None
+          </button>
+        </div>
+      </div>
+      {gripper && !hand && (
+        <div className="row">
           <div className="segmented" role="group" aria-label="Gripper fingers">
             <button aria-pressed={!closed} onClick={() => setClosed(false)}>
               Open
@@ -142,9 +152,18 @@ function ToolSection() {
               Close
             </button>
           </div>
-        )}
-      </div>
-      {gripper && (
+        </div>
+      )}
+      {gripper && hand && (
+        <p className="note-small">
+          A generic shape, drawn for this app. Its numbers are those of the{' '}
+          <a href={vacuumSpecs.weight.source} target="_blank" rel="noreferrer">
+            OnRobot VG10
+          </a>
+          : carries {vacuumSpecs.payload.value} kg, weighs {vacuumSpecs.weight.value} kg, {vacuumSpecs.size.value.join(' × ')} mm. It takes a part from above, on a flat top. {SUCTION}
+        </p>
+      )}
+      {gripper && !hand && (
         <p className="note-small">
           Robotiq, opens {gripperSpecs.stroke.value} mm, carries {gripperSpecs.payload.value} kg, weighs{' '}
           {gripperSpecs.weight.value} kg.{' '}

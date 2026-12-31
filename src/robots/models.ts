@@ -27,6 +27,18 @@ export const gripper = gripperData as unknown as GripperModel
 export const mobile = mir250Data as unknown as PartModel
 export const parts: Record<ModelId, PartModel> = { ...models, gripper2f85: gripper, mir250: mobile }
 
+/**
+ * The other gripper that an arm can carry: a generic one with suction cups. Without a word about
+ * it, an arm with a gripper carries the 2F-85.
+ */
+export type Hand = 'vacuum'
+/**
+ * Its shape, drawn for this app, in metres. Width and height are from the data sheet of the VG10.
+ * `plate` is where the frame begins below the flange, and `cups` where the cups begin. The cups in
+ * the middle need a top of `least` by `least`. `air` is how far a cup is pressed in on a part.
+ */
+export const VACUUM = { half: 0.195, height: 0.105, hub: 0.045, plate: 0.035, cups: 0.072, cup: 0.015, near: 0.025, far: 0.165, least: 0.08, air: 0.003 }
+
 /** Driver angle that closes the fingers. Zero is fully open. */
 export const GRIPPER_CLOSED = 0.8
 export const gripperAngles = (driver: number) => gripper.follow.map((f) => f * driver)
@@ -63,5 +75,14 @@ const flanged = Object.fromEntries(
   }),
 ) as Record<RobotId, RobotModel>
 
-/** The arm as the solver sees it: the tool point is the flange, or between the fingers. */
-export const armModel = (id: RobotId, withGripper: boolean): RobotModel => (withGripper ? flanged[id] : models[id])
+/** Farthest distance from the shoulder to the middle of the cups, found as for the 2F-85. A test measures it again. */
+const vacuumReach: Record<RobotId, number> = { ur5e: 1.05601, ur10e: 1.43426, iiwa14: 1.051, crx5ia: 1.10231, panda: 0.94889, irb1200: 1.08795 }
+const cupped = Object.fromEntries(
+  robotIds.map((id) => {
+    const { tool, reach } = models[id]
+    return [id, { ...models[id], tool: { ...tool, pos: add(tool.pos, rotate(tool.quat, [0, 0, VACUUM.height])) }, reach: { ...reach, radius: vacuumReach[id] } }]
+  }),
+) as Record<RobotId, RobotModel>
+
+/** The arm as the solver sees it: the tool point is the flange, between the fingers, or the middle of the cups. */
+export const armModel = (id: RobotId, withGripper: boolean, hand?: Hand): RobotModel => (withGripper ? (hand ? cupped : flanged)[id] : models[id])

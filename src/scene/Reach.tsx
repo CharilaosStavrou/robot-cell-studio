@@ -10,7 +10,7 @@ import { GUIDE_LAYER, colors } from './theme.ts'
 
 /** A thin bubble at the largest distance the flange can have from the shoulder. */
 export function Reach() {
-  const model = useStudio((s) => armModel(s.robotId, s.gripper))
+  const model = useStudio((s) => armModel(s.robotId, s.gripper, s.hand))
   const place = useCell((s) => s.place)
   const mesh = useRef<Mesh>(null)
   const material = useMemo(

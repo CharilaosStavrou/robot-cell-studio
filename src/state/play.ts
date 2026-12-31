@@ -134,8 +134,8 @@ export function advancePlay(dt: number): boolean {
 
 const inputNow = (): PlanInput => {
   const { items, place, job, route } = useCell.getState()
-  const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { robot: robotId, gripper, closed, joints: goal, place, items, moves: job.moves.slice(0, MAX_MOVES), ...(route && { route }) }
+  const { robotId, gripper, hand, closed, goal } = useStudio.getState()
+  return { robot: robotId, gripper, ...(hand && { hand }), closed, joints: goal, place, items, moves: job.moves.slice(0, MAX_MOVES), ...(route && { route }) }
 }
 
 let worker: Worker | null = null
@@ -230,7 +230,7 @@ export function watchPlay(): () => void {
   look = () => {
     const cell = useCell.getState()
     const studio = useStudio.getState()
-    const now = [cell.items, cell.place, cell.job, cell.route, studio.robotId, studio.gripper, studio.closed, studio.goal]
+    const now = [cell.items, cell.place, cell.job, cell.route, studio.robotId, studio.gripper, studio.hand, studio.closed, studio.goal]
     if (now.some((v, i) => v !== seen[i])) {
       seen = now
       const input = inputNow()

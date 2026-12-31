@@ -4,8 +4,9 @@
  *
  * It compares rated values only. Centre of gravity, speed and acceleration are not covered.
  */
-import { catalog, gripperSpecs } from '../robots/catalog.ts'
-import type { RobotId } from '../robots/models.ts'
+import { catalog, gripperSpecs, handWeight, vacuumSpecs } from '../robots/catalog.ts'
+import { VACUUM } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { weightOf } from './items.ts'
 import type { Item } from './items.ts'
 
@@ -49,9 +50,9 @@ export const percent = (share: number) => `${Math.ceil(share * 100 - 1e-6)}%`
 /** Is a side this long narrower than the open gripper? */
 export const fitsFingers = (metres: number) => metres * 1000 < gripperSpecs.stroke.value - EPS
 
-export function checkPart(part: Pick<Item, 'size' | 'weight'>, robot: RobotId, gripper = true): PartCheck {
+export function checkPart(part: Pick<Item, 'size' | 'weight'>, robot: RobotId, gripper = true, hand?: Hand): PartCheck {
   const weight = weightOf(part)
-  const load = weight + (gripper ? gripperSpecs.weight.value : 0)
+  const load = weight + (gripper ? handWeight(hand) : 0)
   const payload = catalog[robot].specs.payload?.value ?? null
   const share = payload === null ? null : load / payload
   const level: LoadLevel = share === null || share > 1 + EPS ? 'red' : share > COMFORT + EPS ? 'amber' : 'green'
@@ -69,6 +70,15 @@ export function checkPart(part: Pick<Item, 'size' | 'weight'>, robot: RobotId, g
   }
   if (!gripper) {
     problems.push({ what: 'no-gripper', short: 'No gripper', text: 'The arm has no gripper to pick this with.' })
+  } else if (hand) {
+    const { payload: holds } = vacuumSpecs
+    if (weight > holds.value + EPS) {
+      problems.push({ what: 'grip-weight', short: 'Too heavy', text: `Too heavy for the gripper: the part weighs ${kg(weight, holds.value)}, and the vacuum gripper is rated for ${kg(holds.value)}` })
+    }
+    const narrow = Math.min(part.size[0], part.size[1])
+    if (narrow < VACUUM.least - EPS) {
+      problems.push({ what: 'grip-width', short: 'Too narrow', text: `Too narrow for the gripper: the top is ${Math.round(narrow * 1000)} mm wide, and the cups in the middle need ${VACUUM.least * 1000} mm` })
+    }
   } else {
     const { payload: holds, stroke } = gripperSpecs
     if (weight > holds.value + EPS) {

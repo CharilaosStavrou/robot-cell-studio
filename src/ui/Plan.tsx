@@ -167,10 +167,11 @@ function Drawing({ size }: { size: Px }) {
       : cell.items
   const robot = useStudio((s) => s.robotId)
   const gripper = useStudio((s) => s.gripper)
+  const hand = useStudio((s) => s.hand)
   const found = useProblems()
   const links = frame ? new Set<number>() : found.links
   const bad = frame ? new Set<string>() : new Set([...found.bad, ...(teachOpen && blocker ? [blocker] : [])])
-  const reach = useStudio((s) => armModel(s.robotId, s.gripper).reach.radius)
+  const reach = useStudio((s) => armModel(s.robotId, s.gripper, s.hand).reach.radius)
   const [cx, cy] = middle(...size)
   const px = (x: number, y: number): Px => [cx + (x - view.x) * scale, cy - (y - view.y) * scale]
   const sorted = [...items].sort((a, b) => a.z - b.z)
@@ -245,7 +246,7 @@ function Drawing({ size }: { size: Px }) {
       )}
       {!(production && frame) &&
         items.map((item) => {
-          const mark = markOf(item, items, job.moves, cell.doer, robot, gripper)
+          const mark = markOf(item, items, job.moves, cell.doer, robot, gripper, hand)
           if (!mark || item.id === selected) return null
           const [x, y] = px(item.x, item.y)
           return (
@@ -450,14 +451,14 @@ function Grid({ size: [w, h], origin, scale }: { size: Px; origin: Px; scale: nu
 }
 
 function ReachCircles({ at, scale, level }: { at: Px; scale: number; level: number }) {
-  const { robotId, gripper } = useStudio()
-  const most = armModel(robotId, gripper).reach.radius
+  const { robotId, gripper, hand } = useStudio()
+  const most = armModel(robotId, gripper, hand).reach.radius
   const [down, setDown] = useState<number | null>(null)
   // Finding the inner circle takes a moment, so the drawing does not wait for it.
   useEffect(() => {
-    const later = setTimeout(() => setDown(downReach(robotId, gripper, level)), 60)
+    const later = setTimeout(() => setDown(downReach(robotId, gripper, level, hand)), 60)
     return () => clearTimeout(later)
-  }, [robotId, gripper, level])
+  }, [robotId, gripper, level, hand])
   const label = (r: number, text: string) => (
     <text className="plan-reach-name" x={at[0]} y={at[1] - r * scale - 6}>
       {text}
@@ -603,7 +604,7 @@ function Symbol({ item, k }: { item: Item; k: number }) {
 
 /** The robot from above: its stand, and the outline of every link in its present pose. */
 function Arm({ at, scale, standBad, links }: { at: Px; scale: number; standBad: boolean; links: Set<number> }) {
-  const { robotId, gripper, closed, goal: still } = useStudio()
+  const { robotId, gripper, hand, closed, goal: still } = useStudio()
   const frame = useFrameNow()
   const goal = frame?.joints ?? still
   const grip = frame?.grip ?? (closed ? GRIPPER_CLOSED : 0)
@@ -611,7 +612,7 @@ function Arm({ at, scale, standBad, links }: { at: Px; scale: number; standBad: 
   const chosen = useCell((s) => s.selected === ROBOT)
   const pieces = useMemo(() => {
     const model = models[robotId]
-    const arm = armSolids(model, goal, gripper ? grip : null)
+    const arm = armSolids(model, goal, gripper ? grip : null, hand)
     const all = [
       ...arm.links.flatMap((ps, link) => ps.map((p) => ({ p, link }))),
       ...arm.gripper.map((p) => ({ p, link: model.links.length })),
@@ -619,7 +620,7 @@ function Arm({ at, scale, standBad, links }: { at: Px; scale: number; standBad: 
     return all
       .sort((a, b) => a.p.center[2] - b.p.center[2])
       .map(({ p, link }) => ({ link, shape: outline(p.points.map((q) => [q[0], q[1]] as const)) }))
-  }, [robotId, goal, gripper, grip])
+  }, [robotId, goal, gripper, grip, hand])
   const turned = { x: 0, y: 0, turn: place.turn }
   return (
     <g transform={`translate(${at.join()})`} onPointerDown={(e) => press(e, ROBOT)} className="plan-robot" data-selected={chosen}>

@@ -17,7 +17,7 @@ export interface Stored {
 }
 
 const common = ({ robot, items, route }: Cell) => ({
-  robot: robot.model, gripper: robot.gripper, joints: robot.joints, place: { x: robot.x, y: robot.y, turn: robot.turn }, items, ...(route && { route }),
+  robot: robot.model, gripper: robot.gripper, ...(robot.hand && { hand: robot.hand }), joints: robot.joints, place: { x: robot.x, y: robot.y, turn: robot.turn }, items, ...(route && { route }),
 })
 export function planInputOf(cell: Cell): PlanInput | null {
   const input = { ...common(cell), closed: cell.robot.closed, moves: cell.job?.moves ?? [] }

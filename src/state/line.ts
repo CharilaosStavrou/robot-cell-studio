@@ -54,8 +54,8 @@ export function lineNow(): LineFrame | null {
 
 const inputNow = (): LineInput | null => {
   const { items, place, route, line } = useCell.getState()
-  const { robotId, gripper, goal } = useStudio.getState()
-  return line ? { robot: robotId, gripper, joints: goal, place, items, line, ...(route && { route }) } : null
+  const { robotId, gripper, hand, goal } = useStudio.getState()
+  return line ? { robot: robotId, gripper, ...(hand && { hand }), joints: goal, place, items, line, ...(route && { route }) } : null
 }
 
 let worker: Worker | null = null
@@ -128,7 +128,7 @@ export function watchLine(): () => void {
     const studio = useStudio.getState()
     const { what } = useLine.getState()
     const open = cell.teachOpen && cell.teachTab === 'line'
-    const now = [cell.items, cell.place, cell.route, cell.line, studio.robotId, studio.gripper, studio.goal, what, open]
+    const now = [cell.items, cell.place, cell.route, cell.line, studio.robotId, studio.gripper, studio.hand, studio.goal, what, open]
     if (now.some((v, i) => v !== seen[i])) {
       seen = now
       const input = inputNow()
