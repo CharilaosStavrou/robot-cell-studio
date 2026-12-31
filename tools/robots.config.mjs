@@ -18,7 +18,15 @@ const UR_FINISH = {
  * `drop` removes loose pieces inside a box: letters stuck onto a part.
  * `press` moves the faces of raised letters from one level to another, onto the surface.
  *
- * `kind` is an arm (default), a gripper or a mobile robot.
+ * `hide` leaves out whole meshes that are only lettering.
+ *
+ * `kind` is an arm (default), a gripper, a mobile robot or a humanoid. A humanoid has:
+ * `detail`: how far triangles may move in the `first` and `second` pass, in metres. Between the two,
+ *   everything is left out that can be seen from fewer than `least` of 160 sides of its own link.
+ *   `finer` gives single links a smaller second step.
+ * `soles` and `palms`: the link, the side that rests on the floor or on a box, and what points
+ *   forward or along the fingers. The exact plane is measured on the mesh.
+ * `hold`: finger angles in degrees while it holds a box. The palm plane is measured with them.
  */
 export const robots = [
   {
@@ -120,6 +128,53 @@ export const robots = [
       black: { roughness: 0.42, metalness: 0.25 },
       gray: { roughness: 0.32, metalness: 0.7 },
       default: { roughness: 0.36, metalness: 0.6 },
+    },
+  },
+  {
+    id: 'apollo',
+    kind: 'humanoid',
+    ...MENAGERIE,
+    file: 'mujoco_menagerie/apptronik_apollo/apptronik_apollo.xml',
+    key: 'stand',
+    detail: { first: 0.0004, second: 0.001, least: 2, finer: { neck_pitch_link: 0.0003, torso_link: 0.0008, l_wrist_pitch_link: 0.0006, r_wrist_pitch_link: 0.0006 } },
+    // The foot frame of the source is tilted against the sole.
+    soles: [
+      { link: 'l_foot_link', toward: [0.25, -0.17, -0.95], ahead: [0.9628, -0.0434, 0.2667] },
+      { link: 'r_foot_link', toward: [0.25, 0.17, -0.95], ahead: [0.9628, 0.0434, 0.2667] },
+    ],
+    palms: [
+      { link: 'l_wrist_pitch_link', toward: [0, -1, 0.14], ahead: [0, 0, -1] },
+      { link: 'r_wrist_pitch_link', toward: [0, 1, 0.14], ahead: [0, 0, -1] },
+    ],
+    finish: {
+      visual_light: { roughness: 0.42, metalness: 0.05 },
+      visual_dark: { roughness: 0.5, metalness: 0.25 },
+    },
+  },
+  {
+    id: 'g1',
+    kind: 'humanoid',
+    ...MENAGERIE,
+    file: 'mujoco_menagerie/unitree_g1/g1_with_hands.xml',
+    key: 'stand',
+    detail: { first: 0.0001, second: 0.0001, least: 1 },
+    // "UNITREE" on the chest and on the back is a mesh of its own.
+    hide: ['logo_link'],
+    soles: [
+      { link: 'left_ankle_roll_link', toward: [0, 0, -1], ahead: [1, 0, 0] },
+      { link: 'right_ankle_roll_link', toward: [0, 0, -1], ahead: [1, 0, 0] },
+    ],
+    palms: [
+      { link: 'left_wrist_yaw_link', toward: [0, -1, 0], ahead: [1, 0, 0] },
+      { link: 'right_wrist_yaw_link', toward: [0, 1, 0], ahead: [1, 0, 0] },
+    ],
+    hold: {
+      left_hand_thumb_1_joint: 60, left_hand_thumb_2_joint: 25, left_hand_index_0_joint: -30, left_hand_middle_0_joint: -30,
+      right_hand_thumb_1_joint: -60, right_hand_thumb_2_joint: -25, right_hand_index_0_joint: 30, right_hand_middle_0_joint: 30,
+    },
+    finish: {
+      metal: { roughness: 0.4, metalness: 0.35 },
+      black: { roughness: 0.5, metalness: 0.1 },
     },
   },
   {

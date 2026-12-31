@@ -21,6 +21,25 @@ export const quatFromAxisAngle = (axis: Vec3, angle: number): Quat => {
   return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(angle / 2)]
 }
 
+/** From three axes that stand at right angles: the columns of the rotation matrix. */
+export const quatFromMatrix = (x: Vec3, y: Vec3, z: Vec3): Quat => {
+  const trace = x[0] + y[1] + z[2]
+  if (trace > 0) {
+    const s = 2 * Math.sqrt(trace + 1)
+    return [(y[2] - z[1]) / s, (z[0] - x[2]) / s, (x[1] - y[0]) / s, s / 4]
+  }
+  if (x[0] > y[1] && x[0] > z[2]) {
+    const s = 2 * Math.sqrt(1 + x[0] - y[1] - z[2])
+    return [s / 4, (y[0] + x[1]) / s, (z[0] + x[2]) / s, (y[2] - z[1]) / s]
+  }
+  if (y[1] > z[2]) {
+    const s = 2 * Math.sqrt(1 + y[1] - x[0] - z[2])
+    return [(y[0] + x[1]) / s, s / 4, (z[1] + y[2]) / s, (z[0] - x[2]) / s]
+  }
+  const s = 2 * Math.sqrt(1 + z[2] - x[0] - y[1])
+  return [(z[0] + x[2]) / s, (z[1] + y[2]) / s, s / 4, (x[1] - y[0]) / s]
+}
+
 export const rotate = (q: Quat, v: Vec3): Vec3 => {
   const [x, y, z, w] = q
   const tx = 2 * (y * v[2] - z * v[1])

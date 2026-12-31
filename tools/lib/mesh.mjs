@@ -305,6 +305,111 @@ export async function simplify(mesh, error) {
   const [index] = MeshoptSimplifier.simplify(mesh.index, mesh.positions, 3, 0, error, ['LockBorder', 'ErrorAbsolute'])
   return { positions: mesh.positions, index }
 }
+/** The same for meshes in many small pieces: the smallest may go, but the points that stick out furthest stay. */
+export async function simplifyLoose({ positions, index }, error) {
+  await MeshoptSimplifier.ready
+  const lock = new Uint8Array(positions.length / 3)
+  for (const d of OUTER) {
+    let [best, at] = [-Infinity, 0]
+    for (const v of index) {
+      const s = positions[3 * v] * d[0] + positions[3 * v + 1] * d[1] + positions[3 * v + 2] * d[2]
+      if (s > best) [best, at] = [s, v]
+    }
+    lock[at] = 1
+  }
+  const [kept] = MeshoptSimplifier.simplifyWithAttributes(index, positions, 3, new Float32Array(0), 0, [], lock, 0, error, ['Prune', 'ErrorAbsolute'])
+  return { positions, index: kept }
+}
+
+/**
+ * Leaves out what nobody can ever see: triangles inside a link, hidden behind other parts of the
+ * same link from every side. The link is looked at from many directions. A triangle stays when
+ * its middle or all of its corners are in front in at least `least` of them, and so do its neighbours.
+ */
+export function visibleOnly(meshes, { directions = 160, pixels = 640, slack = 0.0008, least = 1 } = {}) {
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  for (const { positions, index } of meshes) {
+    for (const i of index) {
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], positions[3 * i + k])
+        hi[k] = Math.max(hi[k], positions[3 * i + k])
+      }
+    }
+  }
+  const mid = lo.map((v, k) => (v + hi[k]) / 2)
+  const radius = Math.hypot(...hi.map((v, k) => v - mid[k])) + 1e-4
+  const size = pixels / (2 * radius)
+  const depth = new Float32Array(pixels * pixels)
+  const seen = meshes.map((m) => new Uint8Array(m.index.length / 3))
+  for (const d of spread(directions)) {
+    // Two axes across the direction of view.
+    const a = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]
+    const u = unit([a[1] * d[2] - a[2] * d[1], a[2] * d[0] - a[0] * d[2], a[0] * d[1] - a[1] * d[0]])
+    const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]]
+    const flat = meshes.map(({ positions: p }) => {
+      const out = new Float32Array(p.length)
+      for (let i = 0; i < p.length; i += 3) {
+        const x = p[i] - mid[0], y = p[i + 1] - mid[1], z = p[i + 2] - mid[2]
+        out[i] = (x * u[0] + y * u[1] + z * u[2] + radius) * size
+        out[i + 1] = (x * v[0] + y * v[1] + z * v[2] + radius) * size
+        out[i + 2] = x * d[0] + y * d[1] + z * d[2]
+      }
+      return out
+    })
+    depth.fill(-Infinity)
+    meshes.forEach(({ index }, m) => {
+      const p = flat[m]
+      for (let t = 0; t < index.length; t += 3) drawDepth(depth, pixels, p, 3 * index[t], 3 * index[t + 1], 3 * index[t + 2])
+    })
+    meshes.forEach(({ index }, m) => {
+      const p = flat[m]
+      const front = (x, y, z) => z > depth[Math.min(pixels - 1, y | 0) * pixels + Math.min(pixels - 1, x | 0)] - slack
+      for (let t = 0; t < index.length; t += 3) {
+        if (seen[m][t / 3] >= least) continue
+        const i = 3 * index[t], j = 3 * index[t + 1], k = 3 * index[t + 2]
+        const middle = front((p[i] + p[j] + p[k]) / 3, (p[i + 1] + p[j + 1] + p[k + 1]) / 3, (p[i + 2] + p[j + 2] + p[k + 2]) / 3)
+        if (middle || (front(p[i], p[i + 1], p[i + 2]) && front(p[j], p[j + 1], p[j + 2]) && front(p[k], p[k + 1], p[k + 2]))) seen[m][t / 3]++
+      }
+    })
+  }
+  return meshes.map(({ positions, index }, m) => {
+    const known = new Uint8Array(positions.length / 3)
+    index.forEach((v, i) => seen[m][(i / 3) | 0] >= least && (known[v] = 1))
+    const keep = []
+    for (let t = 0; t < index.length; t += 3) {
+      const corners = [index[t], index[t + 1], index[t + 2]]
+      if (seen[m][t / 3] >= least || corners.filter((c) => known[c]).length > 1) keep.push(...corners)
+    }
+    return { positions, index: new Uint32Array(keep) }
+  })
+}
+const unit = (v) => v.map((x) => x / Math.hypot(...v))
+
+/** Draws one triangle into a depth picture. Larger is nearer. */
+function drawDepth(depth, pixels, p, i, j, k) {
+  const x0 = p[i], y0 = p[i + 1], z0 = p[i + 2]
+  const ax = p[j] - x0, ay = p[j + 1] - y0, az = p[j + 2] - z0
+  const bx = p[k] - x0, by = p[k + 1] - y0, bz = p[k + 2] - z0
+  const area = ax * by - bx * ay
+  if (Math.abs(area) < 1e-9) return
+  const left = Math.max(0, Math.ceil(x0 + Math.min(0, ax, bx) - 0.5))
+  const right = Math.min(pixels - 1, Math.floor(x0 + Math.max(0, ax, bx) - 0.5))
+  const top = Math.max(0, Math.ceil(y0 + Math.min(0, ay, by) - 0.5))
+  const bottom = Math.min(pixels - 1, Math.floor(y0 + Math.max(0, ay, by) - 0.5))
+  for (let y = top; y <= bottom; y++) {
+    const dy = y + 0.5 - y0
+    for (let x = left; x <= right; x++) {
+      const dx = x + 0.5 - x0
+      const b = (dx * by - bx * dy) / area
+      const c = (ax * dy - dx * ay) / area
+      if (b < 0 || c < 0 || b + c > 1) continue
+      const z = z0 + b * az + c * bz
+      const at = y * pixels + x
+      if (z > depth[at]) depth[at] = z
+    }
+  }
+}
 
 /** Splits vertices at edges sharper than `creaseDeg` and gives the rest smooth normals. */
 export function withCreaseNormals(mesh, creaseDeg = 32) {
@@ -365,6 +470,7 @@ const spread = (count) =>
   })
 const FINE = spread(160)
 const COARSE = spread(48)
+const OUTER = spread(300)
 
 /** The points of a cloud that stick out furthest in a set of evenly spread directions. */
 function extremePoints(points, directions) {
@@ -379,6 +485,62 @@ function extremePoints(points, directions) {
     picked.add(at)
   }
   return [...picked].map((k) => points[k])
+}
+
+/**
+ * The plane a part rests on when it is laid down with the side `toward` first, such as the sole
+ * of a foot or the inside of a hand: nothing sticks out past it. `at` is the middle of the area
+ * that rests on it, and `outline` goes around everything within `thick` metres of it.
+ */
+export function restingPlane(points, toward, { within = 15, thick = 0.001 } = {}) {
+  const aim = new Vector3(...toward).normalize()
+  // Looked at closely on the side that matters, and roughly all around.
+  const side = Math.cos(((within + 12) * Math.PI) / 180)
+  const looks = [...spread(4000).filter((d) => aim.dot(new Vector3(...d)) > side), ...COARSE]
+  const hull = new ConvexHull().setFromPoints(extremePoints(points, looks).map((p) => new Vector3(...p)))
+  const groups = []
+  for (const face of hull.faces) {
+    if (face.normal.dot(aim) < Math.cos((within * Math.PI) / 180)) continue
+    let edge = face.edge
+    const corners = [0, 1, 2].map(() => ((edge = edge.next), edge.head().point))
+    const middle = corners[0].clone().add(corners[1]).add(corners[2]).divideScalar(3)
+    const known = groups.find((g) => g.normal.dot(face.normal) > 0.99985 && Math.abs(g.level - face.constant) < 6e-4)
+    if (known) known.parts.push({ area: face.area, middle })
+    else groups.push({ normal: face.normal, level: face.constant, parts: [{ area: face.area, middle }] })
+  }
+  const areaOf = (g) => g.parts.reduce((sum, p) => sum + p.area, 0)
+  const best = groups.reduce((a, b) => (areaOf(b) > areaOf(a) ? b : a))
+  const normal = best.normal.clone()
+  const level = points.reduce((m, p) => Math.max(m, normal.x * p[0] + normal.y * p[1] + normal.z * p[2]), -Infinity)
+  const at = new Vector3()
+  for (const { area, middle } of best.parts) at.addScaledVector(middle, area / areaOf(best))
+  at.addScaledVector(normal, level - at.dot(normal))
+  const near = points.filter((p) => level - (normal.x * p[0] + normal.y * p[1] + normal.z * p[2]) < thick)
+  return { normal: normal.toArray(), at: at.toArray(), near, area: areaOf(best) }
+}
+
+/** Corners of the outline around points on a plane, counter-clockwise, without corners that add less than `tidy` metres. */
+export function outlineOf(points, tidy = 0.001) {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+  const half = (list) => {
+    const out = []
+    for (const p of list) {
+      while (out.length > 1 && turn(out.at(-2), out.at(-1), p) <= 0) out.pop()
+      out.push(p)
+    }
+    return out.slice(0, -1)
+  }
+  let ring = [...half(sorted), ...half([...sorted].reverse())]
+  for (;;) {
+    const off = ring.map((p, i) => {
+      const [a, b] = [ring.at(i - 1), ring[(i + 1) % ring.length]]
+      return Math.abs(turn(a, p, b)) / Math.hypot(b[0] - a[0], b[1] - a[1])
+    })
+    const least = off.indexOf(Math.min(...off))
+    if (ring.length < 5 || off[least] > tidy) return ring
+    ring = ring.filter((_, i) => i !== least)
+  }
 }
 
 function hullVolume(points) {

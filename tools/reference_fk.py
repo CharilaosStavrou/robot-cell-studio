@@ -35,6 +35,11 @@ def rounded(a):
 
 def load_mjcf(robot):
     model = mujoco.MjModel.from_xml_path(str(SOURCES / robot["file"]))
+    return model, visual_parts(model), None
+
+
+def visual_parts(model):
+    """The meshes that are only there to be seen, by body, in the frame of that body."""
     parts = {}
     for g in range(model.ngeom):
         if model.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or model.geom_contype[g] != 0:
@@ -46,7 +51,7 @@ def load_mjcf(robot):
         mujoco.mju_quat2Mat(turn, model.geom_quat[g])
         points = model.mesh_vert[s : s + n] @ turn.reshape(3, 3).T + model.geom_pos[g]
         parts.setdefault(model.body(model.geom_bodyid[g]).name, []).append((points, model.mesh_face[f : f + k]))
-    return model, parts, None
+    return parts
 
 
 def load_urdf(robot):
@@ -127,7 +132,171 @@ def exact_collisions(model, data, parts, names, poses):
     return out
 
 
+def write_humanoid(robot):
+    """A robot without a fixed base: the pelvis goes anywhere, and the feet and hands have planes to rest on."""
+    model, parts, _ = load_mjcf(robot)
+    data = mujoco.MjData(model)
+    hidden = {i for i in range(model.nmesh) if model.mesh(i).name in robot.get("hide", [])}
+    for g in range(model.ngeom):  # lettering that the converter leaves out
+        if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and model.geom_dataid[g] in hidden:
+            model.geom_contype[g] = 1
+    parts = visual_parts(model) if hidden else parts
+    base = model.body(model.jnt_bodyid[0])
+    assert model.jnt_type[0] == mujoco.mjtJoint.mjJNT_FREE and model.nq == model.njnt + 6
+    lo, hi = model.jnt_range[1:, 0].copy(), model.jnt_range[1:, 1].copy()
+    stand = np.clip(model.key(robot["key"]).qpos[7:], lo, hi)
+    rng = np.random.default_rng(7)
+    poses = [np.zeros(len(lo)), stand, lo, hi] + [rng.uniform(lo, hi) for _ in range(20)]
+    bodies = [b for b in range(1, model.nbody) if model.body_rootid[b] == base.id]
+    # The planes come from the converter. Here they are moved by MuJoCo, and held against the source meshes.
+    made = json.loads((ROOT / "src/robots/data" / f"{robot['id']}.json").read_text())
+    planes = {k: made[k] for k in ("palms", "soles")}
+
+    def frame(pos, mat):
+        quat = np.zeros(4)
+        mujoco.mju_mat2Quat(quat, mat)
+        return {"pos": rounded(pos), "quat_wxyz": rounded(quat)}
+
+    def plane_frame(p):
+        b = model.body(made["links"][p["link"]]["name"]).id
+        turn, own = np.zeros(9), np.zeros(9)
+        x, y, z, w = p["quat"]
+        mujoco.mju_quat2Mat(own, np.array([w, x, y, z]))
+        turn = data.xmat[b].reshape(3, 3)
+        return data.xpos[b] + turn @ np.array(p["pos"]), turn @ own.reshape(3, 3)
+
+    def pose(q, root=None):
+        data.qpos[:3], data.qpos[3:7] = (0, 0, 0), (1, 0, 0, 0)
+        if root is not None:
+            data.qpos[:3], data.qpos[3:7] = root
+        data.qpos[7:] = q
+        mujoco.mj_forward(model, data)
+
+    out = []
+    for i, q in enumerate(poses):
+        turn = rng.normal(size=4)
+        root = None if i < 4 else (rng.uniform(-2, 2, 3), turn / np.linalg.norm(turn))
+        pose(q, root)
+        entry = {
+            "q": rounded(q),
+            "root": frame(data.xpos[base.id], data.xmat[base.id]),
+            "links": {model.body(b).name: frame(data.xpos[b], data.xmat[b]) for b in bodies},
+            "com": rounded(data.subtree_com[base.id]),
+        }
+        for k, list_ in planes.items():
+            entry[k] = [frame(at, mat.ravel()) for at, mat in map(plane_frame, list_)]
+        if i < 6:
+            entry["boxes"] = {}
+            for name, meshes in parts.items():
+                b = model.body(name).id
+                v = np.vstack([p for p, _ in meshes]) @ data.xmat[b].reshape(3, 3).T + data.xpos[b]
+                entry["boxes"][name] = [rounded(v.min(0)), rounded(v.max(0))]
+        out.append(entry)
+
+    # How far the source meshes stick out past each plane, and how much of them lies on it.
+    hold = np.zeros(len(lo))
+    for name, deg in robot.get("hold", {}).items():
+        hold[model.joint(name).id - 1] = np.radians(deg)
+    pose(hold)
+    rests = {}
+    for k, list_ in planes.items():
+        rests[k] = []
+        for p in list_:
+            at, mat = plane_frame(p)
+            normal = mat[:, 2] if k == "palms" else -mat[:, 2]
+            b = model.body(made["links"][p["link"]]["name"]).id
+            points = []
+            for name, meshes in parts.items():
+                own = model.body(name).id
+                up = own
+                while up != b and up != 0:
+                    up = model.body_parentid[up]
+                if up == b:
+                    points += [v @ data.xmat[own].reshape(3, 3).T + data.xpos[own] for v, _ in meshes]
+            points = np.vstack(points)
+            off = (points - at) @ normal
+            near = (points[off > off.max() - 0.001] - at) @ mat[:, :2]
+            rests[k].append({"past": round(float(off.max()), 6), "from": rounded(near.min(0)), "to": rounded(near.max(0))})
+
+    names = [model.body(b).name for b in bodies]
+    fixture = {
+        "mujoco": mujoco.__version__,
+        "mass": round(float(model.body_subtreemass[base.id]), 9),
+        "joints": [
+            {"name": model.joint(j).name, "axis": rounded(model.jnt_axis[j]), "range": rounded(model.jnt_range[j])}
+            for j in range(1, model.njnt)
+        ],
+        "poses": out,
+        "rests": rests,
+        **humanoid_collisions(model, data, parts, names, stand, lo, hi, pose, rng),
+    }
+    path = ROOT / "tests/fixtures" / f"{robot['id']}.json"
+    path.write_text(json.dumps(fixture, separators=(",", ":")) + "\n")
+    print(robot["id"], len(out), "poses,", f"{fixture['mass']:.2f} kg,", "MuJoCo", mujoco.__version__)
+
+
+def humanoid_collisions(model, data, parts, names, stand, lo, hi, pose, rng):
+    """Which links touch, between standing and all the way to the limits. Links nested into each other are listed once."""
+    shapes, balls = {}, {}
+    for name, meshes in parts.items():
+        points, faces, n = [], [], 0
+        for p, f in meshes:
+            points.append(p)
+            faces.append(f + n)
+            n += len(p)
+        points, faces = np.vstack(points), np.vstack(faces)
+        m = fcl.BVHModel()
+        m.beginModel(len(points), len(faces))
+        m.addSubModel(np.ascontiguousarray(points, dtype=float), np.ascontiguousarray(faces, dtype=np.int64))
+        m.endModel()
+        shapes[name] = fcl.CollisionObject(m)
+        mid = (points.min(0) + points.max(0)) / 2
+        balls[name] = (mid, np.linalg.norm(points - mid, axis=1).max())
+    used = [n for n in names if n in shapes]
+    pairs = [
+        (a, b) for i, a in enumerate(used) for b in used[i + 1 :]
+        if model.body_parentid[model.body(b).id] != model.body(a).id
+    ]
+
+    def place(q):
+        pose(q)
+        at = {}
+        for name in used:
+            b = model.body(name).id
+            shapes[name].setTransform(fcl.Transform(data.xquat[b].copy(), data.xpos[b].copy()))
+            at[name] = data.xpos[b] + data.xmat[b].reshape(3, 3) @ balls[name][0]
+        return at
+
+    def room(at, a, b):
+        return np.linalg.norm(at[a] - at[b]) - balls[a][1] - balls[b][1]
+
+    def touching(at, list_):
+        return [
+            (a, b) for a, b in list_
+            if room(at, a, b) < 0 and fcl.collide(shapes[a], shapes[b], fcl.CollisionRequest(), fcl.CollisionResult())
+        ]
+
+    nested = touching(place(stand), pairs)
+    pairs = [p for p in pairs if p not in nested]
+    out = []
+    for _ in range(300):
+        q = stand + rng.uniform(0.1, 0.8) * (rng.uniform(lo, hi) - stand)
+        at = place(q)
+        hits = touching(at, pairs)
+        near = 0.0
+        if not hits:
+            near = min(
+                fcl.distance(shapes[a], shapes[b], fcl.DistanceRequest(), fcl.DistanceResult())
+                for a, b in sorted(pairs, key=lambda p: room(at, *p))[:12]
+            )
+        out.append({"q": [round(float(v), 5) for v in q], "hits": hits, "distance": round(float(near), 4)})
+    print("exact self collisions:", sum(bool(c["hits"]) for c in out), "of 300, nested:", nested)
+    return {"nested": nested, "collisions": out}
+
+
 def write(robot):
+    if robot.get("kind") == "humanoid":
+        return write_humanoid(robot)
     model, parts, tool_body = (load_urdf if robot["file"].endswith(".xacro") else load_mjcf)(robot)
     data = mujoco.MjData(model)
     kind = robot.get("kind", "arm")
