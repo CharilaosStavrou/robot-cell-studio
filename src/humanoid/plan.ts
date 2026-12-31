@@ -47,7 +47,7 @@ export const manners: Record<HumanoidId, Manner> = {
     mirrorLeg: [-1, -1, 1, 1, -1, 1],
   },
   g1: {
-    hip: 0.73, weight: 0.62, taller: 0.045,
+    hip: 0.73, weight: 0.62, taller: 0.052,
     stride: { half: 0.1185, length: 0.28, seconds: 0.4, turn: 0.36, lift: 0.055 },
     bent: [-0.35, 0, 0, 0.7, -0.35, 0],
     hang: [0.12, 0.2, 0, 1.18, 0, 0, 0],

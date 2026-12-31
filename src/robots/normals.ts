@@ -2,6 +2,8 @@
  * Works out how the surface of a model reflects light. The humanoid files leave this out,
  * because it takes two thirds of the space and follows from the shape alone.
  */
+import { BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial } from 'three'
+import type { Object3D } from 'three'
 
 /** Edges sharper than this stay sharp; the rest looks smooth. */
 const CREASE = Math.cos((32 * Math.PI) / 180)
@@ -73,4 +75,21 @@ export function creaseNormals(positions: ArrayLike<number>, index: ArrayLike<num
     outI[i] = id
   }
   return { positions: new Float32Array(outP), normals: new Float32Array(outN), index: outI }
+}
+
+/** Adds what is missing to every mesh of a model, once after it has loaded. */
+export function shade(scene: Object3D) {
+  scene.traverse((mesh) => {
+    if (!(mesh instanceof Mesh) || mesh.geometry.attributes.normal) return
+    const from = mesh.geometry.attributes.position
+    const points = new Float32Array(from.count * 3)
+    for (let i = 0; i < from.count; i++) points.set([from.getX(i), from.getY(i), from.getZ(i)], 3 * i)
+    const { positions, normals, index } = creaseNormals(points, mesh.geometry.index!.array)
+    mesh.geometry = new BufferGeometry()
+      .setAttribute('position', new BufferAttribute(positions, 3))
+      .setAttribute('normal', new BufferAttribute(normals, 3))
+      .setIndex(new BufferAttribute(index, 1))
+    // The loader draws a file without them with flat faces.
+    if (mesh.material instanceof MeshStandardMaterial) mesh.material.flatShading = false
+  })
 }

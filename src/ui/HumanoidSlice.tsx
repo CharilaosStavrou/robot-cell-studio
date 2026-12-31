@@ -64,7 +64,7 @@ function Show({ plan }: { plan: HumanoidPlan }) {
       <Canvas
         shadows="percentage"
         dpr={Math.min(Math.max(1, devicePixelRatio), settings.maxDpr)}
-        camera={{ fov: 30, near: 0.05, far: 60, position: [4.6, 2.3, -5.4] }}
+        camera={{ fov: 30, near: 0.05, far: 60, position: [3.25, 1.85, -6.1] }}
         gl={{ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: query.has('clean') }}
         onCreated={({ gl }) => {
           const context = gl.getContext()
@@ -145,7 +145,7 @@ function Camera() {
   useEffect(() => {
     const view = numbers('cam')
     const k = aspect < 0.8 ? 1.75 : aspect < 1.3 ? 1.3 : 1
-    const [x, y, z, tx, ty, tz] = view?.length === 6 ? view : [1.4 + 2.6 * k, 0.9 + 1.5 * k, -0.7 - 6.3 * k, 1.35, 0.72, -0.55]
+    const [x, y, z, tx, ty, tz] = view?.length === 6 ? view : [1.35 + 1.9 * k, 0.5 + 1.35 * k, -0.6 - 5.5 * k, 1.35, k > 1 ? 0.5 : 0.62, -0.6]
     void controls.current?.setLookAt(x, y, z, tx, ty, tz, false)
   }, [aspect])
   return <CameraControls ref={controls} minDistance={1} maxDistance={14} maxPolarAngle={1.52} />
