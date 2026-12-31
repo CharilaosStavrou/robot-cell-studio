@@ -20,4 +20,4 @@ export const sliceInput: CarryInput = {
   ways: [[], []],
 }
 /** Where the G1 stands and watches. */
-export const watcher: Spot = { x: -0.7, y: 1.1, a: -0.35 }
+export const watcher: Spot = { x: -0.35, y: 1.05, a: -0.45 }

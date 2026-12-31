@@ -19,6 +19,7 @@ import { Floor } from '../scene/Floor.tsx'
 import { Humanoid } from '../scene/Humanoid.tsx'
 import { shapes } from '../scene/ItemShapes.tsx'
 import { StudioLight } from '../scene/StudioLight.tsx'
+import { useModel } from '../scene/useModel.ts'
 import { colors, studios } from '../scene/theme.ts'
 import { feetAt } from '../humanoid/gait.ts'
 import { guessQuality, qualitySettings } from '../state/quality.ts'
@@ -30,6 +31,9 @@ const query = new URLSearchParams(location.search)
 const numbers = (key: string) => query.get(key)?.split(',').map(Number).filter(Number.isFinite)
 /** What is on the page: seconds into the plan, playing or not. It changes on every frame, so it lives outside React. */
 const clock = { time: numbers('t')?.[0] ?? 0, playing: !query.has('t') && !matchMedia('(prefers-reduced-motion: reduce)').matches, speed: 1 }
+
+/** Where Apollo is along the scene, for the picture on a narrow screen. */
+const apollo = { x: 0 }
 
 const words: Record<HumanoidPlan['stages'][number]['kind'], string> = {
   walk: 'Walks to the box', reach: 'Bends and reaches', grip: 'Takes the box between both palms', lift: 'Lifts the box', carry: 'Carries it',
@@ -64,7 +68,7 @@ function Show({ plan }: { plan: HumanoidPlan }) {
       <Canvas
         shadows="percentage"
         dpr={Math.min(Math.max(1, devicePixelRatio), settings.maxDpr)}
-        camera={{ fov: 30, near: 0.05, far: 60, position: [3.25, 1.85, -6.1] }}
+        camera={{ fov: 30, near: 0.05, far: 60, position: [2.25, 1.75, -6.1] }}
         gl={{ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: query.has('clean') }}
         onCreated={({ gl }) => {
           const context = gl.getContext()
@@ -142,13 +146,19 @@ function Sun({ size }: { size: number }) {
 function Camera() {
   const controls = useRef<CameraControls>(null)
   const aspect = useThree((s) => s.size.width / s.size.height)
+  /** A tall screen is too narrow for the whole scene, so the picture goes along with Apollo until someone turns it. */
+  const follows = useRef(true)
+  useFrame(() => {
+    if (aspect >= 0.8 || !follows.current || !controls.current || query.has('cam')) return
+    void controls.current.setLookAt(apollo.x + 0.7, 2.3, -7.9, apollo.x + 0.1, 0.42, -0.5, false)
+  }, -4)
   useEffect(() => {
     const view = numbers('cam')
     const k = aspect < 0.8 ? 1.75 : aspect < 1.3 ? 1.3 : 1
-    const [x, y, z, tx, ty, tz] = view?.length === 6 ? view : [1.35 + 1.9 * k, 0.5 + 1.35 * k, -0.6 - 5.5 * k, 1.35, k > 1 ? 0.5 : 0.62, -0.6]
+    const [x, y, z, tx, ty, tz] = view?.length === 6 ? view : [1.6 + 0.65 * k, 0.4 + 1.35 * k, -0.6 - 5.5 * k, 1.6, k > 1 ? 0.5 : 0.62, -0.6]
     void controls.current?.setLookAt(x, y, z, tx, ty, tz, false)
   }, [aspect])
-  return <CameraControls ref={controls} minDistance={1} maxDistance={14} maxPolarAngle={1.52} />
+  return <CameraControls ref={controls} onControlStart={() => (follows.current = false)} minDistance={1} maxDistance={14} maxPolarAngle={1.52} />
 }
 
 /** Moves the clock, once for every frame and before anything is drawn. */
@@ -179,9 +189,14 @@ function Cell({ plan, weight }: { plan: HumanoidPlan; weight: boolean }) {
   const last = useRef<{ time: number; moment: Moment } | null>(null)
   const now = () => {
     if (last.current?.time !== clock.time) last.current = { time: clock.time, moment: poseAt(plan, clock.time) }
+    apollo.x = last.current!.moment.root.pos[0]
     return last.current!.moment
   }
   const still = useMemo(() => poseAt(watching, 0), [])
+  const ready = [useModel('apollo'), useModel('g1')].every(Boolean)
+  useEffect(() => {
+    document.documentElement.dataset.ready = String(ready)
+  }, [ready])
   useFrame(() => {
     if (!box.current) return
     const held = now().box
