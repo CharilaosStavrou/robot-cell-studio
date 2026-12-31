@@ -32,6 +32,11 @@ interface CompareState {
 function armsPart(cell: Cell): Cell {
   const moves = cell.job?.moves ?? []
   const walks = moves.filter((m) => m.by)
+  // The same for a line: here it is seen with an arm that does it.
+  if (cell.line?.by) {
+    const { by: _, ...line } = cell.line
+    return armsPart({ ...cell, line })
+  }
   return walks.length ? { ...cell, items: itemsAfter(cell.items, walks), job: { moves: moves.filter((m) => !m.by) } } : cell
 }
 

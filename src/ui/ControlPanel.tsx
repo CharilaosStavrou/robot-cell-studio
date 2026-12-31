@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { toDeg, toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
@@ -12,7 +12,9 @@ import { FitPanel } from './FitPanel.tsx'
 import { Inspector } from './Inspector.tsx'
 import { NumberField } from './NumberField.tsx'
 import { Palette } from './Palette.tsx'
-import { TeachPanel } from './TeachPanel.tsx'
+
+// Not part of the first page: it comes when a task is taught or an example is opened.
+const TeachPanel = lazy(() => import('./TeachPanel.tsx').then((m) => ({ default: m.TeachPanel })))
 
 type Tab = 'add' | 'robot' | 'tool' | 'joints'
 const tabs: { id: Tab; label: string }[] = [
@@ -59,7 +61,7 @@ export function ControlPanel() {
           </button>
         ))}
       </div>
-      {fitOpen ? <FitPanel /> : teaching ? <TeachPanel /> : <Inspector />}
+      {fitOpen ? <FitPanel /> : teaching ? <Suspense><TeachPanel /></Suspense> : <Inspector />}
       <section className="section section-add">
         <Palette />
       </section>

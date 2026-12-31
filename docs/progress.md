@@ -8,7 +8,7 @@ Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before 
 | --- | --- |
 | 1. Battery of the humanoids, calculation and tests | done |
 | 2. Vacuum gripper for the arms | done |
-| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | in work |
+| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | done, waits for the OK |
 | 4. "Humanoid or arm?" | after the OK |
 | 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | after the OK |
 
@@ -47,6 +47,41 @@ Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 - `tests/vacuum.test.ts` plays plans of all six arms again in steps of 10 ms, with a gripper that it builds from the data sheet itself: no collision.
 - When a part is too wide for the 2F-85 and the arm can do the whole task with the vacuum gripper, the app offers it.
 - The data sheet could not be opened from here (onrobot.com is blocked). The numbers are the ones in the brief.
+
+## Step 3, a humanoid in "Production"
+
+Pictures: [`docs/review/5b`](review/5b).
+
+- **Who does it** is a choice at the top of the panel: the arm, Apollo or the G1. `by: 'humanoid'` in the line, with `power` for its batteries once they are changed. Cells without these words are as before.
+- **One walk for each place** (`src/humanoid/line.ts`): it waits at one spot in front of the boxes, takes a box, puts it on its place and comes back to that spot without standing still in between. `CarryInput` in `task.ts` has three new optional fields for that: `back`, `facing` and `arm`. Without them the planner does what it did, and the stored plan of the example is the same byte for byte.
+- **Conveyor:** it stands at the end of the belt and takes the box there. The longer side of the box lies between its palms, because with its hands closer together its arms meet its legs when it bends down to a pallet. Boxes on the belt stay 250 mm apart instead of 40 mm, because it needs room for its hands.
+- **Table as a source:** one place at an edge. A new box stands there when it is due and the place is free.
+- **Two rows at most** are suggested for a pallet, because it reaches about 40 cm over an edge. One row alone stands at the edge.
+- **The arm in the cell** stands still and counts as an obstacle.
+- **Refusals** with a reason: CNC machine, MiR250, too heavy, wrong size, pile too high (said before anything is planned), no way to the station.
+- **Battery station:** a new thing, one per cell. Without one the humanoid stops when its battery is low. The app then offers a place that it has checked, with a planned way there and back.
+- **Worker of its own** (`walk.worker.ts`, 441 kB). Limits count looks, as in 5A. "Stop planning" and "Plan it now".
+- **What if?** Walking speed is planned again. Swap time, number of batteries and swap or charge only change the run, so the answer comes at once.
+- **Compare robots** compares arms only, until step 4. The PDF names the humanoid and its battery.
+
+**One shift by hand**, the same cell for both: conveyor to pallet, 2 x 2 x 2 cartons of 3 kg, 60 s to change the pallet, 0.7 m/s, swap at 20 % in 120 s.
+
+| | Apollo | G1 |
+| --- | --- | --- |
+| Eight walks, there and back | 50.93, 34.73, 53.93, 34.13, 51.53, 34.73, 54.53, 34.13 s | 44.35, 30.35, 43.95, 30.75, 44.35, 30.35, 43.95, 30.75 s |
+| Sum, and the average | 348.6 s, 43.6 s | 298.8 s, 37.4 s |
+| Battery: goes at | 11,540 s and 23,211 s | 5,797, 11,707, 17,631 and 23,541 s |
+| One stop: there, swap, back | 12.5 + 120 + 8.3 = 140.8 s | 10.95 + 120 + 7.75 = 138.7 s |
+| Lost to the battery | 2 x 140.8 = 282 s | 4 x 138.7 = 555 s |
+| Changes of the pallet | 69 x 60 = 4,140 s | 78 x 60 = 4,680 s |
+| Working, with the first walk | 24,374 s | 23,561 s |
+| Boxes in 8 h, per hour | 559, 69.9 | 630, 78.8 |
+
+**The empty 3D picture.** Found and repeated: a new sharpness or size empties the canvas, and the browser shows that until the next frame. With a slow renderer that is long enough to see. `src/scene/redraw.ts` draws again in the same moment. Read back at the end of the task that changes the sharpness: 0 % of the picture was filled before, 100 % now. The mirror picture in the floor was one frame late in production when nothing played. That is gone too.
+
+**First page:** 17.8 kB lighter than `main`, measured with the same script (4469.5 against 4487.3 kB, everything counted that the page loads without a click). The panel for teaching and the timeline of production are loaded when they are opened.
+
+**Old links and files:** the examples were written as links by the source of `main` and read by this branch. Cells and fingerprints are the same.
 
 # Phase 5A: two humanoid robots
 

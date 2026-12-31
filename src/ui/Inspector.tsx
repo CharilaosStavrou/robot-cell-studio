@@ -7,7 +7,7 @@ import { useCell } from '../state/cell.ts'
 import { PartSection } from './PartSection.tsx'
 import { NumberField } from './NumberField.tsx'
 import { HumanoidSpecs, SpecValue } from './SpecCard.tsx'
-import { WalkSpeed } from './TeachPanel.tsx'
+import { WalkSpeed } from './WalkSpeed.tsx'
 import { swapped } from '../cell/humanoid.ts'
 
 /** Position, size and actions of the selected thing. */

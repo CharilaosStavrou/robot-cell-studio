@@ -4,9 +4,10 @@ import type { Line } from './line.ts'
 import type { LineFrame } from './lineFrame.ts'
 import type { Culprit, State } from './production.ts'
 import type { Result, WhatKey } from './runLine.ts'
+import { secs } from './secs.ts'
 import { stageWords } from './walker.ts'
 
-export const secs = (s: number) => (s >= 10 ? `${Math.round(s)}\u00a0s` : `${Number(s.toFixed(1))}\u00a0s`)
+export { secs }
 const more = (v: number) => (v >= 10 ? String(Math.round(v)) : v.toFixed(1))
 export const pct = (share: number) => `${Math.round(share * 100)}%`
 /** Whole percentages that add up to 100. */

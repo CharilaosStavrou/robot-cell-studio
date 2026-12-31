@@ -12,7 +12,7 @@ import type { Item } from '../cell/items.ts'
 import { beltLength, lineBase, stopOn } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
-import { secs } from '../cell/lineWords.ts'
+import { secs } from '../cell/secs.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell } from '../state/cell.ts'
 import { lineNow, useLine } from '../state/line.ts'
@@ -100,7 +100,7 @@ function Front({ item: { size: [w, d, h] }, source }: { item: Item; source: Line
     tool.current.rotation.y = time * 21
     quill.current.position.x = (left + right) / 2 + Math.sin(time * 1.3) * part.size[0] * 0.3 * down
     quill.current.position.z = back / 2 + Math.sin(time * 0.47) * part.size[1] * 0.25 * down
-  })
+  }, -1)
   return (
     <>
       <group ref={panels}>
@@ -275,7 +275,8 @@ function Pool({ room, stage, source, children }: { room: number; stage?: Item['s
       mesh.count = n
       mesh.instanceMatrix.needsUpdate = true
     }
-  })
+    // Before the floor draws its mirror picture, or that would show where they were a frame ago.
+  }, -1)
   return (
     <>
       <group ref={model} visible={false}>

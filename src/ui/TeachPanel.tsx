@@ -10,7 +10,7 @@ import { onSurface } from '../cell/fit.ts'
 import { SPEED } from '../cell/swing.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { stageWords } from '../cell/walker.ts'
-import { HONEST, LOWEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HONEST, LOWEST, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { SUCTION, catalog, vacuumSpecs } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
@@ -18,6 +18,7 @@ import { useStudio } from '../state/store.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
 import { MobilePanel } from './MobilePanel.tsx'
 import { NumberField } from './NumberField.tsx'
+import { WalkSpeed } from './WalkSpeed.tsx'
 
 const LinePanel = lazy(() => import('./LinePanel.tsx').then((m) => ({ default: m.LinePanel })))
 
@@ -482,34 +483,6 @@ function Method() {
       </ul>
       <p>Collisions are checked with simplified shapes. This is not a safety assessment.</p>
     </details>
-  )
-}
-
-/** The walking speed, which is an assumption, and what a plan with a humanoid does not say. */
-export function WalkSpeed({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
-  const setItems = useCell((s) => s.setItems)
-  const items = useCell((s) => s.items)
-  const { usual, range } = WALK_SPEED
-  return (
-    <>
-      <div className="fields walk-speed">
-        <NumberField
-          label="Walking speed"
-          name="Walking speed in metres per second, an assumption"
-          unit=" m/s"
-          digits={2}
-          step={0.1}
-          fine={0.05}
-          min={range[0]}
-          max={range[1]}
-          value={me.pace ?? usual}
-          onChange={(v) => setItems(items.map((i) => (i.id === me.id ? (({ pace: _, ...rest }) => (Math.abs(v - usual) < 1e-6 ? rest : { ...rest, pace: v }))(i) : i)))}
-        />
-      </div>
-      <p className="note-small">
-        <strong>Assumption.</strong> {humanoidCatalog[me.kind].maker} gives no walking speed on its page. So {range[1]} m/s is also the most that can be set here.
-      </p>
-    </>
   )
 }
 
