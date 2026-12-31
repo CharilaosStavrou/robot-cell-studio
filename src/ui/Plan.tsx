@@ -581,6 +581,17 @@ function Symbol({ item, k }: { item: Item; k: number }) {
       </>
     )
   }
+  if (kind === 'battery') {
+    // The bolt stands at the back, and the bar at the front, where the humanoid stands.
+    const s = Math.min(w, d) * 0.3
+    return (
+      <>
+        {body(3)}
+        <path className="plan-door" d={`M${-w * 0.3} ${d / 2}H${w * 0.3}`} />
+        <path className="plan-line" d={`M${s * 0.25} ${-s}L${-s * 0.45} ${s * 0.15}H${s * 0.4}L${-s * 0.25} ${s}`} />
+      </>
+    )
+  }
   if (isHumanoid(kind)) {
     // Its footprint, the shoulders and the head. The arrow says which way it looks.
     const [head, tip] = [Math.min(w, d) * 0.27, w / 2]

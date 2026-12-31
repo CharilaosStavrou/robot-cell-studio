@@ -1,5 +1,5 @@
 import { ROBOT, STAND_HEIGHT } from '../cell/check.ts'
-import { isHumanoid, itemName, kinds } from '../cell/items.ts'
+import { isHumanoid, isSole, itemName, kinds } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { FLOOR, TURN_STEP, supportOf } from '../cell/place.ts'
 import { mirSpecs } from '../robots/catalog.ts'
@@ -44,6 +44,7 @@ export function Inspector() {
         <p className="note-small">
           {under ? `Stands on ${itemName(under)}, ${Math.round(item.z * 1000)} mm above the floor.` : 'Stands on the floor.'}
           {item.kind === 'cnc' && ' A generic shape, not a real machine.'}
+          {item.kind === 'battery' && ' A generic shape, not a product. In production a humanoid stands in front of it to swap or charge its battery.'}
         </p>
       )}
       {item?.kind === 'box' && <PartSection part={item} />}
@@ -84,7 +85,7 @@ export function Inspector() {
       )}
       {item && (
         <div className="item-actions">
-          {item.kind !== 'mir' && !isHumanoid(item.kind) && (
+          {!isSole(item.kind) && (
             <button className="button" onClick={() => duplicate(id)}>
               Duplicate
             </button>

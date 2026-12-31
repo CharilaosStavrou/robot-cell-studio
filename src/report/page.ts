@@ -213,7 +213,7 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
   const k = Math.min(w / (x1 - x0), h / (y1 - y0))
   const [ox, oy] = [box.x + 24 + (w - (x1 - x0) * k) / 2, box.y + 4 + (h - (y1 - y0) * k) / 2]
   const at = ([x, y]: readonly number[]): [number, number] => [ox + (x - x0) * k, oy + (y1 - y) * k]
-  const paint: Record<Item['kind'], Color> = { table: [238, 240, 242], conveyor: [226, 230, 234], pallet: [240, 226, 200], box: [214, 190, 156], fence: [240, 190, 60], cnc: [222, 226, 230], mir: [110, 118, 126], apollo: [198, 206, 214], g1: [198, 206, 214] }
+  const paint: Record<Item['kind'], Color> = { table: [238, 240, 242], conveyor: [226, 230, 234], pallet: [240, 226, 200], box: [214, 190, 156], fence: [240, 190, 60], cnc: [222, 226, 230], mir: [110, 118, 126], apollo: [198, 206, 214], g1: [198, 206, 214], battery: [214, 224, 232] }
   if (route?.points.length) pdf.shape(way.map(at), { line: BLUE, width: 1, open: true, dash: '4 3' })
   for (const i of [...items].sort((a, b) => a.z - b.z)) pdf.shape(corner(i).map(at), { fill: paint[i.kind], line: INK, width: 0.6 })
   if (steps) {

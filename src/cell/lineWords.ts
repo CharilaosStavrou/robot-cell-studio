@@ -4,6 +4,7 @@ import type { Line } from './line.ts'
 import type { LineFrame } from './lineFrame.ts'
 import type { Culprit, State } from './production.ts'
 import type { Result, WhatKey } from './runLine.ts'
+import { stageWords } from './walker.ts'
 
 export const secs = (s: number) => (s >= 10 ? `${Math.round(s)}\u00a0s` : `${Number(s.toFixed(1))}\u00a0s`)
 const more = (v: number) => (v >= 10 ? String(Math.round(v)) : v.toFixed(1))
@@ -22,6 +23,10 @@ export const whatWords: Record<WhatKey, { label: string; unit: string }> = {
   machining: { label: 'Machine time', unit: ' s' },
   interval: { label: 'Conveyor interval', unit: ' s' },
   pace: { label: 'Arm speed', unit: '%' },
+  walk: { label: 'Walking speed', unit: ' m/s' },
+  swap: { label: 'Time for a swap', unit: ' s' },
+  count: { label: 'Batteries', unit: '' },
+  way: { label: 'At the station', unit: '' },
 }
 
 const names = (arm: string): Record<Culprit, string> => ({
@@ -30,7 +35,9 @@ const names = (arm: string): Record<Culprit, string> => ({
 const upper = (s: string) => s[0].toUpperCase() + s.slice(1)
 
 /** One sentence that names the bottleneck, with the numbers behind it, and one on what it is worth. */
-export function neckText({ line, outcome, neck, arm: armSeconds, trip }: Result, arm: string): [string, string] {
+export function neckText(result: Result, arm: string): [string, string] {
+  const { line, outcome, neck, arm: armSeconds, trip, duty } = result
+  if (duty) return walkerNeck(result, arm)
   const name = names(arm)
   const cycle = outcome.cycle ? secs(outcome.cycle) : null
   const each = cycle ? `, and a finished part leaves every ${cycle}` : ''
@@ -47,15 +54,54 @@ export function neckText({ line, outcome, neck, arm: armSeconds, trip }: Result,
   return [`${upper(name[neck.who])} is the bottleneck: ${why[neck.who]()}.`, gain]
 }
 
+/** The same for a humanoid. Its battery is part of the sentence, because it holds up nobody but itself. */
+function walkerNeck({ line, neck, arm: each, duty }: Result, name: string): [string, string] {
+  const hours = (s: number) => `${Number((s / 3600).toFixed(1))}\u00a0h`
+  const total = line.hours * 3600
+  const lost = duty!.lost / total
+  if (duty!.stopped !== null) return [`The battery is the bottleneck: without a battery station ${name} stops after ${hours(duty!.stopped)}, and ${pct(lost)} of the shift is lost.`, 'Add a battery station, and it goes on after each stop.']
+  const cost = duty!.lost < 1 ? 'needs no battery stop in this time' : `loses ${lost < 0.095 ? (lost * 100).toFixed(1) : Math.round(lost * 100)}% of the shift to its battery`
+  const boxes = line.stack.columns * line.stack.rows * line.stack.layers
+  const said: Partial<Record<Culprit, string>> = {
+    arm: `${upper(name)} is the bottleneck: it needs ${secs(each)} for a box, there and back, and ${cost}.`,
+    belt: `The supply of boxes is the bottleneck: a new one comes every ${secs(line.belt.interval)}, and ${name} needs only ${secs(each)} for each. It ${cost}.`,
+    change: `The change of the pallet is the bottleneck: it stops ${name} for ${secs(line.change)} after every ${boxes} boxes. It ${cost}.`,
+    battery: `The battery is the bottleneck: ${name} ${cost}.`,
+  }
+  const all = [neck, ...neck.others]
+  const by = (who: Culprit) => all.find((o) => o.who === who)?.gain ?? 0
+  const gain = (v: number) => (v < 0.05 ? 'nothing' : `${more(v)} more boxes per hour`)
+  return [said[neck.who] ?? said.arm!, `If only its walking and lifting were 10% quicker, that would bring ${gain(by('arm'))}. The same for its battery stops: ${gain(by('battery'))}.`]
+}
+
 export const clock = (seconds: number) => {
   const s = Math.floor(seconds + 1e-6)
   const two = (n: number) => String(n).padStart(2, '0')
   return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`
 }
 
+function walkerNow(f: LineFrame, line: Line, name: string): [string, string] {
+  const { why } = f.now.arm
+  const stage = f.walker!.stage && why === 'act' ? stageWords[f.walker!.stage] : null
+  const does: Partial<Record<typeof why, string>> = {
+    come: 'walks to the boxes', part: 'waits for a box', place: 'waits for a free place on the belt', pallet: 'waits for an empty pallet',
+    toStation: 'walks to the battery station', spare: 'waits for a charged battery', swap: 'changes its battery', charging: 'charges its battery', fromStation: 'walks back to the boxes',
+    empty: 'has stopped, because its battery is low',
+  }
+  const text = [
+    stage?.text,
+    why === 'swap' && 'Who or what changes the battery is not simulated.',
+    `Battery: ${Math.round((f.battery ?? 0) * 100)}%.`,
+    f.change !== null && `An empty ${line.to.split('-')[0]} comes in ${secs(f.change)}.`,
+    f.queue > 1 && `${f.queue} boxes wait on the conveyor.`,
+  ].filter(Boolean)
+  return [stage ? `${name}: ${stage.label}` : `${name} ${does[why] ?? 'waits'}`, text.join(' ')]
+}
+
 /** What happens right now: the arm first, then what is worth knowing about the others. */
 export function nowText(f: LineFrame, line: Line, arm: string): [string, string] {
   const { now } = f
+  if (f.walker) return walkerNow(f, line, arm)
   const busy = f.held ? (f.items.find((i) => i.id === f.held!.id)?.stage === 'finished' ? 'carries a finished part' : line.machine ? 'carries a raw part' : 'carries a part') : 'moves'
   const why: Record<string, string> = {
     act: busy, part: 'waits for a part', door: 'waits for the door', machine: 'waits for the machine', place: 'waits for a free place on the belt',

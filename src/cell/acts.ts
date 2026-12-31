@@ -16,7 +16,9 @@ import type { Item } from './items.ts'
 import { gridMoves, gridRoom, gridShape, itemsAfter } from './job.ts'
 import type { Move, StepKind } from './job.ts'
 import { BELT_GAP, beltLength, beltSpot, lineBase, lineProblem, stationOf } from './line.ts'
-import type { Line, Spot } from './line.ts'
+import type { Line, LinePart, Spot } from './line.ts'
+import type { HumanoidPlan } from '../humanoid/plan.ts'
+import type { HumanoidId } from '../robots/humanoids.ts'
 import { CLEARANCE, Planner, go, planMove } from './planner.ts'
 import type { Failure, Leg, Plan } from './planner.ts'
 import { carry, checkTop, mirOf, nodesOf } from './route.ts'
@@ -89,6 +91,23 @@ export interface Kit {
   /** Movements straight from one place to another: this many come first, then these repeat. */
   moves: { lead: number; repeat: number }
   rest: number[]
+  /** When a humanoid does the line. Then the arm stands still, and `acts` is empty. */
+  walker?: WalkerKit
+}
+/** One box of the humanoid: from where it waits to the box, to its place, and back. */
+export interface WalkAct extends Marks {
+  walk: HumanoidPlan
+}
+export interface WalkerKit {
+  id: string
+  robot: HumanoidId
+  /** From where it stands in the cell to where it waits for boxes, or null when that is the same spot. */
+  come: HumanoidPlan | null
+  acts: Record<string, WalkAct>
+  /** To the battery station and back. Null without one. */
+  trip: { there: HumanoidPlan; back: HumanoidPlan } | null
+  /** A free place for a station with a way to it, when there is none. */
+  offer: Item | null
 }
 
 /** Which movement the arm makes for a part with this number, counted from 0. */
@@ -98,9 +117,12 @@ export function keyOf({ layout, moves }: Pick<Kit, 'layout' | 'moves'>, kind: Ac
   return kind === 'load' ? `load ${p.source(n)} ${n ? p.slot(n - 1) : null}` : `unload ${p.slot(n)}`
 }
 export const actOf = (kit: Kit, kind: ActKind, n: number): Act => kit.acts[keyOf(kit, kind, n)]
+export const walkOf = (kit: Kit, n: number): WalkAct => kit.walker!.acts[keyOf(kit, 'move', n)]
+/** The durations of a movement, whoever makes it. */
+export const marksOf = (kit: Kit, kind: ActKind, n: number): Marks => (kit.walker ? walkOf(kit, n) : actOf(kit, kind, n))
 
 export const PART = 'box-9000'
-const other = (n: number) => `box-${9001 + n}`
+export const other = (n: number) => `box-${9001 + n}`
 
 /** A part as it stands on a spot. */
 export function partAt(layout: Pick<Layout, 'line'>, items: readonly Item[], spot: Spot, id: string): Item {
@@ -108,6 +130,37 @@ export function partAt(layout: Pick<Layout, 'line'>, items: readonly Item[], spo
   const [x, y] = toCell(on, spot.x, spot.y)
   const { make, size, weight } = layout.line.part
   return { id, kind: 'box', x, y, z: on.z + surfaces(on)[0].z, turn: wrapTurn(on.turn + spot.turn), size, weight, make }
+}
+
+/** A row of parts on a belt, from one spot on. `way` is minus one for upstream. */
+export function rowOn(layout: Pick<Layout, 'line' | 'base' | 'pitch'>, belt: Item, spot: Spot, way: 1 | -1, first: number, id: number): Item[] {
+  const { line, base, pitch } = layout
+  const out: Item[] = []
+  for (let k = first; ; k++) {
+    const x = spot.x + way * k * pitch
+    if (Math.abs(x) + beltLength(line.part, line.by) / 2 > belt.size[0] / 2 + 1e-6) return out
+    out.push(partAt(layout, base, { ...spot, x }, other(id + k)))
+  }
+}
+/** Parts on the pallet or the mobile robot, those with these numbers. */
+export function pileOn(layout: Pick<Layout, 'line' | 'base'>, spots: readonly Spot[], filled: readonly number[], under: readonly Item[] = layout.base): Item[] {
+  let world = under as Item[]
+  for (const i of filled) world = [...world, partAt(layout, world, spots[i], other(i))]
+  return world.slice(under.length)
+}
+/** The space over a belt that parts move through, for the time after a part was taken or put down. */
+export function spaceOver(belt: Item, spot: Spot, way: 1 | -1, part: LinePart, long: number): Item {
+  const end = (belt.size[0] / 2) * way
+  const [a, b] = [spot.x - (way * long) / 2, end]
+  const [x, y] = toCell(belt, (a + b) / 2, spot.y)
+  const across = halfWidth(part.size, spot.turn)
+  return { id: belt.id, kind: 'box', x, y, z: belt.z + belt.size[2], turn: belt.turn, size: [Math.abs(b - a), across * 2, part.size[2]] }
+}
+/** The places on a pallet or a table, layer by layer. A part of a higher layer stands on the one below. */
+export function stackOf(layer: readonly Spot[], layers: number): Spot[] {
+  const stack: Spot[] = []
+  for (let l = 0; l < layers; l++) layer.forEach((s) => stack.push(l === 0 ? s : { to: other(stack.length - layer.length), x: 0, y: 0, turn: 0 }))
+  return stack
 }
 
 const PLACES: [number, number, number][] = [[0, 0, 0], [0, 0, 90], [0, -0.15, 0], [0, -0.15, 90], [0, -0.3, 0], [0, -0.3, 90]]
@@ -141,7 +194,7 @@ export function planLine(input: LineInput, progress?: (done: number, of: number)
   }
 }
 /** The parts of a line have no numbers of their own that would mean something to the user. */
-const plain = (why: string) =>
+export const plain = (why: string) =>
   why
     .replaceAll(itemName({ id: PART, kind: 'box' }), 'the part')
     .replace(/Box 9\d{3}/g, 'another part')
@@ -207,9 +260,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const columns = Math.min(room.columns, line.stack.columns)
     const rows = Math.min(room.rows, line.stack.rows)
     const layer = spotsOn(to, columns, rows, columns * rows)
-    for (let l = 0; l < line.stack.layers; l++) {
-      layer.forEach((s) => stack.push(l === 0 ? s : { to: other(stack.length - layer.length), x: 0, y: 0, turn: 0 }))
-    }
+    stack.push(...stackOf(layer, line.stack.layers))
   }
   const pick = from.kind === 'conveyor' ? beltSpot(from, part, place) : null
   const drop = to.kind === 'conveyor' ? beltSpot(to, part, place) : null
@@ -217,35 +268,12 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const layout: Layout = { line, place, base, pick, fixture: null, inside: 0, drop, stack, piled: [], top, count, pitch, room, mobile }
   const p = pattern(layout, base)
 
-  /** A row of parts on a belt, from one spot on. `way` is minus one for upstream. */
-  const row = (belt: Item, spot: Spot, way: 1 | -1, first: number, id: number): Item[] => {
-    const out: Item[] = []
-    for (let k = first; ; k++) {
-      const x = spot.x + way * k * pitch
-      if (Math.abs(x) + beltLength(part) / 2 > belt.size[0] / 2 + 1e-6) return out
-      out.push(partAt(layout, base, { ...spot, x }, other(id + k)))
-    }
-  }
-  /** Parts on the pallet or the mobile robot, up to a number of them. */
-  const placed = (spots: readonly Spot[], filled: readonly number[], under: readonly Item[] = base): Item[] => {
-    let world = under as Item[]
-    for (const i of filled) world = [...world, partAt(layout, world, spots[i], other(i))]
-    return world.slice(under.length)
-  }
+  const placed = (spots: readonly Spot[], filled: readonly number[]) => pileOn(layout, spots, filled)
   const upTo = (n: number) => Array.from({ length: n }, (_, i) => i)
-  const queue = pick ? row(from, pick, -1, 1, 600) : []
-  const gone = drop ? row(to, drop, 1, 1, 700) : []
+  const queue = pick ? rowOn(layout, from, pick, -1, 1, 600) : []
+  const gone = drop ? rowOn(layout, to, drop, 1, 1, 700) : []
 
-  /** The space over a belt that parts move through, for the time after a part was taken or put down. */
-  const corridor = (belt: Item | null, spot: Spot | null, way: 1 | -1): Obstacle[] => {
-    if (!belt || !spot) return []
-    const end = (belt.size[0] / 2) * way
-    const [a, b] = [spot.x - (way * beltLength(part)) / 2, end]
-    const [x, y] = toCell(belt, (a + b) / 2, spot.y)
-    const across = halfWidth(part.size, spot.turn)
-    const item: Item = { id: belt.id, kind: 'box', x, y, z: belt.z + belt.size[2], turn: belt.turn, size: [Math.abs(b - a), across * 2, part.size[2]] }
-    return obstacles(place, [item])
-  }
+  const corridor = (belt: Item | null, spot: Spot | null, way: 1 | -1): Obstacle[] => (belt && spot ? obstacles(place, [spaceOver(belt, spot, way, part, beltLength(part))]) : [])
   const [inFront, behind] = [corridor(pick && from, pick, -1), corridor(drop && to, drop, 1)]
 
   // Everywhere the mobile robot is while it drives near the arm, with a box around its load.

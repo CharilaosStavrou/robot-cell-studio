@@ -9,7 +9,7 @@ import type { Kit } from '../cell/acts.ts'
 import type { Place } from '../cell/check.ts'
 import { BELT, CNC, DOOR, HOOD, itemName } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
-import { beltLength, beltSpot, lineBase } from '../cell/line.ts'
+import { beltLength, lineBase, stopOn } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
 import { secs } from '../cell/lineWords.ts'
@@ -52,7 +52,7 @@ export function LineParts({ line, base, place, kit, source }: { line: Line; base
     <>
       {base.map((i) => {
         if (i.id === line.machine) return <At key={i.id} item={i}><Front item={i} source={source} /></At>
-        if (i.kind === 'conveyor' && (i.id === line.from || i.id === line.to)) return <At key={i.id} item={i}><Belt item={i} line={line} source={source} stop={i.id === line.from ? beltSpot(i, line.part, place).x : null} /></At>
+        if (i.kind === 'conveyor' && (i.id === line.from || i.id === line.to)) return <At key={i.id} item={i}><Belt item={i} line={line} source={source} stop={i.id === line.from ? stopOn(line, i, place).x : null} /></At>
         return null
       })}
       {kit && <Parts line={line} items={base} kit={kit} source={source} />}
@@ -157,7 +157,7 @@ function Belt({ item, line, stop, source }: { item: Item; line: Line; stop: numb
     }
   })
   const { hood } = item
-  const reach = stop === null ? 0 : stop + beltLength(line.part) / 2
+  const reach = stop === null ? 0 : stop + beltLength(line.part, line.by) / 2
   const [x0, x1] = hood?.end === 'in' ? [-w / 2, -w / 2 + HOOD.length] : [w / 2 - HOOD.length, w / 2]
   const [y, tall] = [Math.min(0.05, line.part.size[2] / 2 + 0.01), hood?.height ?? 0]
   return (
@@ -258,8 +258,9 @@ function Pool({ room, stage, source, children }: { room: number; stage?: Item['s
     for (const item of f?.items ?? []) {
       if (n >= room) break
       if (!item.id.startsWith('part-') || item.stage !== stage) continue
-      if (f!.held?.id === item.id) {
-        const { pos, quat } = f!.held
+      const held = f!.held?.id === item.id ? f!.held : f!.carried?.id === item.id ? f!.carried : null
+      if (held) {
+        const { pos, quat } = held
         spot.set(pos[0], pos[2], -pos[1])
         turn.set(quat[0], quat[2], -quat[1], quat[3])
       } else {

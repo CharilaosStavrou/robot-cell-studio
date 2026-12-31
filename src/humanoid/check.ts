@@ -1,14 +1,16 @@
 /** What is wrong with one moment of a plan: collisions, joint limits, feet, balance. */
-import { ROBOT, itemSolids, loadCorners, standSolids } from '../cell/check.ts'
-import type { Place } from '../cell/check.ts'
+import { ROBOT, STAND_HEIGHT, itemSolids, loadCorners, standSolids } from '../cell/check.ts'
+import type { ArmState, Place } from '../cell/check.ts'
+import { toCell } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
-import { anyTouch, solid } from '../collision/arm.ts'
+import { anyTouch, armSolids, solid } from '../collision/arm.ts'
 import type { Solid } from '../collision/arm.ts'
 import type { Pose } from '../kinematics/fk.ts'
 import { add, quatFromAxisAngle, rotate, toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import { humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { humanoids } from '../robots/humanoids.ts'
+import { models } from '../robots/models.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
 import { bodyMass, bodyPoses, frameOf, inside, support, together } from './body.ts'
 import type { BodyPose } from './body.ts'
@@ -26,11 +28,25 @@ export interface Thing {
   box: { low: Vec3; high: Vec3 }
 }
 const thing = (id: string, solids: Solid[]): Thing => ({ id, solids, box: boxAround(solids) })
-/** Everything that is not the box, with the stand of the arm when there is one. */
-export const thingsOf = (items: readonly Item[], stand: Place | null): Thing[] => [
+/** Everything that is not the box, with the stand of the arm when there is one. In production the arm itself stands still on it. */
+export const thingsOf = (items: readonly Item[], stand: Place | null, arm?: StillArm): Thing[] => [
   ...items.map((i) => thing(i.id, itemSolids(i))),
   ...(stand ? [thing(ROBOT, standSolids(stand))] : []),
+  ...(stand && arm ? [thing(ARM, stillSolids(stand, arm))] : []),
 ]
+/** An arm that does not move while the humanoid works. */
+export type StillArm = Omit<ArmState, 'closed'>
+/** Used in place of an item id for it. */
+export const ARM = 'arm'
+function stillSolids(place: Place, { model, joints, gripper, hand }: StillArm): Solid[] {
+  const { links, gripper: held } = armSolids(models[model], joints, gripper ? 0 : null, hand)
+  return [...links.flat(), ...held].map((s) => solid(s.points.map(([x, y, z]): Vec3 => [...toCell(place, x, y), z + STAND_HEIGHT])))
+}
+/** Room on the floor that the arm takes, for a way that does not lead under it. */
+export const postsOf = (place: Place | null, arm?: StillArm) =>
+  place && arm ? stillSolids(place, arm).flatMap((s) => (s.low![2] < TALL ? [{ x: s.center[0], y: s.center[1], radius: Math.max(...s.points.map((p) => Math.hypot(p[0] - s.center[0], p[1] - s.center[1]))) }] : [])) : []
+/** Metres that nobody here is taller than. */
+const TALL = 1.9
 /** A box that hands may lie against, a hair smaller than it is, as while it is carried. */
 export const boxThing = (item: Item): Thing => thing(item.id, [boxSolid(item.size, { pos: [item.x, item.y, item.z], quat: quatFromAxisAngle([0, 0, 1], toRad(item.turn)) })])
 export const boxSolid = (size: Item['size'], { pos, quat }: Pose): Solid => solid(loadCorners(size).map((c) => add(pos, rotate(quat, c))))

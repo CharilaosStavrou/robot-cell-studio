@@ -13,7 +13,7 @@ import { MAX_MOVES, easySpot, itemsAfter, spotNear, validMoves } from '../cell/j
 import type { Job, Move } from '../cell/job.ts'
 import { guessLine } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
-import { humanoidOf, isHumanoid, itemName, newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
+import { humanoidOf, isHumanoid, isSole, itemName, newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
 import { GRID, freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
 import type { Guide } from '../cell/place.ts'
@@ -200,10 +200,10 @@ export const useCell = create<CellState>((set, get) => {
   }
 
   /** The one there is already, of a kind that a cell can have only one of. */
-  const sole = (kind: Kind) => (kind === 'mir' ? mirOf(get().items) : isHumanoid(kind) ? humanoidOf(get().items) : undefined)
+  const sole = (kind: Kind) => (isHumanoid(kind) ? humanoidOf(get().items) : isSole(kind) ? get().items.find((i) => i.kind === kind) : undefined)
   const onlyOne = (known: Item) => {
     set({ selected: known.id })
-    get().say(known.kind === 'mir' ? 'One MiR250 per cell for now. This is the one you have.' : `One humanoid per cell for now. You have the ${itemName(known)}. Its panel lets you change it for the other one.`)
+    get().say(!isHumanoid(known.kind) ? `One ${itemName(known)} per cell for now. This is the one you have.` : `One humanoid per cell for now. You have the ${itemName(known)}. Its panel lets you change it for the other one.`)
   }
   /** A path without its robot, or a move to a station that is gone, would mean nothing. */
   const linked = (moves: Move[], route: Route | undefined) => {
@@ -373,7 +373,7 @@ export const useCell = create<CellState>((set, get) => {
       }
       get().open(result.cell)
       const { lost, dropped } = result
-      const more = dropped ? '. It has more than one MiR250 or more than one humanoid. Only the first was kept' : ''
+      const more = dropped ? '. It has more than one MiR250, humanoid or battery station. Only the first was kept' : ''
       get().say(`Opened "${result.cell.name}"${lost ? `. ${lost} ${lost === 1 ? 'step' : 'steps'} of its task did not match the cell and ${lost === 1 ? 'was' : 'were'} left out` : ''}${more}`)
       return true
     },
@@ -494,7 +494,8 @@ export const useCell = create<CellState>((set, get) => {
     setLine: (line) => finish({ line }),
     startLine() {
       const { items, place, route, setLine } = get()
-      const line = guessLine(items, place, route)
+      // A humanoid does the line when it was the one that was taught last.
+      const line = guessLine(items, place, route, get().doer === 'humanoid' && humanoidOf(items) ? 'humanoid' : undefined) ?? guessLine(items, place, route)
       if (line) setLine(line)
       return line !== null
     },

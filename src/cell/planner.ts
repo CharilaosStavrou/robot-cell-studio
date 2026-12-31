@@ -131,6 +131,8 @@ export interface Failure {
   world?: Item[]
   /** A pose of the arm that would solve it. */
   joints?: number[]
+  /** For a humanoid in production: the place on the pallet that does not work, counted from 0. The ones before it do. */
+  place?: number
 }
 export type PlanResult = { ok: true; plan: Plan } | Failure
 

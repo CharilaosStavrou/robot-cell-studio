@@ -124,7 +124,7 @@ export const BENDS = 0.8
 const HOVER = 0.07
 export type Opening = [aside: number, above: number]
 
-export type Stage = 'walk' | 'reach' | 'grip' | 'lift' | 'carry' | 'lower' | 'release' | 'rise' | 'stand'
+export type Stage = 'walk' | 'reach' | 'grip' | 'lift' | 'carry' | 'lower' | 'release' | 'rise' | 'stand' | 'back'
 export interface HumanoidPlan {
   robot: HumanoidId
   seconds: number

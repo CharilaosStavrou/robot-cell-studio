@@ -18,7 +18,7 @@ export interface Timing {
         kind: 'belt'
         /** From one part to the next, where they come from. */
         interval: number
-        /** From the start of the belt to the sensor, and from one place in the queue to the next. */
+        /** From the start of the belt to the sensor, and from one place in the queue to the next. Both are zero on a table with one place. */
         travel: number
         step: number
       }
@@ -128,7 +128,7 @@ export function simulate(t: Timing, seconds: number): Run {
   const [arm, box, truck] = [new Log(), new Log(), new Log()]
 
   // The belt that brings parts. Parts queue up behind the one at the sensor and all move up together.
-  const places = source.kind === 'belt' ? Math.floor(source.travel / source.step + 1e-9) + 1 : 0
+  const places = source.kind !== 'belt' ? 0 : source.step > 0 ? Math.floor(source.travel / source.step + 1e-9) + 1 : 1
   const enterBelt = (n: number): number => {
     if (source.kind !== 'belt') return 0
     if (n < run.enter.length) return run.enter[n]

@@ -1,4 +1,4 @@
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Canvas, useFrame, useStore, useThree } from '@react-three/fiber'
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { NeutralToneMapping, NoToneMapping } from 'three'
 import type { DirectionalLight, WebGLRenderer } from 'three'
@@ -25,6 +25,7 @@ import { TaskPath } from './TaskPath.tsx'
 import { ToolHandle } from './ToolHandle.tsx'
 import { motion } from './motion.ts'
 import { bounds, usePlan } from './plan.ts'
+import { drawAtOnce } from './redraw.ts'
 import { studios } from './theme.ts'
 
 // Loaded only when the quality level needs it.
@@ -66,6 +67,8 @@ function DrawOnChange() {
   useEffect(() => useStudio.subscribe(() => invalidate()), [invalidate])
   useEffect(() => useCell.subscribe(() => invalidate()), [invalidate])
   useEffect(() => usePlay.subscribe(() => invalidate()), [invalidate])
+  const store = useStore()
+  useLayoutEffect(() => drawAtOnce(store), [store])
   return null
 }
 

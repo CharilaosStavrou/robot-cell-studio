@@ -52,11 +52,12 @@ const PACE = { arm: 1, hands: 1.2, foot: 2.6 }
 /** Jobs planned before and the looks they took, so that one more box at the end does not plan all of it again. */
 const kept = new Map<string, { result: CarryResult; cost: number }>()
 /** What worked for boxes like this one in the same task, the latest first. */
-type Hints = Map<string, Hint[]>
-function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => void, limit = LIMIT): CarryResult {
+export type Hints = Map<string, Hint[]>
+export function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => void, limit = LIMIT): CarryResult {
   const box = input.items.find((i) => i.id === input.box)!
   const like = JSON.stringify([input.robot, input.speed, box.size, weightOf(box), box.z, input.goal.z])
-  const before = hints.get(like) ?? []
+  // In production all boxes come from the same place, so what worked at another height helps too.
+  const before = [...(hints.get(like) ?? []), ...(input.back ? [...hints].flatMap(([key, list]) => (key === like ? [] : list.slice(0, 1))) : [])]
   // The hints belong to the question, so that a task always gets the same plan, whatever was planned before.
   const key = JSON.stringify([input, before.map((h) => [h.hold, h.pick, h.drop, Object.values(h.rides).map((r) => r.angles)])])
   // A plan is the same for any limit that is enough to find it. A refusal is not.
@@ -74,7 +75,7 @@ function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => vo
   if (found.ok) {
     const { hint } = found
     const hold = JSON.stringify(hint.hold)
-    hints.set(like, [hint, ...before.filter((h) => JSON.stringify(h.hold) !== hold)].slice(0, 3))
+    hints.set(like, [hint, ...(hints.get(like) ?? []).filter((h) => JSON.stringify(h.hold) !== hold)].slice(0, 3))
   }
   return found
 }

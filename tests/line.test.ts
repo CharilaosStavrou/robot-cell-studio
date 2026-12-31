@@ -94,7 +94,7 @@ describe('machine tending', () => {
     expect(before.result.outcome.cycle! - 15).toBeLessThan(60)
     expect(after.result.outcome.cycle).toBeCloseTo(60, 1)
     expect([before.result.neck.who, after.result.neck.who]).toEqual(['machine', 'belt'])
-    expect(after.result.line).toEqual(withWhat(s.input.line, what))
+    expect(after.result.line).toEqual(withWhat(s.input, what).line)
     expect(before.result.line.machining).toBe(45)
     expect(heard.at(-1)!.kind).toBe('done')
     const [text] = neckText(before.result, 'UR10e')

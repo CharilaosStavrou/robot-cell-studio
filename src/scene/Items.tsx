@@ -75,6 +75,13 @@ function Played() {
       const shown = new Map(line.items.map((i) => [i.id, i]))
       for (const [id, group] of groups) {
         const item = shown.get(id)
+        if (line.walker?.id === id) {
+          // Its body is placed in the cell, not on the spot where it stands in the setup.
+          moved.current.add(id)
+          group.position.set(0, 0, 0)
+          group.rotation.set(0, 0, 0)
+          continue
+        }
         if (item && group.visible && item.kind !== 'mir') continue
         moved.current.add(id)
         group.visible = item !== undefined

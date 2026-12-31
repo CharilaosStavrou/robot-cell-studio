@@ -15,7 +15,6 @@ import { Cells, openFile } from './ui/Cells.tsx'
 import { ControlPanel } from './ui/ControlPanel.tsx'
 import { Dock } from './ui/Dock.tsx'
 import { Header, lookFrom } from './ui/Header.tsx'
-import { LineTimeline } from './ui/LineTimeline.tsx'
 import { Orbit, startOrbit } from './ui/Orbit.tsx'
 import { Palette } from './ui/Palette.tsx'
 import { Plan } from './ui/Plan.tsx'
@@ -29,6 +28,7 @@ import { Broken, Catch, No3d, Stopped, has3d } from './ui/Trouble.tsx'
 // The page and its controls appear while the 3D engine is still downloading.
 const loadStudio = () => import('./scene/Studio.tsx').then((m) => ({ default: m.Studio }))
 const Studio = lazy(loadStudio)
+const LineTimeline = lazy(() => import('./ui/LineTimeline.tsx'))
 const Compare = lazy(() => import('./ui/Compare.tsx'))
 const Share = lazy(() => import('./ui/Share.tsx'))
 const Tour = lazy(() => import('./ui/Tour.tsx').then((m) => ({ default: m.Tour })))
@@ -135,7 +135,7 @@ function Main() {
         )}
         <Loading />
         {teaching ? (
-          production ? <LineTimeline /> : <Timeline />
+          production ? <Suspense><LineTimeline /></Suspense> : <Timeline />
         ) : (
           <div className="stage-foot">
             <SpecCard />

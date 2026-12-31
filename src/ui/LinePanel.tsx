@@ -1,12 +1,18 @@
 import { useState } from 'react'
 import { itemName, makes, presets } from '../cell/items.ts'
 import type { Item, Make } from '../cell/items.ts'
-import { DOOR_SECONDS, RANGE, canBe, clearedBoxes, guessStack, stationOf } from '../cell/line.ts'
+import { DOOR_SECONDS, RANGE, canBe, clearedBoxes, guessStack, powerOf, stationOf } from '../cell/line.ts'
+import type { Failure } from '../cell/planner.ts'
 import type { Line } from '../cell/line.ts'
 import { neckText, percents, secs, stateWords, whatWords } from '../cell/lineWords.ts'
 import { WEIGHT_RANGE } from '../cell/items.ts'
 import { valueOf, withWhat } from '../cell/runLine.ts'
 import type { Result, WhatKey } from '../cell/runLine.ts'
+import { POWER_RANGE } from '../cell/power.ts'
+import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
+import { humanoidOf } from '../cell/items.ts'
+import { BatteryCurve, NoStation, PowerSetup, WaitsFor, WalkerMethod, Who, span } from './WalkerLine.tsx'
+import './line.css'
 import type { BatteryUse, Shares, State } from '../cell/production.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { checkPart } from '../cell/load.ts'
@@ -22,6 +28,11 @@ import { Docking } from './Docking.tsx'
 import { NumberField } from './NumberField.tsx'
 
 const useArmName = () => useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
+/** What does the line is called: the arm, or the humanoid. */
+const useWorker = () => {
+  const arm = useArmName()
+  return useCell((s) => (s.line?.by ? (humanoidOf(s.items) ? itemName(humanoidOf(s.items)!) : 'The humanoid') : arm))
+}
 export const NOTE = 'All times are estimates. Breakdowns and people are not simulated.'
 
 /** Production: what the line is made of, what comes out of it, and what would change that. */
@@ -29,10 +40,10 @@ export function LinePanel() {
   const { line, items } = useCell()
   if (!line) return <NoLine />
   const cleared = clearedBoxes(line, items)
-  
   return (
     <>
       <p className="line-note">{NOTE}</p>
+      <Who line={line} />
       <LineTrouble />
       <Results />
       <Setup line={line} />
@@ -50,10 +61,12 @@ export function LinePanel() {
 }
 
 function NoLine() {
-  const { items, route, add, set, startLine } = useCell()
+  const { items, route, add, set, startLine, doer } = useCell()
+  // A humanoid can also take boxes from a table.
+  const walks = doer === 'humanoid' && humanoidOf(items) !== undefined && items.some((i) => i.kind === 'table')
   const mir = items.find((i) => i.kind === 'mir')
   const ready = mir ? stationOf(mir, route) >= 0 : false
-  const source = items.some((i) => i.kind === 'conveyor') || ready
+  const source = items.some((i) => i.kind === 'conveyor') || ready || walks
   const machine = items.some((i) => i.kind === 'cnc')
   const belts = items.filter((i) => i.kind === 'conveyor').length
   const target = items.some((i) => i.kind === 'pallet' || i.kind === 'table') || belts > 1 || (ready && (belts > 0 || machine))
@@ -64,8 +77,8 @@ function NoLine() {
   return (
     <>
       <p className="blurb">
-        Let the cell work through a whole shift. Parts arrive on a conveyor or on the MiR250, the arm moves them, and a CNC machine can work on them in between. You see how many
-        parts come out and what holds the line up.
+        Let the cell work through a whole shift. Parts arrive on a conveyor or on the MiR250, an arm moves them, and a CNC machine can work on them in between. Or a
+        humanoid carries boxes from a conveyor or a table to a pallet, with its battery. You see how many parts come out and what holds the line up.
       </p>
       {source && target ? (
         <button className="button button-main fit-open" onClick={() => startLine() || useCell.getState().say('A conveyor or the MiR250 has to bring parts, and they need somewhere to go.')}>
@@ -85,6 +98,7 @@ function LineTrouble() {
   const { failure, outdated } = useLine()
   if (!failure || outdated) return null
   const { joints } = failure
+  if (useCell.getState().line!.by) return <WalkerTrouble failure={failure} />
   const { hand } = useStudio.getState()
   const part = useCell.getState().line!.part
   const strong = failure.cause === 'load' ? robotIds.filter((r) => checkPart(part, r, true, hand).ok) : []
@@ -131,28 +145,110 @@ function LineTrouble() {
   )
 }
 
+/** Why a humanoid cannot do the line, with the ways out that are known to work. */
+function WalkerTrouble({ failure }: { failure: Failure }) {
+  const { items, setLine } = useCell()
+  const line = useCell.getState().line!
+  const each = line.stack.columns * line.stack.rows
+  // Every place below this layer has been planned already, or is known to be low enough.
+  const layers = failure.place === undefined ? 0 : Math.floor(failure.place / Math.max(1, each))
+  const stacks = ['pallet', 'table'].includes(items.find((i) => i.id === line.to)?.kind ?? '')
+  const large = presets.large
+  const box = failure.cause === 'heavy' || failure.cause === 'size' || failure.cause === 'tight'
+  const isLarge = line.part.weight === large.weight && line.part.size.every((v, k) => v === large.size[k])
+  const { by: _, ...arm } = line
+  return (
+    <div className="trouble" role="alert">
+      <strong>This does not work yet</strong>
+      <p>{failure.why}</p>
+      <ul>
+        {stacks && layers > 0 && (
+          <li>
+            <span>{layers === 1 ? 'One layer works.' : `${layers} layers work.`}</span>
+            <button className="button" onClick={() => setLine({ ...line, stack: { ...line.stack, layers } })}>
+              Stack {layers} {layers === 1 ? 'layer' : 'layers'}
+            </button>
+          </li>
+        )}
+        {box && !isLarge && (
+          <li>
+            <span>
+              The large carton is made for two hands: {large.size.map((v) => v * 1000).join(' × ')} mm, {large.weight} kg.
+            </span>
+            <button className="button" onClick={() => setLine({ ...line, part: { make: 'large', size: [...large.size], weight: large.weight }, ...(stacks && { stack: guessStack({ make: 'large', size: large.size, weight: large.weight }, items.find((i) => i.id === line.to)!, 'humanoid') }) })}>
+              Use the large carton
+            </button>
+          </li>
+        )}
+        {line.machine !== null && (
+          <li>
+            <span>Then boxes go straight to their destination.</span>
+            <button className="button" onClick={() => setLine({ ...line, machine: null })}>
+              Leave the machine out
+            </button>
+          </li>
+        )}
+        {failure.cause === 'empty' && (
+          <li>
+            <span>The arm works with machines and with the MiR250.</span>
+            <button className="button" onClick={() => setLine(arm)}>
+              Let the arm do it
+            </button>
+          </li>
+        )}
+      </ul>
+    </div>
+  )
+}
+
 function Results() {
-  const { result, outdated, working, progress, failure, what } = useLine()
-  const arm = useArmName()
+  const { result, outdated, working, progress, failure, what, run, stopped, cancel, retry } = useLine()
+  const arm = useWorker()
+  const by = useCell((s) => s.line?.by)
+  if (stopped) {
+    return (
+      <div className="line-wait" role="status">
+        <p>Planning stopped. It begins again when something changes.</p>
+        <button className="button" onClick={retry}>
+          Plan it now
+        </button>
+      </div>
+    )
+  }
+  const stop = by && working && (!result || outdated) && (
+    <button className="button line-stop" onClick={cancel}>
+      Stop planning
+    </button>
+  )
   if (!result) {
     if (failure && !working) return null
     const p = progress && !progress.after ? progress : null
     return (
       <div className="line-wait" role="status">
-        <p>Planning every movement of the arm and checking it for collisions{p ? `: ${p.done} of ${p.of}` : ''}</p>
+        <p>{by ? `Planning every walk of ${arm} once and checking it for collisions` : 'Planning every movement of the arm and checking it for collisions'}{p ? `: ${Math.floor(p.done)} of ${p.of}` : ''}</p>
         <div className="progress">
           <span style={{ transform: `scaleX(${p ? Math.max(0.04, p.done / p.of) : 0.04})` }} />
         </div>
+        {stop}
       </div>
     )
   }
   const { outcome, line } = result
   const [neck, gain] = neckText(result, arm)
+  const { duty } = result
+  const box = line.by ? 'Boxes' : 'Parts'
   return (
+    <>
+    {stop && (
+      <div className="line-wait" role="status">
+        <p>Planning again{progress && !progress.after ? `: ${Math.floor(progress.done)} of ${progress.of}` : ''}</p>
+        {stop}
+      </div>
+    )}
     <div className="line-results" data-off={outdated} aria-busy={outdated}>
       <dl className="tiles">
         <div>
-          <dt>Parts per hour</dt>
+          <dt>{box} per hour</dt>
           <dd>{perHour(outcome.perHour)}</dd>
         </div>
         <div>
@@ -160,21 +256,29 @@ function Results() {
           <dd>{outcome.parts}</dd>
         </div>
         <div>
-          <dt>Cycle time</dt>
-          <dd>{outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : '–'}</dd>
+          <dt>{line.by ? 'One box takes' : 'Cycle time'}</dt>
+          <dd>{line.by ? `${result.arm.toFixed(1)} s` : outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : '–'}</dd>
         </div>
       </dl>
+      {duty && (
+        <p className="note-small">
+          {result.arm.toFixed(1)} s is the average walk with a box, there and back. Over the whole shift, with waiting and the battery, a box is put down every {outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : '–'}.
+        </p>
+      )}
+      {duty && <NoStation result={result} />}
       {outcome.first === null && <p className="note-small">No part is finished in this time. Run it for longer.</p>}
-      <Bar name={arm} shares={outcome.arm} />
+      {/* Of a humanoid it matters only that it stands there. What it waits for is said below. */}
+      <Bar name={arm} shares={duty ? { ...outcome.arm, waiting: outcome.arm.waiting + outcome.arm.blocked, blocked: 0 } : outcome.arm} seconds={duty ? line.hours * 3600 : undefined} />
       {outcome.machine && <Bar name="CNC machine" shares={outcome.machine} />}
       {outcome.mobile && <Bar name="MiR250" shares={outcome.mobile} />}
       <p className="line-key" aria-hidden>
-        {(['working', 'waiting', 'blocked', ...(outcome.mobile ? ['away'] : [])] as State[]).map((s) => (
+        {(['working', 'waiting', ...(duty ? [] : ['blocked']), ...(outcome.mobile ? ['away'] : []), ...(duty ? ['battery'] : [])] as State[]).map((s) => (
           <span key={s} data-state={s}>
             {stateWords[s]}
           </span>
         ))}
       </p>
+      {duty && run && <WaitsFor run={run} />}
       <div className="neck">
         <h3>Bottleneck</h3>
         <p>{neck}</p>
@@ -182,29 +286,34 @@ function Results() {
       </div>
       {result.held > 1 && (
         <p className="note-small">
-          Parts come faster than the line takes them. The queue grows to {result.queue} parts, then the conveyor is full and new parts have to wait outside, {Math.round((result.held / (line.hours * 3600)) * 100)}% of the time.
+          {line.by ? `Boxes come faster than ${arm} takes them. ` : 'Parts come faster than the line takes them. '}
+          {result.queue > 1 ? `The queue grows to ${result.queue} ${box.toLowerCase()}, then the conveyor is full and new ${box.toLowerCase()} have` : 'There is one place for a box, so new ones have'} to wait outside, {Math.round((result.held / (line.hours * 3600)) * 100)}% of the time.
         </p>
       )}
       {result.battery && <BatteryBar use={result.battery} line={line} />}
+      {duty && run && <BatteryCurve run={run} result={result} />}
       <WhatIf key={what?.key ?? 'none'} result={result} />
     </div>
+    </>
   )
 }
 const perHour = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1))
 const hours = (h: number) => `${Number(h.toFixed(1))} ${h === 1 ? 'hour' : 'hours'}`
 
-function Bar({ name, shares }: { name: string; shares: Shares }) {
+/** With the seconds of the whole run it also says how long each part of it is. */
+function Bar({ name, shares, seconds }: { name: string; shares: Shares; seconds?: number }) {
   const p = percents(shares)
-  const keys = (Object.keys(p) as State[]).filter((k) => p[k] > 0)
+  const keys = (Object.keys(p) as State[]).filter((k) => (seconds ? shares[k] * seconds >= 1 : p[k] > 0))
+  const words = (k: State) => (seconds ? `${k === 'battery' ? 'lost to the battery' : stateWords[k].toLowerCase()} ${span(shares[k] * seconds)}` : `${stateWords[k].toLowerCase()} ${p[k]}%`)
   return (
     <div className="use">
       <div className="use-head">
         <strong>{name}</strong>
-        <span>{keys.map((k) => `${stateWords[k].toLowerCase()} ${p[k]}%`).join(', ')}</span>
+        <span>{keys.map(words).join(', ')}</span>
       </div>
       <div className="use-bar" aria-hidden>
         {keys.map((k) => (
-          <i key={k} data-state={k} style={{ width: `${p[k]}%` }} />
+          <i key={k} data-state={k} style={{ width: `${seconds ? shares[k] * 100 : p[k]}%` }} />
         ))}
       </div>
     </div>
@@ -241,50 +350,65 @@ function BatteryBar({ use, line }: { use: BatteryUse; line: Line }) {
 }
 
 function WhatIf({ result }: { result: Result }) {
-  const { what, after, afterFailure, setWhat, working, progress } = useLine()
-  const arm = useArmName()
+  const { what, after, afterFailure, setWhat, working, progress, cancel } = useLine()
+  const arm = useWorker()
   const { line } = result
-  const keys: WhatKey[] = [...(line.machine ? (['machining'] as const) : []), ...(result.neck.others.concat(result.neck).some((o) => o.who === 'belt') ? (['interval'] as const) : []), 'pace']
+  const items = useCell((s) => s.items)
+  const now = { line, items }
+  const swaps = powerOf(line).way === 'swap'
+  const keys: WhatKey[] = line.by ? ['walk', ...(swaps ? (['swap', 'count'] as const) : []), 'way', 'interval'] : [...(line.machine ? (['machining'] as const) : []), ...(result.neck.others.concat(result.neck).some((o) => o.who === 'belt') ? (['interval'] as const) : []), 'pace']
   const start = (key: WhatKey) => {
-    const now = valueOf(line, key)
-    const [low, high] = RANGE[key]
-    const value = key === 'pace' ? Math.min(high, Math.round(now * 1.2 * 20) / 20) : Math.max(low, Math.round(now * 0.8))
+    const was = valueOf(now, key)
+    const [low, high] = rangeOf(key)
+    const value =
+      key === 'pace' ? Math.min(high, Math.round(was * 1.2 * 20) / 20)
+      : key === 'way' ? 1 - was
+      : key === 'count' ? (was > low ? was - 1 : was + 1)
+      : key === 'walk' ? (was > 0.5 ? Math.round((was - 0.2) * 20) / 20 : high)
+      : Math.max(low, Math.round(was * 0.8))
     setWhat({ key, value })
   }
-  const show = (key: WhatKey, v: number) => (key === 'pace' ? `${Math.round(v * 100)}%` : `${Number(v.toFixed(1))} s`)
+  const show = (key: WhatKey, v: number) =>
+    key === 'pace' ? `${Math.round(v * 100)}%` : key === 'way' ? (v ? 'Charge' : 'Swap') : key === 'count' ? String(v) : key === 'walk' ? `${Number(v.toFixed(2))} m/s` : `${Number(v.toFixed(1))} s`
   return (
     <section className="whatif" aria-label="What if">
       <h3>What if?</h3>
       <div className="segmented" role="group" aria-label="Value to change">
         {keys.map((k) => (
           <button key={k} aria-pressed={what?.key === k} onClick={() => (what?.key === k ? setWhat(null) : start(k))}>
-            {k === 'machining' ? 'Machine time' : k === 'interval' ? 'Interval' : 'Arm speed'}
+            {short[k] ?? (k === 'way' ? (swaps ? 'Charge instead' : 'Swap instead') : '')}
           </button>
         ))}
       </div>
       {!what && <p className="note-small">Change one value and see before and after side by side. Your setup stays as it is.</p>}
       {what && (
         <>
-          <Value label={`${whatWords[what.key].label} would be`} of={what.key} value={what.value} onChange={(value) => setWhat({ key: what.key, value })} />
+          {what.key === 'way' ? (
+            <p className="note-small">{what.value ? 'It stands at the station until its own battery is full.' : 'It changes its battery for one that is charged.'}</p>
+          ) : (
+            <Value label={`${whatWords[what.key].label} would be`} of={what.key} value={what.value} onChange={(value) => setWhat({ key: what.key, value })} />
+          )}
           {afterFailure ? (
             <p className="note-small line-bad">That does not work: {afterFailure.why}</p>
           ) : (
-            <Compare before={result} after={after} title={whatWords[what.key].label} show={(l) => show(what.key, valueOf(l, what.key))} arm={arm} busy={working} done={progress?.after ? progress.done / progress.of : 0} />
+            <Compare before={result} after={after} title={whatWords[what.key].label} show={(r) => show(what.key, r.what?.value ?? valueOf(now, what.key))} arm={arm} busy={working} done={progress?.after ? progress.done / progress.of : 0} />
           )}
           <div className="teach-add">
             <button
               className="button"
               disabled={!after}
               onClick={() => {
+                useCell.getState().commit()
                 const now = useCell.getState().line
-                if (now) useCell.getState().setLine(withWhat(now, what))
+                if (now) useCell.setState(withWhat({ line: now, items: useCell.getState().items }, what))
+                useCell.getState().commit()
                 setWhat(null)
               }}
             >
               Use this value
             </button>
-            <button className="button" onClick={() => setWhat(null)}>
-              Close
+            <button className="button" onClick={() => (working && !after && line.by ? cancel() : setWhat(null))}>
+              {working && !after && line.by ? 'Stop planning' : 'Close'}
             </button>
           </div>
         </>
@@ -293,12 +417,14 @@ function WhatIf({ result }: { result: Result }) {
   )
 }
 
-const short = { machine: 'Machine', belt: 'Conveyor', arm: 'Arm', mobile: 'MiR250', change: 'Pallet change', battery: 'Battery' }
+const short: Partial<Record<WhatKey, string>> = { machining: 'Machine time', interval: 'Interval', pace: 'Arm speed', walk: 'Walking speed', swap: 'Swap time', count: 'Batteries' }
+const rangeOf = (key: WhatKey): readonly [number, number] => (key === 'walk' ? WALK_SPEED.range : key === 'swap' || key === 'count' ? POWER_RANGE[key] : key === 'way' ? [0, 1] : RANGE[key])
+const culprits = { machine: 'Machine', belt: 'Conveyor', arm: 'Arm', mobile: 'MiR250', change: 'Pallet change', battery: 'Battery' }
 function Compare({ before, after, title, show, arm, busy, done }: {
   before: Result
   after: Result | null
   title: string
-  show: (line: Line) => string
+  show: (result: Result) => string
   arm: string
   busy: boolean
   done: number
@@ -306,14 +432,17 @@ function Compare({ before, after, title, show, arm, busy, done }: {
   const [a, b] = [before.outcome, after?.outcome]
   const sign = (v: number, digits: number) => (Math.abs(v) < 0.5 / 10 ** digits ? 'the same' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}`)
   const work = (s: Shares | null | undefined) => (s ? `${Math.round(s.working * 100)}%` : '–')
+  const what = before.duty ? 'Boxes' : 'Parts'
+  const name = (r: Result) => (r.duty?.stopped != null ? 'Battery' : r.duty && r.neck.who === 'arm' ? arm : culprits[r.neck.who])
   const rows: [string, string, string, string?][] = [
-    ['Parts per hour', perHour(a.perHour), b ? perHour(b.perHour) : '', b && sign(b.perHour - a.perHour, 1)],
-    [`Parts in ${hours(before.line.hours)}`, String(a.parts), b ? String(b.parts) : '', b && sign(b.parts - a.parts, 0)],
-    ['Cycle time', a.cycle ? `${a.cycle.toFixed(1)} s` : '–', b ? (b.cycle ? `${b.cycle.toFixed(1)} s` : '–') : ''],
+    [`${what} per hour`, perHour(a.perHour), b ? perHour(b.perHour) : '', b && sign(b.perHour - a.perHour, 1)],
+    [`${what} in ${hours(before.line.hours)}`, String(a.parts), b ? String(b.parts) : '', b && sign(b.parts - a.parts, 0)],
+    [before.duty ? 'A box every' : 'Cycle time', a.cycle ? `${a.cycle.toFixed(1)} s` : '–', b ? (b.cycle ? `${b.cycle.toFixed(1)} s` : '–') : ''],
     [`${arm} working`, work(a.arm), work(b?.arm)],
     ...(a.machine ? [['Machine working', work(a.machine), work(b?.machine)] as [string, string, string]] : []),
     ...(a.mobile ? [['MiR250 working', work(a.mobile), work(b?.mobile)] as [string, string, string]] : []),
-    ['Bottleneck', short[before.neck.who], after ? short[after.neck.who] : ''],
+    ...(before.duty ? [['Lost to the battery', span(before.duty.lost), after?.duty ? span(after.duty.lost) : ''], ['Stops at the station', String(before.duty.stops), after?.duty ? String(after.duty.stops) : '']] as [string, string, string][] : []),
+    ['Bottleneck', name(before), after ? name(after) : ''],
   ]
   return (
     <table className="compare" aria-busy={busy && !after}>
@@ -329,8 +458,8 @@ function Compare({ before, after, title, show, arm, busy, done }: {
       <tbody>
         <tr className="compare-value">
           <th scope="row">{title}</th>
-          <td>{show(before.line)}</td>
-          <td>{after ? show(after.line) : ''}</td>
+          <td>{show(before)}</td>
+          <td>{after ? show(after) : ''}</td>
         </tr>
         {rows.map(([name, x, y, change]) => (
           <tr key={name}>
@@ -347,9 +476,11 @@ function Compare({ before, after, title, show, arm, busy, done }: {
   )
 }
 
-/** One of the three values a "what if" can change. */
+/** One of the values a "what if" can change. */
 function Value({ label, of, value, onChange }: { label: string; of: WhatKey; value: number; onChange: (v: number) => void }) {
-  const [min, max] = RANGE[of]
+  const [min, max] = rangeOf(of)
+  if (of === 'walk') return <Row label={label} value={value} min={min} max={max} step={0.1} digits={2} unit=" m/s" onChange={onChange} />
+  if (of === 'count') return <Row label={label} value={value} min={min} max={max} step={1} digits={0} unit="" onChange={(v) => onChange(Math.round(v))} />
   return of === 'pace' ? (
     <Row label={label} value={value * 100} min={min * 100} max={max * 100} step={5} digits={0} unit="%" onChange={(v) => onChange(v / 100)} />
   ) : (
@@ -370,23 +501,23 @@ function Setup({ line }: { line: Line }) {
   const belts = from === 'conveyor' || to === 'conveyor'
   const mir = items.find((i) => i.kind === 'mir')
   const station = mir && route ? nodesOf(mir, route)[stationOf(mir, route)] : undefined
-  const choices = (role: 'from' | 'machine' | 'to') => items.filter((i) => canBe(role, i))
+  const choices = (role: 'from' | 'machine' | 'to') => items.filter((i) => canBe(role, i, line.by))
   const target = (id: string) => {
     const item = items.find((i) => i.id === id)!
-    put({ to: id, ...((item.kind === 'pallet' || item.kind === 'table') && { stack: guessStack(line.part, item) }) })
+    put({ to: id, ...((item.kind === 'pallet' || item.kind === 'table') && { stack: guessStack(line.part, item, line.by) }) })
   }
   const part = (make: Make) => {
     const next = { make, size: [...presets[make].size] as Item['size'], weight: presets[make].weight }
     const on = items.find((i) => i.id === line.to)
-    put({ part: next, ...((to === 'pallet' || to === 'table') && on && { stack: guessStack(next, on) }) })
+    put({ part: next, ...((to === 'pallet' || to === 'table') && on && { stack: guessStack(next, on, line.by) }) })
   }
   const stack = (patch: Partial<Line['stack']>) => put({ stack: { ...line.stack, ...patch } })
   return (
     <details className="line-setup" open={open || missing} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Setup</summary>
-      <Pick label="Parts come from" value={line.from} items={choices('from')} onChange={(id) => put({ from: id })} />
-      <Pick label="Machine" value={line.machine ?? ''} items={choices('machine')} none="No machine" onChange={(id) => put({ machine: id || null })} />
-      <Pick label="Parts go to" value={line.to} items={choices('to')} onChange={target} />
+      <Pick label={line.by ? 'Boxes come from' : 'Parts come from'} value={line.from} items={choices('from')} onChange={(id) => put({ from: id })} />
+      {!line.by && <Pick label="Machine" value={line.machine ?? ''} items={choices('machine')} none="No machine" onChange={(id) => put({ machine: id || null })} />}
+      <Pick label={line.by ? 'Boxes go to' : 'Parts go to'} value={line.to} items={choices('to')} onChange={target} />
       <label className="move-to">
         <span>Part</span>
         <select value={line.part.make} onChange={(e) => part(e.target.value as Make)}>
@@ -399,12 +530,12 @@ function Setup({ line }: { line: Line }) {
       </label>
       <Row label="Weight" value={line.part.weight} min={WEIGHT_RANGE[0]} max={WEIGHT_RANGE[1]} step={0.5} digits={2} unit=" kg" onChange={(weight) => put({ part: { ...line.part, weight } })} />
       {line.machine && <Row label="Machine time per part" value={line.machining} min={RANGE.machining[0]} max={RANGE.machining[1]} step={5} digits={1} unit=" s" onChange={(machining) => put({ machining })} />}
-      {from === 'conveyor' && (
-        <Row label="A new part every" value={line.belt.interval} min={RANGE.interval[0]} max={RANGE.interval[1]} step={5} digits={1} unit=" s" onChange={(interval) => put({ belt: { ...line.belt, interval } })} />
+      {(from === 'conveyor' || line.by) && (
+        <Row label={line.by ? 'A new box every' : 'A new part every'} value={line.belt.interval} min={RANGE.interval[0]} max={RANGE.interval[1]} step={5} digits={1} unit=" s" onChange={(interval) => put({ belt: { ...line.belt, interval } })} />
       )}
       {belts && <Row label="Conveyor speed" value={line.belt.speed} min={RANGE.speed[0]} max={RANGE.speed[1]} step={0.05} digits={2} unit=" m/s" onChange={(speed) => put({ belt: { ...line.belt, speed } })} />}
-      <Row label="Arm speed" value={line.pace * 100} min={10} max={100} step={5} digits={0} unit="%" onChange={(v) => put({ pace: v / 100 })} />
-      {(from === 'mir' || to === 'mir') && (
+      {!line.by && <Row label="Arm speed" value={line.pace * 100} min={10} max={100} step={5} digits={0} unit="%" onChange={(v) => put({ pace: v / 100 })} />}
+      {!line.by && (from === 'mir' || to === 'mir') && (
         <>
           <Row label="Parts per trip" value={line.trip.count} min={RANGE.count[0]} max={RANGE.count[1]} step={1} digits={0} unit="" onChange={(count) => put({ trip: { ...line.trip, count: Math.round(count) } })} />
           <Row label="Time outside the cell" value={line.trip.away} min={RANGE.away[0]} max={RANGE.away[1]} step={10} digits={0} unit=" s" onChange={(away) => put({ trip: { ...line.trip, away } })} />
@@ -422,6 +553,7 @@ function Setup({ line }: { line: Line }) {
           <Row label={`Time to change the ${to}`} value={line.change} min={RANGE.change[0]} max={RANGE.change[1]} step={10} digits={0} unit=" s" onChange={(change) => put({ change })} />
         </>
       )}
+      {line.by && <PowerSetup line={line} />}
       <Row label="Run for" value={line.hours} min={RANGE.hours[0]} max={RANGE.hours[1]} step={1} digits={1} unit=" h" onChange={(h) => put({ hours: h })} />
     </details>
   )
@@ -458,17 +590,24 @@ function Method({ line }: { line: Line }) {
     <details className="method">
       <summary>How this is worked out</summary>
       <ul>
-        <li>Every movement of the arm is planned once and checked for collisions, like a taught task. The run then puts these times in order, second by second, for the whole shift.</li>
-        <li>
-          The arm uses {Math.round(line.pace * 100)}% of the joint speed in its data sheet. Its acceleration is assumed: full speed after {ASSUMED.rampUp} s.
-        </li>
+        {line.by ? (
+          <WalkerMethod line={line} />
+        ) : (
+          <>
+            <li>Every movement of the arm is planned once and checked for collisions, like a taught task. The run then puts these times in order, second by second, for the whole shift.</li>
+            <li>
+              The arm uses {Math.round(line.pace * 100)}% of the joint speed in its data sheet. Its acceleration is assumed: full speed after {ASSUMED.rampUp} s.
+            </li>
+          </>
+        )}
         {line.machine && (
           <li>
             The arm only enters when the door is fully open, and the door only moves when the arm is out. Assumed: the door takes {secs(DOOR_SECONDS)} each way. The machine is a generic shape, not a real model.
           </li>
         )}
-        {kinds.includes('conveyor') && <li>A sensor stops each part where the arm picks it. The parts behind it close up and wait. On the way out, parts leave the cell at the end of the belt.</li>}
-        {stack && <li>When the {kinds[1]} is full, the arm waits while it is replaced by an empty one. Who does that is not simulated.</li>}
+        {line.by && kinds[0] === 'table' && <li>A new box comes to stand on the table when it is due and the place is free. Who puts it there is not simulated.</li>}
+        {kinds.includes('conveyor') && <li>A sensor stops each part where it is picked. The parts behind it close up and wait. On the way out, parts leave the cell at the end of the belt.</li>}
+        {stack && <li>When the {kinds[1]} is full, {line.by ? 'the humanoid' : 'the arm'} waits while it is replaced by an empty one. Who does that is not simulated.</li>}
         {mir && <li>The MiR250 drives its path in, stands while the arm works, and drives on to the end of the path. There it leaves the picture for the time you set. What happens outside is not simulated.</li>}
         {mir && (
           <li>
