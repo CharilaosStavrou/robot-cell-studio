@@ -7,7 +7,7 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 | Step | State |
 | --- | --- |
 | 1. Convert Apollo and G1, check against MuJoCo | done |
-| 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | in progress |
+| 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | done, waits for the OK |
 | 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | waits for the OK |
 | 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | waits for the OK |
 | 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop** | waits for the OK |
@@ -41,3 +41,47 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 - "UNITREE" on the chest and the back of the G1 is a mesh of its own and is left out. Apollo's source has no lettering.
 - The G1 cannot press its palm flat against a box, because the thumb sits in the middle of it. It holds a box with the thumb and two fingers of each hand. The palm frame lies on that plane.
 - The environment does not let me open apptronik.com, unitree.com and support.unitree.com. The values so far come from a web search limited to these sites, which quotes the pages. They still have to be read on the pages themselves.
+
+## Step 2: what is there
+
+Open `/?humanoids`. Apollo walks 3 m, turns, lifts a carton of 8 kg from a table, carries it 2.2 m and puts it on a pallet, in 34.9 s. The G1 stands beside it. "Centre of mass" shows the area of the feet and the point above it. `docs/review/5a` has six pictures and a GIF.
+
+| File | What it does |
+| --- | --- |
+| `src/humanoid/limb.ts` | Leg and arm IK. The answer depends only on the target, so a moment of a plan always gives the same pose |
+| `src/humanoid/gait.ts` | Footsteps along a way, the path of a foot, the curve of the body over the feet |
+| `src/humanoid/plan.ts` | The short plan and `poseAt(plan, seconds)` |
+| `src/humanoid/stance.ts`, `task.ts` | Ways to stand, hold and carry, putting them in a row, and the check of the whole plan |
+| `src/humanoid/check.ts`, `touch.ts` | Collisions, balance, joint limits of one moment |
+| `src/humanoid/slice.ts`, `slice.json` | The fixed layout and its plan (10 kB). `npm run humanoid:plan` writes it again |
+| `src/ui/HumanoidSlice.tsx`, `src/humanoid.css` | The page. It goes away in step 3 |
+
+Measured by `tests/humanoid-play.test.ts`, which plays the plan in steps of 5 ms apart from the planner:
+
+| What | Result | Limit |
+| --- | --- | --- |
+| A foot on the floor slides | 0.38 mm | 1 mm |
+| A foot sinks into the floor | 0.00 mm | 0.2 mm |
+| Joint closest to its limit | 0.027 rad away | 0 |
+| Fastest joint | 5.5 rad/s | 7 rad/s, our assumption |
+| Centre of mass of robot and box, distance to the edge of the feet area while it stands and lifts | 54 mm inside | 10 mm |
+| Collisions in 4434 poses | none | none |
+| Palms slip on the box | 0.00 mm | 0.01 mm |
+| Box from its goal | 0.00 mm | 0.5 mm |
+| Walking speed over two steps | 0.63 m/s | 0.7 m/s |
+
+First page load without a humanoid: 1.5 kB more than `main`, of 2657 kB.
+
+## Learned on the way, for step 3
+
+- Apollo's wrist turns sideways by only 40 degrees. With level boxes and fingers that point ahead, most lifts end at that limit. What works: fingers 35 to 60 degrees down, palms high on the box, the box leaning up to 20 degrees towards the chest while it is carried.
+- A pallet on the floor is close to the lowest place Apollo reaches with both palms. It bends its knees and leans far forward for it.
+- The box follows the chest while the body bends, and goes straight up or down in the last 7 cm.
+- Planning this job takes about 4 s on one core. Most of it is the final check in steps of 10 ms. It has to run in the worker.
+- The way on the floor is given by hand here. Step 3 needs the free-way search, a payload and width check before the search, and reasons in words.
+- The G1 stands and walks in the tests, but has not lifted anything yet.
+
+## Open questions
+
+- Unitree's page for the Dex3-1 hand of the G1 gives a load of 500 g in a test with a 5 cm cylinder. The limit of 3 kg for a box between both hands comes from the arm. To be said in the app.
+- Official values still have to be read on the pages of the makers (see above).
