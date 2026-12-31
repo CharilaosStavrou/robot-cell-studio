@@ -70,8 +70,11 @@ export const humanoidCatalog: Record<HumanoidId, HumanoidEntry> = {
   },
 }
 
-/** Metres per second. Neither maker gives a walking speed, so this is an assumption that can be changed within these limits. */
-export const WALK_SPEED = { usual: 0.7, range: [0.3, 1] as const }
+/**
+ * Metres per second. Neither maker gives a walking speed on these pages, so this is an assumption.
+ * It can be changed, but only to slower: there is no official maximum to check a faster one against.
+ */
+export const WALK_SPEED = { usual: 0.7, range: [0.3, 0.7] as const }
 export const HONEST = {
   walk: 'Balance while walking, motors and control are not simulated.',
   grip: 'Grip force and friction are not calculated.',

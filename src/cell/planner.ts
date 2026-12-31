@@ -31,6 +31,8 @@ import { ridersOf } from './place.ts'
 import { CHECK_STEP, SPEED, leverOf } from './swing.ts'
 import { ASSUMED, alongTrack, limitsOf, makeTrack, trackAt } from './track.ts'
 import type { Track } from './track.ts'
+import { withWalker } from './walker.ts'
+import type { Walker, Walking } from './walker.ts'
 import { armPhrases } from './words.ts'
 
 /** Everything a plan depends on. When any of it changes, the plan is outdated. */
@@ -100,11 +102,15 @@ export interface Plan {
   /** The pose of the arm before the first step. */
   begin: { joints: number[]; grip: number }
   mir?: Trip
+  /** What the humanoid does, when some of the moves are its own. */
+  walker?: Walker
 }
 export type Cause =
   | 'empty' | 'no-gripper' | 'start' | 'load' | 'covered' | 'taken' | 'reach' | 'way'
   /** These four are about the mobile robot: a blocked path, a missing or late station, and what it carries. */
   | 'drive' | 'station' | 'order' | 'top'
+  /** These are about the humanoid: the box itself, where it stands, room for the robot, and the arm in its way. */
+  | 'heavy' | 'size' | 'height' | 'edge' | 'room' | 'tight' | 'between'
 export interface Failure {
   ok: false
   cause: Cause
@@ -674,6 +680,9 @@ export interface Frame {
   /** The items that stand still, and the part in the gripper with its pose in the cell frame. */
   items: Item[]
   held: { id: string; pos: Vec3; quat: Quat } | null
+  /** The humanoid, and the box in its hands. */
+  walker?: Walking
+  carried?: { id: string; pos: Vec3; quat: Quat } | null
 }
 
 export const stretchAt = (trip: Trip, time: number): Stretch =>
@@ -687,6 +696,11 @@ export function tripAt(trip: Trip, time: number): Pose2 {
 /** Everything about one moment of a plan. */
 export function frameAt(plan: Plan, time: number): Frame {
   const t = clamp(time, 0, plan.seconds)
+  const frame = armFrameAt(plan, t)
+  return plan.walker ? withWalker(plan, frame, t) : frame
+}
+/** The same for the arm and the mobile robot alone. */
+export function armFrameAt(plan: Plan, t: number): Frame {
   const step = Math.max(0, plan.steps.findLastIndex((s) => s.start <= t + 1e-9))
   const { kind, legs, move, start } = plan.steps[step]
   let left = t - start

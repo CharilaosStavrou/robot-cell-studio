@@ -148,7 +148,7 @@ export function solveLimb(model: HumanoidModel, limb: Limb, base: Pose, target: 
     let longest = 0
     for (let i = 0; i < n; i++) longest = Math.max(longest, Math.abs(step[i]))
     // No closer than before after many rounds: it is out of reach.
-    if (round % 16 === 15) {
+    if (round % 10 === 9) {
       if (off > 0.7 * best) break
       best = off
     }

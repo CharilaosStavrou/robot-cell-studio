@@ -10,9 +10,9 @@ import { anyTouch, solid } from '../src/collision/arm.ts'
 import type { Solid } from '../src/collision/arm.ts'
 import { bodyMass, bodyPoses, frameOf } from '../src/humanoid/body.ts'
 import { bodySpots, feetAt, footsteps } from '../src/humanoid/gait.ts'
-import { hanging, manners, poseAt } from '../src/humanoid/plan.ts'
+import { hanging, manners, poseAt, standing } from '../src/humanoid/plan.ts'
 import type { HumanoidPlan, Moment } from '../src/humanoid/plan.ts'
-import { planCarry, standing } from '../src/humanoid/task.ts'
+import { planCarry } from '../src/humanoid/task.ts'
 import { add, distance, quatConj, rotate, rotationError, norm, sub } from '../src/kinematics/math.ts'
 import type { Pose } from '../src/kinematics/fk.ts'
 import type { Vec3 } from '../src/kinematics/math.ts'
@@ -89,15 +89,16 @@ describe.each(jobs)('$name', ({ input, far: length }) => {
   const model = humanoids[input.robot]
   let plan: HumanoidPlan
   const before = input.items.find((i) => i.id === input.box)!
-  const after = input.goal
+  let after: Item
   const { size, weight } = before
   const others = input.items.filter((i) => i.id !== input.box)
   const stage = (kind: string) => plan.stages.find((s) => s.kind === kind)!
   let all: Played[]
   beforeAll(() => {
     const result = planCarry(input)
-    if (!result.ok) throw new Error(result.trouble.text)
+    if (!result.ok) throw new Error(result.why)
     ;({ plan } = result)
+    after = plan.goal!
     all = play(plan)
   }, 60_000)
 
@@ -244,11 +245,11 @@ describe.each(jobs)('$name', ({ input, far: length }) => {
     let far = 0
     all.forEach((p, i) => i && (far = Math.max(far, distance(place(p).pos, place(all[i - 1]).pos))))
     const last = all.findLast((p) => p.m.box)!.m.box!
-    const { goal } = input
+    const goal = after
     console.log(`box: ${mm(far)} in ${STEP * 1000} ms at most, put down ${mm(distance(last.pos, [goal.x, goal.y, goal.z]))} from its place`)
     expect(far / STEP).toBeLessThan(1.5)
     expect(distance(last.pos, [goal.x, goal.y, goal.z])).toBeLessThan(0.0005)
-    expect(norm(rotationError(last.quat, [0, 0, 0, 1]))).toBeLessThan(0.0005)
+    expect(norm(rotationError(last.quat, goal.turn === 180 ? [0, 0, 1, 0] : [0, 0, 0, 1]))).toBeLessThan(0.0005)
   })
 })
 
@@ -257,8 +258,8 @@ describe.each(['apollo', 'g1'] as const)('%s walks around corners', (robot) => {
   const from = { x: 0.3, y: -0.2, a: 0.4 }
   const { steps, end } = footsteps(bodySpots([[0.3, -0.2], [2, 0.4], [1.2, 2], [1.2, 1]], from, 0, stride), stride, 0.4)
   const walk: HumanoidPlan = {
-    robot, seconds: end + 0.8, first: feetAt(from, stride.half), steps, posture: [...standing(robot).map((v, i) => (i === 1 ? 0 : v))] as HumanoidPlan['posture'], changes: [],
-    arms: [{ kind: 'free', start: 0, seconds: 1, from: hanging(manners[robot]), to: hanging(manners[robot]) }], grip: null, stages: [], box: null, worlds: [],
+    robot, seconds: end + 0.8, stride, first: feetAt(from, stride.half), steps, posture: [...standing(robot).map((v, i) => (i === 1 ? 0 : v))] as HumanoidPlan['posture'], changes: [],
+    arms: [{ kind: 'free', start: 0, seconds: 1, from: hanging(manners[robot]), to: hanging(manners[robot]) }], grip: null, stages: [], box: null, goal: null,
   }
   it('with firm feet, inside its limits and smoothly', () => {
     const all = play(walk)

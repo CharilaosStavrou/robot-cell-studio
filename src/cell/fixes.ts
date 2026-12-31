@@ -20,19 +20,21 @@ import type { Point, Route } from './route.ts'
 import { armSolids, solid } from '../collision/arm.ts'
 import { STAND_HEIGHT } from './check.ts'
 import { halfExtent, surfaces } from './items.ts'
-import type { Failure, PlanInput } from './planner.ts'
+import type { Failure, PlanInput, PlanResult } from './planner.ts'
 
 export type Fix = { text: string; button: string } & (
   /** `items` is there when something has to move as well. */
   | { kind: 'robot'; robot: RobotId; items?: Item[] }
-  | { kind: 'items'; items: Item[] }
+  | { kind: 'items'; items: Item[]; moves?: Move[] }
   | { kind: 'moves'; moves: Move[] }
   | { kind: 'route'; route: Route }
   | { kind: 'ready' }
   | { kind: 'gripper' }
 )
 
-const works = (input: PlanInput) => planTask(input).ok
+/** What plans a task here. With a humanoid in it, that is another one. */
+let planned: (input: PlanInput) => PlanResult = planTask
+const works = (input: PlanInput) => planned(input).ok
 /** What stands where when a move begins, the mobile robot at its station included. */
 const worldAt = ({ items, moves }: PlanInput, failure: Failure) => failure.world ?? itemsAfter(items, moves, failure.move)
 const cm = (m: number) => `${Math.round(m * 1000)} mm`
@@ -59,7 +61,7 @@ function otherArm(input: PlanInput, failure: Failure): Fix | null {
 }
 
 /** Moves one item in small steps along a direction until the whole task works. */
-function shifted(input: PlanInput, id: string, way: [number, number], steps: number[], quick: (items: Item[]) => boolean): Fix | null {
+export function shifted(input: PlanInput, id: string, way: [number, number], steps: number[], quick: (items: Item[]) => boolean): Fix | null {
   const item = input.items.find((i) => i.id === id)
   const length = Math.hypot(...way)
   if (!item || length < 1e-6) return null
@@ -160,7 +162,7 @@ function wayRound(input: PlanInput, failure: Failure): Fix | null {
         const points: Point[] = nodes.slice(1, after + 1)
         for (const p of way) points.push({ id: nextPointId([...points, ...route.points]), ...p })
         const next: Route = { ...route, points: [...points, ...nodes.slice(to)] }
-        const result = planTask({ ...input, route: next })
+        const result = planned({ ...input, route: next })
         if (result.ok) {
           extra += way.length
           const around = failure.blocker ? itemName(input.items.find((i) => i.id === failure.blocker)!) : failure.bump ? 'the robot stand' : 'the arm'
@@ -243,7 +245,7 @@ function forMobile(input: PlanInput, failure: Failure): (Fix | null)[] {
       out.push(itemName(items.find((i) => i.id === next[f.move].part)!))
       const { part: id } = next[f.move]
       next = next.filter((m) => m.part !== id)
-      const r = planTask({ ...input, moves: next })
+      const r = planned({ ...input, moves: next })
       if (r.ok) return next.length ? [{ kind: 'moves', moves: next, button: 'Leave it out', text: `The task works without ${out.join(' and ')}.` }] : []
       f = r
     }
@@ -256,7 +258,7 @@ function armAndCloser(input: PlanInput, failure: Failure): Fix | null {
   const part = input.items.find((i) => i.id === validMoves(input.moves, input.items)[failure.move].part)!
   for (const robot of robotIds.filter((id) => id !== input.robot && checkPart(part, id).ok).slice(0, 3)) {
     const next = { ...input, robot, gripper: true, closed: false, joints: models[robot].ready.slice() }
-    const result = planTask(next)
+    const result = planned(next)
     if (result.ok || result.cause !== 'reach') continue
     const fix = closer(next, result)
     if (fix?.kind !== 'items') continue
@@ -286,7 +288,8 @@ function aside(input: PlanInput, id: string): Fix | null {
 }
 
 /** Suggestions for a task that cannot be planned. Each one solves all of it. */
-export function findFixes(input: PlanInput, failure: Failure): Fix[] {
+export function findFixes(input: PlanInput, failure: Failure, by: typeof planned = planTask): Fix[] {
+  planned = by
   const { items, moves } = input
   const { cause, blocker } = failure
   if (cause === 'empty') return []

@@ -933,3 +933,24 @@ a:hover { text-decoration-color: currentColor; }
 .keys dt { font-weight: 600; }
 .keys dd { color: var(--ink-2); }
 @media (max-width: 860px) { .keys { grid-template-columns: 1fr; } }
+
+/* A humanoid in the cell */
+.doer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 14px; color: var(--ink-2); }
+.doer + .teach-add { margin-top: 8px; }
+.move-title small { display: block; font-size: 12.5px; color: var(--ink-2); }
+.walk-speed { display: block; margin: 10px 0 0; }
+.walk-speed span, .walk-speed label { white-space: nowrap; }
+.walk-speed + .note-small { margin-bottom: 10px; }
+.tl-rows[data-rows='3'] .tl-names { grid-template-rows: 30px 30px 30px; }
+.tl-rows[data-rows='3'] .tl-both { height: 100px; }
+.tl-rows[data-rows='3'] .tl-both .tl-head { height: 108px; }
+.tl-both .tl-walker { top: 35px; }
+.tl-rows[data-rows='3'] .tl-walker { top: 70px; }
+@media (max-width: 860px) {
+  .tl-rows[data-rows='3'] .tl-names { grid-template-rows: 24px 24px 24px; }
+  .tl-rows[data-rows='3'] .tl-both { height: 80px; }
+  .tl-rows[data-rows='3'] .tl-both .tl-head { height: 88px; }
+  .tl-both .tl-walker { top: 28px; }
+  .tl-rows[data-rows='3'] .tl-walker { top: 56px; }
+  .doer .segmented button { height: 36px; }
+}

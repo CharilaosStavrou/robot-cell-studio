@@ -9,8 +9,8 @@ Branch `phase-5a-humanoids`. This file says what is done and what comes next, so
 | 1. Convert Apollo and G1, check against MuJoCo | done |
 | 2. Slice with a fixed layout, pictures, GIF, preview. **Then stop for the OK** | done, OK on 31 December 2026 |
 | 2b. Neutral wrists, taller walk, balance with both weights, G1 lifts a carton | done |
-| 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | open |
-| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | open |
+| 3. General planner in a worker, "Teach a task", arm and humanoid in one cell | done |
+| 4. Gallery, spec cards, thumbnails, 2D plan, timeline, undo, saving, JSON, link, PDF | in progress |
 | 5. Example "Humanoid carries cartons", README, credits, phone, keyboard. **Then stop and report** | open |
 
 ## Plan
@@ -114,3 +114,17 @@ First page load without a humanoid: 1.5 kB more than `main`, of 2657 kB.
 | Box off its place | 0.00 mm | 0.00 mm | 0.00 mm |
 
 The G1 takes boxes up to 3 kg from tables of 40 to 75 cm and puts them on tables and pallets (10 of 12 jobs tried). Not yet: a table of 90 cm, and a carton of 40 x 30 x 25 cm. The general planner of step 3 has to do them or say why not.
+
+## Step 3, general planner
+
+- **A humanoid is an item of the cell** (`apollo-1` or `g1-1`), one per cell, like the MiR250. Undo, saving, JSON and links work with it as with everything else. A move says who does it with `by: 'humanoid'`. Without that it is the arm, so old cells and stored plans are the same as before.
+- **One job** (`src/humanoid/task.ts`): weight and size first, then every side of the box and of its destination with room to stand and a free way (`way.ts`), then ways to hold and to stand, then the whole plan in steps of 10 ms. The box may be turned by half a turn at the destination.
+- **Several jobs** (`src/humanoid/crew.ts`): in the order of the list. Arm and humanoid work at the same time unless one needs what the other has not finished. They are looked at together moment by moment, 3 cm apart at least, with what they hold and every box where it is then. The later one waits. The arm can go home, and the humanoid can go back to where it began, when they are in each other's way.
+- **MiR250 that drives:** it keeps its plan, and the humanoid works around it. The humanoid can load it only while it has no path. The app says so.
+- **Lookout** (`lookout.ts`): remembers distances, so that a pair is measured again only when both together can have moved that far. Compared with the plain check at 11,544 moments: no difference.
+- **Refusals** with a reason: too heavy, wrong size, too high, too low, too far from the edge, no room to stand, no way, taken, covered, in each other's way. Fixes are planned to the end: other humanoid, let the arm do it, height of the table, spot closer to the edge, move what is in the way, a pallet under a box on the floor, another order.
+- **Own worker** (`humanoid.worker.ts`, 438 kB). The model data and the planner are not part of the first page or of the worker for the arm.
+- **Planning time** in node on one core: 1 box 3 to 4 s, 6 boxes onto one pallet 13 s. The first box of a kind costs most, the next ones start with what worked. Progress bar and "Stop planning".
+- `/?humanoids` is gone.
+
+Known limits: Apollo needs a box near an edge (about 30 cm to the middle of the box on a pallet), and does not take boxes from the floor.

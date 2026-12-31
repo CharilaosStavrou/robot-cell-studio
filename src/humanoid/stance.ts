@@ -75,8 +75,9 @@ export function standAt(
   const [c, s] = [Math.cos(spot.a), Math.sin(spot.a)]
   const near = holding(id)
   let ahead = guess
+  let shift = 0
   let out: Stance | null = null
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < 8; round++) {
     const root: Pose = {
       pos: [spot.x + c * ahead, spot.y + s * ahead, manner.hip - lean.drop],
       quat: quatMul(face, quatFromAxisAngle([0, 1, 0], lean.pelvis)),
@@ -84,6 +85,9 @@ export function standAt(
     const q = model.ready.slice()
     spread(model, model.groups.waist, [0, 0, lean.waist], q)
     spread(model, model.groups.neck, [0, 0, lean.head], q)
+    const chest = chestOf(model, { root, waist: [0, 0, lean.waist] })
+    const palms = 'grip' in hands ? palmsAt(hands.grip, hands.box, hands.open) : null
+    if (palms && arms.some((arm, side) => tooFar(id, arm, chest, palms[side], round && shift < 0.02 ? 0.02 : 0.1))) return { posture: [ahead, lean.drop, lean.pelvis, lean.waist, lean.head, 0], body: { root, q }, arms: near, off: 1 }
     let off = 0
     legs.forEach((leg, side) => {
       const foot = feet[side]
@@ -92,11 +96,12 @@ export function standAt(
       leg.joints.forEach((j, i) => (q[j] = r.q[i]))
       off = Math.max(off, r.off)
     })
-    const chest = chestOf(model, { root, waist: [0, 0, lean.waist] })
-    const palms = 'grip' in hands ? palmsAt(hands.grip, hands.box, hands.open) : null
-    if (palms && arms.some((arm, side) => tooFar(id, arm, chest, palms[side]))) return { posture: [ahead, lean.drop, lean.pelvis, lean.waist, lean.head, 0], body: { root, q }, arms: near, off: 1 }
+    if (off > 0.15) return { posture: [ahead, lean.drop, lean.pelvis, lean.waist, lean.head, 0], body: { root, q }, arms: near, off }
+    // The arms weigh little, so while the pelvis still looks for its place, how they were is close enough.
+    const settled = still || round === 0 || shift < 0.004
     const own = arms.map((arm, side) => {
       if (!palms) return (hands as { angles: Pair<number[]> }).angles[side]
+      if (!settled && out) return out.arms[side]
       const r = solveLimb(model, arm, chest, palms[side], near[side])
       off = Math.max(off, r.off)
       return r.q
@@ -111,19 +116,20 @@ export function standAt(
     // While the box still rests on something, its weight comes and goes. The middle of both is safest.
     const error = load?.on === undefined ? offMiddle(both.at) : (offMiddle(both.at) + offMiddle(mass.at)) / 2
     // Far out of reach stays out of reach, wherever the pelvis goes.
-    if (still || Math.abs(error) < 0.0005 || off > 0.15) break
+    if (still || (settled && Math.abs(error) < 0.0005) || off > 0.15) break
+    shift = Math.abs(error)
     ahead -= error
   }
   return out!
 }
 
-/** Is a palm farther from the shoulder than a straight arm is long? Leaves 10 cm for the pelvis, which still moves. */
+/** Is a palm farther from the shoulder than a straight arm is long? Leaves some room, because the pelvis may still move. */
 const lengths = new Map<Limb, number>()
-function tooFar(id: HumanoidId, arm: Limb, chest: Pose, palm: Pose): boolean {
+function tooFar(id: HumanoidId, arm: Limb, chest: Pose, palm: Pose, room: number): boolean {
   const { links } = humanoids[id]
   let long = lengths.get(arm)
   if (long === undefined) lengths.set(arm, (long = arm.links.slice(1).reduce((sum, l) => sum + norm(links[l].pos), norm(arm.end.pos))))
-  return distance(add(chest.pos, rotate(chest.quat, links[arm.links[0]].pos)), palm.pos) > long + 0.1
+  return distance(add(chest.pos, rotate(chest.quat, links[arm.links[0]].pos)), palm.pos) > long + room
 }
 
 /** A box pose seen from a spot on the floor, and back. */

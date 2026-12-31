@@ -14,6 +14,8 @@ import { bodyPoses, within } from './body.ts'
 import type { BodyPose } from './body.ts'
 import { ease, smoothAt, soleAt, weightKnots } from './gait.ts'
 import type { Feet, Footstep, Stride } from './gait.ts'
+import type { Girth } from './way.ts'
+import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import { armOf, endOf, legOf, solveLimb } from './limb.ts'
 import type { Limb } from './limb.ts'
 
@@ -24,7 +26,10 @@ export interface Manner {
   weight: number
   /** Metres that the pelvis is higher when it only stands. */
   taller: number
+  /** Steps at the usual walking speed. */
   stride: Stride
+  /** Room it takes with hanging arms: to each side while it walks, and all around while it turns. */
+  girth: Girth
   /** Angles of the left leg with a bent knee, where the search for a leg starts. */
   bent: number[]
   /** Angles of the left arm when it hangs, with the palm to the thigh and the fingers down. The right one mirrors them. */
@@ -44,6 +49,7 @@ export const manners: Record<HumanoidId, Manner> = {
   apollo: {
     hip: 1.075, weight: 0.92, taller: 0.008,
     stride: { half: 0.125, length: 0.42, seconds: 0.6, turn: 0.42, lift: 0.075 },
+    girth: { side: 0.47, round: 0.52 },
     bent: [0.08, 0.1, -0.48, 1.03, -0.03, -0.58],
     hang: [0.2, 0, 0.1, -0.34, 0.283, 0.132, -0.134],
     shoulder: 2, elbow: 3, wrist: 5,
@@ -53,12 +59,19 @@ export const manners: Record<HumanoidId, Manner> = {
   g1: {
     hip: 0.755, weight: 0.62, taller: 0.027,
     stride: { half: 0.1185, length: 0.28, seconds: 0.4, turn: 0.36, lift: 0.055 },
+    girth: { side: 0.31, round: 0.36 },
     bent: [-0.35, 0, 0, 0.7, -0.35, 0],
     hang: [0.1, 0.26, 0, 1.25, -0.024, 0.124, -0.256],
     shoulder: 0, elbow: 3, wrist: 5,
     mirror: [1, -1, -1, 1, -1, 1, -1],
     mirrorLeg: [1, -1, -1, 1, 1, -1],
   },
+}
+/** Steps for a walking speed in metres per second: slower ones are shorter and take longer. */
+export function strideFor(id: HumanoidId, speed: number): Stride {
+  const { stride } = manners[id]
+  const k = Math.sqrt(speed / WALK_SPEED.usual)
+  return { ...stride, length: stride.length * k, seconds: stride.seconds / k }
 }
 export const mirrored = ({ mirror }: Manner, q: readonly number[]) => q.map((v, i) => v * mirror[i])
 export const hanging = (m: Manner): Pair<number[]> => [m.hang.slice(), mirrored(m, m.hang)]
@@ -69,6 +82,8 @@ export const hanging = (m: Manner): Pair<number[]> => [m.hang.slice(), mirrored(
  * the body is (1 swings its arms, 0 keeps the chest still).
  */
 export type Posture = [ahead: number, drop: number, pelvis: number, waist: number, head: number, loose: number]
+/** Taller than it walks, with the knees almost straight. */
+export const standing = (robot: HumanoidId): Posture => [0, -manners[robot].taller, 0.01, 0.01, 0, 1]
 export interface Change {
   start: number
   seconds: number
@@ -93,9 +108,10 @@ export type ArmPhase = { start: number; seconds: number } & (
    * From where the box stands to where it is carried, or back. `rest` and `ride` are the angles of
    * the arms at both ends. In between the arms go from one to the other, so that no joint leaves
    * the range between two good poses, and the box goes along. Close to where it stands it goes
-   * straight up or down.
+   * straight up or down. With a `lead` below 1 the arms are stretched out before the body bends
+   * all the way, so that they get past the thighs.
    */
-  | { kind: 'lift' | 'lower'; rest: Pair<number[]>; ride: Pair<number[]> }
+  | { kind: 'lift' | 'lower'; rest: Pair<number[]>; ride: Pair<number[]>; lead?: number }
   /** The box rides along with the chest. */
   | { kind: 'carry'; angles: Pair<number[]> }
 )
@@ -110,6 +126,7 @@ export type Stage = 'walk' | 'reach' | 'grip' | 'lift' | 'carry' | 'lower' | 're
 export interface HumanoidPlan {
   robot: HumanoidId
   seconds: number
+  stride: Stride
   first: Feet
   steps: Footstep[]
   /** Posture before anything happens. */
@@ -118,10 +135,10 @@ export interface HumanoidPlan {
   arms: ArmPhase[]
   grip: Grip | null
   /** For each moment what it is busy with, for the timeline. */
-  stages: { kind: Stage; start: number; seconds: number; move: number }[]
-  /** What it carries, and everything else before and after. */
+  stages: { kind: Stage; start: number; seconds: number }[]
+  /** What it carries, where it stood and where it goes. Null when it only walks. */
   box: Item | null
-  worlds: Item[][]
+  goal: Item | null
 }
 
 const SWING = 0.62
@@ -153,8 +170,8 @@ export const postureAt = (plan: Pick<HumanoidPlan, 'posture' | 'changes'>, time:
 
 const about = (axis: 0 | 1 | 2, angle: number): Quat => quatFromAxisAngle([0, 1, 2].map((k) => (k === axis ? 1 : 0)) as Vec3, angle)
 /** Where the box is while it is put down (or lifted, backwards), for a share `v` of the time, and what the arms stay close to. */
-export function boxBetween(id: HumanoidId, chest: Pose, grip: Grip, ride: Pair<number[]>, rest: Pair<number[]>, v: number): { box: Pose; near: Pair<number[]> } {
-  const share = ease(v / BENDS)
+export function boxBetween(id: HumanoidId, chest: Pose, grip: Grip, ride: Pair<number[]>, rest: Pair<number[]>, v: number, lead = 1): { box: Pose; near: Pair<number[]> } {
+  const share = ease(v / (BENDS * lead))
   const near = ride.map((from, side) => from.map((q, i) => q + (rest[side][i] - q) * share)) as Pair<number[]>
   const { pos, quat } = within(chest, boxInHands(id, grip, near))
   return { box: { pos: [pos[0], pos[1], pos[2] + HOVER * ease(v / 0.5) * (1 - ease((v - 0.5) / 0.5))], quat }, near }
@@ -234,7 +251,7 @@ export function trunkAt(plan: HumanoidPlan, time: number, soles = solesAt(plan, 
   }
 }
 export const solesAt = (plan: HumanoidPlan, time: number) =>
-  ([0, 1] as const).map((foot) => soleAt(plan.first, plan.steps, foot, time, manners[plan.robot].stride.lift))
+  ([0, 1] as const).map((foot) => soleAt(plan.first, plan.steps, foot, time, plan.stride.lift))
 
 /** The pose of the chest, which carries both arms. */
 export function chestOf(model: HumanoidModel, { root, waist }: Pick<Trunk, 'root' | 'waist'>): Pose {
@@ -329,7 +346,7 @@ export function poseAt(plan: HumanoidPlan, time: number): Moment {
     angles = phase.angles
     box = within(chestOf(model, trunk), boxInHands(plan.robot, plan.grip!, angles))
   } else if (phase.kind === 'lift' || phase.kind === 'lower') {
-    const now = boxBetween(plan.robot, chestOf(model, trunk), plan.grip!, phase.ride, phase.rest, phase.kind === 'lower' ? u : 1 - u)
+    const now = boxBetween(plan.robot, chestOf(model, trunk), plan.grip!, phase.ride, phase.rest, phase.kind === 'lower' ? u : 1 - u, phase.lead)
     ;({ box, near } = now)
     palms = palmsAt(plan.grip!, box)
   }

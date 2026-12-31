@@ -56,6 +56,7 @@ export interface Load extends Held {
 /**
  * The first thing that touches or comes too close. `margin` is kept to things in the cell. Only
  * the hands and the box may come closer to the things in `near`, for the last centimetres at a table.
+ * An empty name in `near` stands for the floor.
  */
 export function firstHit(
   id: HumanoidId, body: BodyPose, things: readonly Thing[], load: Load | null, margin = CLEARANCE, near: ReadonlySet<string> = NONE, nearMargin = 0,
@@ -68,7 +69,8 @@ export function firstHit(
   const feet = new Set(model.soles.map((s) => s.link))
   const { hands, forearms } = handLinks(id)
   for (let i = 0; i < model.links.length; i++) {
-    if (!feet.has(i) && solids.links[i].some((s) => s.center[2] - s.radius < margin && s.points.some((p) => p[2] < margin))) return { what: 'floor', link: i }
+    const above = near.has('') && hands.has(i) ? nearMargin : margin
+    if (!feet.has(i) && solids.links[i].some((s) => s.center[2] - s.radius < above && s.points.some((p) => p[2] < above))) return { what: 'floor', link: i }
     for (const t of things) if (linkTouches(solids, i, t.solids, t.box, near.has(t.id) && hands.has(i) ? nearMargin : margin)) return { what: 'thing', id: t.id, link: i }
   }
   if (!load) return null
@@ -97,6 +99,19 @@ export function handLinks(id: HumanoidId) {
     const wrists = new Set(groups.arms.flatMap((arm) => arm.slice(4)))
     const forearms = new Set(links.flatMap((l, i) => (l.joint !== null && wrists.has(l.joint) && !hands.has(i) ? [i] : [])))
     known.set(id, (found = { hands, forearms }))
+  }
+  return found
+}
+
+const legsOf = new Map<HumanoidId, Set<number>>()
+/** Everything below the hips, which moves fastest while it walks. */
+export function legLinks(id: HumanoidId): Set<number> {
+  let found = legsOf.get(id)
+  if (!found) {
+    const { links, groups } = humanoids[id]
+    const joints = new Set(groups.legs.flat())
+    const under = (i: number): boolean => i >= 0 && ((links[i].joint !== null && joints.has(links[i].joint!)) || under(links[i].parent))
+    legsOf.set(id, (found = new Set(links.flatMap((_, i) => (under(i) ? [i] : [])))))
   }
   return found
 }

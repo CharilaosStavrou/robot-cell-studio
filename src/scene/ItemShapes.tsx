@@ -1,10 +1,12 @@
 /** How each kind of item looks. Local frame: X along the width, Y up, the front faces +Z. */
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { Suspense, lazy, useLayoutEffect, useMemo, useRef } from 'react'
 import { Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import type { InstancedMesh, Material } from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { BELT, CNC, TABLE, conveyorLegs } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
+import { loadEngine } from '../cell/walker.ts'
+import type { BodyPose } from '../humanoid/body.ts'
 import { mobile } from '../robots/models.ts'
 import { createRig } from './rig.ts'
 import { useModel } from './useModel.ts'
@@ -320,6 +322,16 @@ function MobileRobot({ size: [w, d, h] }: Shape) {
   )
 }
 
+/** Its model and everything that moves it are loaded only when a cell has a humanoid. */
+const Figure = lazy(() => Promise.all([import('./Humanoid.tsx'), loadEngine()]).then(([m]) => m))
+export function Humanoid({ id, size: [d, w, h], pose }: Pick<Shape, 'size'> & { id: 'apollo' | 'g1'; pose?: () => BodyPose | null | undefined }) {
+  return (
+    <Suspense fallback={<Slab at={[0, h / 2, 0]} size={[d, h - 0.06, w]} mat={m.cabinetDark} r={0.08} />}>
+      <Figure id={id} pose={pose} />
+    </Suspense>
+  )
+}
+
 export const shapes: Record<Kind, (p: Shape) => React.ReactNode> = {
   table: Table,
   conveyor: Conveyor,
@@ -328,4 +340,6 @@ export const shapes: Record<Kind, (p: Shape) => React.ReactNode> = {
   fence: Fence,
   cnc: Machine,
   mir: MobileRobot,
+  apollo: (p) => <Humanoid id="apollo" size={p.size} />,
+  g1: (p) => <Humanoid id="g1" size={p.size} />,
 }

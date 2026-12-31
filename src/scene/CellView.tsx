@@ -5,13 +5,14 @@ import { Group } from 'three'
 import type { Kit } from '../cell/acts.ts'
 import { STAND_HEIGHT } from '../cell/check.ts'
 import type { Cell } from '../cell/file.ts'
+import { isHumanoid } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { lineBase } from '../cell/line.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
 import type { Frame } from '../cell/planner.ts'
 import { toRad } from '../kinematics/math.ts'
 import { gripper, gripperAngles, models } from '../robots/models.ts'
-import { shapes } from './ItemShapes.tsx'
+import { Humanoid, shapes } from './ItemShapes.tsx'
 import { LineParts } from './LineScene.tsx'
 import { Stand } from './Stand.tsx'
 import { createRig } from './rig.ts'
@@ -38,8 +39,13 @@ export function CellView({ cell, frame, time, kit = null }: Props) {
       const item = at.get(id)
       group.visible = item !== undefined
       if (!item) continue
-      if (f?.held?.id === id) {
-        const { pos, quat } = f.held
+      const held = f?.held?.id === id ? f.held : carriedIn(f)?.id === id ? carriedIn(f) : null
+      if (f && 'walker' in f && f.walker?.id === id) {
+        // Its body is placed in the cell, not on the spot where it began.
+        group.position.set(0, 0, 0)
+        group.rotation.set(0, 0, 0)
+      } else if (held) {
+        const { pos, quat } = held
         group.position.set(pos[0], pos[2], -pos[1])
         group.quaternion.set(quat[0], quat[2], -quat[1], quat[3])
       } else {
@@ -51,7 +57,7 @@ export function CellView({ cell, frame, time, kit = null }: Props) {
   return (
     <>
       {items.map((item) => (
-        <Thing key={item.id} item={item} groups={groups.current} />
+        <Thing key={item.id} item={item} groups={groups.current} frame={frame} />
       ))}
       {line && <LineParts line={line} base={items} place={place} kit={kit} source={{ now, time }} />}
       <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
@@ -64,7 +70,9 @@ export function CellView({ cell, frame, time, kit = null }: Props) {
   )
 }
 
-function Thing({ item, groups }: { item: Item; groups: Map<string, Group> }) {
+const carriedIn = (f: Frame | LineFrame | null) => (f && 'carried' in f ? f.carried : null)
+
+function Thing({ item, groups, frame }: { item: Item; groups: Map<string, Group>; frame: Props['frame'] }) {
   const Shape = shapes[item.kind]
   return (
     <group
@@ -75,7 +83,18 @@ function Thing({ item, groups }: { item: Item; groups: Map<string, Group> }) {
       position={[item.x, item.z, -item.y]}
       rotation={[0, toRad(item.turn), 0]}
     >
-      <Shape size={item.size} make={item.make} />
+      {isHumanoid(item.kind) ? (
+        <Humanoid
+          id={item.kind}
+          size={item.size}
+          pose={() => {
+            const f = frame()
+            return f && 'walker' in f ? f.walker?.moment : null
+          }}
+        />
+      ) : (
+        <Shape size={item.size} make={item.make} />
+      )}
     </group>
   )
 }
