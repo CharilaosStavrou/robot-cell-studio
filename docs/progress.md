@@ -1,3 +1,31 @@
+# Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
+
+Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before the OK. This file says what is done and what comes next. The notes of phase 5A follow below.
+
+## Status
+
+| Step | State |
+| --- | --- |
+| 1. Battery of the humanoids, calculation and tests | in work |
+| 2. Vacuum gripper for the arms | open |
+| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | open |
+| 4. "Humanoid or arm?" | after the OK |
+| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | after the OK |
+
+Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
+
+## Plan
+
+**Battery.** One number per robot from the maker: 4 h and 2 h. So the battery goes down evenly with time while the robot is on, whatever it does. `src/cell/power.ts` keeps the batteries: in the robot, at the charger, ready. The run in `production.ts` asks it between two boxes, so a box in the hands is always finished first. Swap time and charging time are assumptions that the user can change.
+
+**Vacuum gripper.** A second hand for the six arms, next to the 2F-85: `hand: 'vacuum'` in the cell. Without that word it is the 2F-85, so old cells, links, files and stored plans stay as they are. The shape is ours. The planner is the same one, with its collision shape, its weight and its tool point, and it chooses between equal ways without looking at the last digit of a sine.
+
+**Production with a humanoid.** `by: 'humanoid'` in the line, as in a taught move. A new file `src/humanoid/line.ts` plans one walk for each place on the pallet: from a waiting spot in front of the boxes, to the box, to its place, and back. So every walk begins and ends at the same spot, and each place is planned once. The walks to the battery station and back begin there too. The run, the belt and the pallet are the ones that the arm has. All of it is planned in a worker of its own.
+
+**Battery station.** A new thing for the cell, drawn by us. One per cell. When there is none, the app looks for a free place with a way to it and offers that.
+
+**First page.** 2658 kB on `main`, and not more after this. What only production or a humanoid needs is loaded when it is opened.
+
 # Phase 5A: two humanoid robots
 
 Branch `phase-5a-humanoids`, merged into `main`. This file says what is done and what comes next, so that work can go on from here at any time.
