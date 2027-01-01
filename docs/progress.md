@@ -10,7 +10,7 @@ Branch `phase-5c-oee-cost`. It begins at the end of `phase-5b-humanoid-or-arm`, 
 | 2. OEE | done |
 | 3. Both in "Production", "What if?" and the comparison, in 3D and on the timeline. **Then stop for the OK** | done, OK on 1 January 2027 |
 | 4. Cost and payback | done |
-| 5. Saving, links, PDF, README, both test runs. **Then stop and report** | in work |
+| 5. Saving, links, PDF, README, both test runs. **Then stop and report** | done, waits for the OK to merge |
 
 Not in this phase: URScript (5D).
 
@@ -102,6 +102,12 @@ One UR10e reaches 1,500 boxes in 84.4 % of 20,000 shifts. In the 200 shifts with
 - **PDF:** with breakdowns the first page has averages of 200 shifts and the OEE, and no longer one shift. With a cost there is a second page: what was typed in, the results, the break-even price, the chart and the rules. When the two robots were not compared yet, the first page says that the cost is missing and what to do.
 - **The comparison remembers** what it has planned in this visit. Opening it again, or making the PDF, plans nothing twice.
 - **Undo:** each number is one step, and "Fill in example numbers" is one step.
+- **Breakdowns can turn the result.** With the numbers of the first check case and no breakdowns, Apollo makes 515 boxes, 3 of them are enough for 1,500, and a box costs 0.1103. With breakdowns it is 489 boxes, 4 robots and 0.1471. By hand it is 0.1200.
+- **First page:** 4,476.5 kB. `main` with phase 5B has 4,477.3 kB, measured with the same script.
+- **Tests, in the final form:** 42 files, 749 passed, 8 skipped, none failed. Once alone (273 s) and once with eight processes that burn the processor on four cores (777 s). What the tests print is the same both times, except for measured milliseconds.
+- **Nothing old changed:** the stored plans are the same files as in `main`. Without breakdowns the runs are the same as with the code of 5B, 13,704 comparisons. Links written by the code of 4B and 5A are read as before.
+- **Seen in the built app:** all fields filled in with the keyboard only, the link opened in a fresh browser on a phone screen, the PDF saved, undo after the comparison is closed. The sign of a repair was seen over every unit: the UR10e, Apollo, the G1, the CNC machine, the conveyor and the MiR250.
+- **Pictures 5 to 8** in `docs/review/5c`: the cost filled in, the chart for 450 boxes, "even if the robot itself were free", and a phone.
 
 # Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
 
