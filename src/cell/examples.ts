@@ -4,7 +4,7 @@ import { models } from '../robots/models.ts'
 import type { Cell } from './file.ts'
 import { kinds, presets } from './items.ts'
 import type { Item } from './items.ts'
-import type { Doer } from './compare.ts'
+import type { Doer } from './sides.ts'
 import type { LinePart } from './line.ts'
 
 export interface Example {

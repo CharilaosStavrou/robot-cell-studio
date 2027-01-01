@@ -1,17 +1,13 @@
 /** The two robots next to each other: what was worked out for each, and the clock they share. */
 import { create } from 'zustand'
-import type { Kit } from '../cell/acts.ts'
-import { armsPart, compareSide, isWalker, partsOf } from '../cell/compare.ts'
-import type { CompareJob, Doer, Job, Side, SideMessage } from '../cell/compare.ts'
+import { armsPart, isWalker, partsOf } from '../cell/sides.ts'
+import type { CompareJob, Side, SideMessage } from '../cell/compare.ts'
+import type { Doer, Job } from '../cell/sides.ts'
+import type { Faults } from '../cell/faults.ts'
 import type { Cell } from '../cell/file.ts'
 import { humanoidOf } from '../cell/items.ts'
 import { checkPart } from '../cell/load.ts'
-import type { Run } from '../cell/production.ts'
-import { resultOf } from '../cell/runLine.ts'
-import type { Result } from '../cell/runLine.ts'
 import { hasWork } from '../cell/shift.ts'
-import { splitOf } from '../cell/split.ts'
-import type { Split } from '../cell/split.ts'
 import { loadEngine } from '../cell/walker.ts'
 import { robotIds } from '../robots/models.ts'
 import type { RobotId } from '../robots/models.ts'
@@ -32,6 +28,8 @@ interface CompareState {
   sides: Partial<Record<string, Work>>
   /** Seconds from one box to the next on the conveyor, when that is another one than in the cell. */
   every: number | null
+  /** What may break down, the same on both sides. It begins with what the cell says. */
+  faults: Faults | undefined
   time: number
   playing: boolean
   /** Who an example wants to see next to its own arm. */
@@ -47,28 +45,6 @@ export const mixedOf = (pair: readonly Doer[]) => pair.some(isWalker)
 /** Next to a humanoid an arm uses other places for the boxes, so that is another result. */
 export const keyFor = (who: Doer, mixed: boolean) => (mixed && !isWalker(who) ? `${who} with room for hands` : who)
 export const isSide = (w: Work | undefined): w is Side => typeof w === 'object' && 'robot' in w
-
-export interface Worked {
-  kit: Kit
-  run: Run
-  result: Result
-  split: Split
-}
-const workedOut = new WeakMap<Kit, Map<number, Worked>>()
-/** The run of a side, with its own boxes or with more of them. No movement changes with that, so it takes no time. */
-export function worked(kit: Kit, every: number | null): Worked {
-  const { line } = kit.layout
-  const interval = every ?? line.belt.interval
-  let list = workedOut.get(kit)
-  if (!list) workedOut.set(kit, (list = new Map()))
-  let found = list.get(interval)
-  if (!found) {
-    const own = interval === line.belt.interval ? kit : { ...kit, layout: { ...kit.layout, line: { ...line, belt: { ...line.belt, interval } } } }
-    const { run, result } = resultOf(own)
-    list.set(interval, (found = { kit: own, run, result, split: splitOf(own, run) }))
-  }
-  return found
-}
 
 let workers = new Map<string, Worker>()
 const asked = new Set<string>()
@@ -106,7 +82,7 @@ function work(who: Doer) {
     const line = useLine.getState()
     const known = own ? { plan: (!outdated && !plan?.walker && plan) || undefined, kit: (!line.outdated && line.kit) || undefined } : undefined
     const task: CompareJob = { cell, robot: who, job, mixed, known }
-    if (typeof Worker === 'undefined') return put(compareSide(task))
+    if (typeof Worker === 'undefined') return void import('../cell/compare.ts').then(({ compareSide }) => put(compareSide(task)))
     const worker = isWalker(who)
       ? new Worker(new URL('../humanoid/compare.worker.ts', import.meta.url), { type: 'module' })
       : new Worker(new URL('../cell/compare.worker.ts', import.meta.url), { type: 'module' })
@@ -137,6 +113,7 @@ export const useCompare = create<CompareState>((set, get) => ({
   pair: ['ur10e', 'crx5ia'],
   sides: {},
   every: null,
+  faults: undefined,
   time: 0,
   playing: false,
   wish: null,
@@ -164,7 +141,7 @@ export const useCompare = create<CompareState>((set, get) => ({
     untouched = arms === cell
     first = wish || isWalker(other) ? null : other
     next = fits.slice(1)
-    set({ cell: job === 'task' ? arms : cell, job, pair: [own, other], sides: {}, every: null, time: 0, playing: true, speed: 1 })
+    set({ cell: job === 'task' ? arms : cell, job, pair: [own, other], sides: {}, every: null, faults: job === 'line' ? cell.line?.faults : undefined, time: 0, playing: true, speed: 1 })
     work(own)
     work(other)
   },

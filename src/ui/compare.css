@@ -93,3 +93,18 @@
   .split-key { grid-template-columns: 1fr 1fr; gap: 3px 14px; }
   .split-key li { font-size: 13px; }
 }
+
+/* OEE of both sides */
+[data-use='down'] { background: var(--bad-fill); }
+.oee-sides > p, .oee-set { grid-column: 1 / -1; }
+.oee-sides > p { max-width: 110ch; }
+.oee-set { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 28px; }
+.compare-screen table.loss { table-layout: auto; }
+.compare-screen table.loss tbody tr > * { border: 0; padding: 3px 0; }
+.compare-screen table.loss tbody tr > :first-child { width: 1%; padding-right: 10px; font-weight: 450; font-size: 13.5px; }
+.compare-screen table.loss tbody tr > :last-child { width: 1%; padding-left: 10px; }
+.compare-screen table.loss tbody tr:is([data-row='planned'], [data-row='good']) > * { font-weight: 600; }
+.oee-set .fault { flex: 0 1 400px; margin: 4px 0 0; }
+.oee-set .shift-pick { flex: 0 1 420px; margin: 4px 0 0; }
+.oee-sides .split-side p { font-size: 14px; }
+.rise .rise-down { stroke: var(--bad-fill); stroke-width: 4; }

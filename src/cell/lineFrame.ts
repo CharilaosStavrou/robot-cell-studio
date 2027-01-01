@@ -80,6 +80,8 @@ export interface LineFrame extends Frame {
   battery: number | null
   /** What is being repaired: the unit, the item that it is in the cell (the arm is no item), and the seconds that are left. */
   repairs: { who: Broken; id: string; left: number }[]
+  /** Seconds that the machine and the conveyors have run until now. They stand while they are repaired. */
+  ran: Record<'machine' | 'from' | 'to', number>
 }
 
 /** The last entry that has begun by a moment. */
@@ -273,6 +275,7 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
       if (!down) return []
       return [{ who, id: who === 'arm' ? (kit.walker?.id ?? ROBOT) : who === 'mobile' ? mobile!.id : who === 'machine' ? line.machine! : line[who], left: down[1] - t }]
     }),
+    ran: { machine: worked(downs.machine, 0, t), from: worked(downs.from, 0, t), to: worked(downs.to, 0, t) },
   }
 }
 /** How far the door is open, and how far the cut is. During a repair both stay as they are. */

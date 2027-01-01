@@ -1,6 +1,7 @@
 /** Comparing two arms: the same numbers as in the app, and margins that can be checked by hand. */
 import { describe, expect, it } from 'vitest'
-import { compareSide, partsOf, reachMargin, withArm } from '../src/cell/compare.ts'
+import { compareSide, reachMargin } from '../src/cell/compare.ts'
+import { partsOf, withArm } from '../src/cell/sides.ts'
 import { examples } from '../src/cell/examples.ts'
 import { toolPose } from '../src/kinematics/fk.ts'
 import { solvePostures } from '../src/kinematics/ik.ts'

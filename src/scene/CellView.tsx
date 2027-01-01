@@ -5,12 +5,13 @@ import type { Group } from 'three'
 import type { Kit } from '../cell/acts.ts'
 import { STAND_HEIGHT } from '../cell/check.ts'
 import type { Cell } from '../cell/file.ts'
-import { isHumanoid } from '../cell/items.ts'
+import { isHumanoid, itemName } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { lineBase } from '../cell/line.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
 import type { Frame } from '../cell/planner.ts'
 import { toRad } from '../kinematics/math.ts'
+import { catalog } from '../robots/catalog.ts'
 import { models } from '../robots/models.ts'
 import { Humanoid, shapes } from './ItemShapes.tsx'
 import { LineParts } from './LineScene.tsx'
@@ -23,18 +24,21 @@ interface Props {
   cell: Pick<Cell, 'robot' | 'items' | 'line'>
   /** The moment to show, or null for the cell as it was built. */
   frame: () => Frame | LineFrame | null
-  time: () => number
   kit?: Kit | null
   /** False when only a humanoid does the job: then there is no arm and no stand. */
   arm?: boolean
 }
 
-export function CellView({ cell, frame, time, kit = null, arm = true }: Props) {
+export function CellView({ cell, frame, kit = null, arm = true }: Props) {
   const { robot, line } = cell
   const place = useMemo(() => ({ x: robot.x, y: robot.y, turn: robot.turn }), [robot])
   const items = useMemo(() => (line ? lineBase(line, cell.items, place) : cell.items), [line, cell.items, place])
   const groups = useRef(new Map<string, Group>())
-  const now = () => frame() as LineFrame | null
+  // A taught task can play in a cell that also has a production line. Then the line stands.
+  const now = () => {
+    const f = frame()
+    return f && 'line' in f ? f : null
+  }
   useFrame(() => {
     const f = frame()
     const at = new Map((f?.items ?? items).map((i) => [i.id, i]))
@@ -62,7 +66,7 @@ export function CellView({ cell, frame, time, kit = null, arm = true }: Props) {
       {items.map((item) => (
         <Thing key={item.id} item={item} groups={groups.current} frame={frame} />
       ))}
-      {line && <LineParts line={line} base={items} place={place} kit={kit} source={{ now, time }} />}
+      {line && <LineParts line={line} base={items} place={place} kit={kit} source={{ now }} robot={arm ? (catalog[robot.model].short ?? catalog[robot.model].name) : itemName(items.find((i) => isHumanoid(i.kind))!)} />}
       {arm && (
         <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
           <Stand bad={false} />

@@ -1,0 +1,37 @@
+/* OEE and breakdowns, in production and in the comparison */
+.factors strong { font-size: 23px; font-weight: 640; letter-spacing: -0.02em; line-height: 1.25; font-variant-numeric: tabular-nums; display: block; }
+.factors span { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.loss { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.loss th { text-align: left; font-weight: 450; color: var(--ink-2); padding: 3px 8px 3px 0; white-space: nowrap; width: 1%; }
+.loss .loss-bar { position: relative; padding: 0; height: 20px; }
+.loss .loss-bar i { position: absolute; top: 4px; bottom: 4px; border-radius: 2px; min-width: 2px; }
+.loss .loss-time { text-align: right; padding: 3px 0 3px 8px; white-space: nowrap; width: 1%; font-variant-numeric: tabular-nums; }
+.loss [data-row='planned'] > *, .loss [data-row='good'] > * { color: var(--ink); font-weight: 600; }
+[data-loss='planned'] { background: var(--track); }
+[data-loss='good'] { background: var(--accent); }
+[data-loss='down'] { background: var(--bad-fill); }
+[data-loss='change'] { background: var(--mute); }
+[data-loss='battery'] { background: repeating-linear-gradient(90deg, var(--ink-2) 0 3px, var(--track) 3px 5px); }
+[data-loss='wait'] { background: var(--wait); }
+[data-loss='rest'] { background: var(--edge); }
+[data-loss='scrap'] { background: var(--amber); }
+
+.faults { margin: 0 0 14px; }
+.faults[open] { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.faults > summary { cursor: pointer; font-size: 14px; font-weight: 620; }
+.faults > summary span { font-weight: 450; color: var(--ink-2); }
+.fault { border: 0; margin: 10px 0 0; padding: 0; }
+.fault .switch { font-size: 14px; }
+.fault .field-row { margin-top: 5px; }
+.shift-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 14px; padding: 9px 11px; border-radius: 11px; background: var(--soft); font-size: 13.5px; }
+.shift-pick strong { font-weight: 620; font-variant-numeric: tabular-nums; }
+.shift-pick .button { height: 30px; padding: 0 10px; font-size: 13px; }
+.shift-pick p, .shift-pick ul { flex: 1 0 100%; color: var(--ink-2); font-size: 13px; }
+.shift-pick ul { list-style: none; display: grid; gap: 2px; }
+.shift-pick li { display: grid; grid-template-columns: 42px 1fr auto; gap: 8px; align-items: baseline; }
+.shift-pick .link { font-size: 13px; text-align: left; font-variant-numeric: tabular-nums; }
+@media (max-width: 860px) {
+  .faults > summary { min-height: 40px; align-content: center; }
+  .shift-pick .button { height: 40px; }
+  .shift-pick .link { min-height: 32px; }
+}

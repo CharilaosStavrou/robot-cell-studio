@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Kit, LineInput, Marks } from '../src/cell/acts.ts'
-import { sideInput } from '../src/cell/compare.ts'
+import { sideInput } from '../src/cell/sides.ts'
 import { examples } from '../src/cell/examples.ts'
 import { Wear, late, numbers, runsOn, shared, worked } from '../src/cell/faults.ts'
 import type { Fault, Faults, Pause, Unit } from '../src/cell/faults.ts'
@@ -294,6 +294,18 @@ describe('the picture of a shift with breakdowns', () => {
     same(y.carried!.quat, x.carried!.quat)
     same(y.walker!.moment.q, x.walker!.moment.q)
     expect(x.repairs).toMatchObject([{ who: 'arm', id: 'apollo-1' }])
+  })
+  it('lets the belt and the tool stand during their own repair, and run during any other', () => {
+    const { faults } = force({ belt: [[30, 25]], robot: [[12, 20]] })
+    const kit = broken(stored.sides![0].side.kit!, faults)
+    const run = simulate(timingOf(kit), 300)
+    const ran = (t: number) => lineFrame(kit, run, kit.layout.line, t).ran
+    const [[a, b]] = run.downs.from
+    expect(ran(a - 1).from).toBe(a - 1)
+    expect([ran(a + 1).from, ran(b - 1).from, ran(b).from]).toEqual([a, a, a])
+    expect(ran(b + 5).from).toBeCloseTo(a + 5, 9)
+    const [[c, d]] = run.downs.arm
+    expect(ran((c + d) / 2).machine).toBe((c + d) / 2)
   })
   it('keeps the door and the cut of a machine where they were', () => {
     const tending = JSON.parse(readFileSync(new URL('../src/cell/plans/tending.json', import.meta.url), 'utf8')) as Stored

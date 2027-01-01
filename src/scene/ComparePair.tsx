@@ -1,10 +1,10 @@
 /** Two views of the same cell, each with its own arm. They share the clock and the camera. */
 import { CameraControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Suspense, useEffect, useLayoutEffect, useRef } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { NeutralToneMapping, Vector3 } from 'three'
 import type { DirectionalLight } from 'three'
-import { isWalker, sideCell } from '../cell/compare.ts'
+import { isWalker, sideCell } from '../cell/sides.ts'
 import type { Side } from '../cell/compare.ts'
 import { humanoidOf, isHumanoid } from '../cell/items.ts'
 import type { Cell } from '../cell/file.ts'
@@ -15,7 +15,8 @@ import { frameAt } from '../cell/planner.ts'
 import type { Frame } from '../cell/planner.ts'
 import { catalog } from '../robots/catalog.ts'
 import { humanoidCatalog } from '../robots/humanoidCatalog.ts'
-import { isSide, keyFor, mixedOf, useCompare, worked } from '../state/compare.ts'
+import { isSide, keyFor, mixedOf, useCompare } from '../state/compare.ts'
+import { worked } from '../state/worked.ts'
 import { useStudio } from '../state/store.ts'
 import { CellView } from './CellView.tsx'
 import { Floor } from './Floor.tsx'
@@ -115,16 +116,19 @@ function waiting(cell: Cell, who: Side['robot'], mixed: boolean): Cell {
 
 /** Counts along: finished parts of a line, or when the arm is through with its task. */
 function Done({ side }: { side: Side }) {
-  const every = useCompare((s) => s.every)
-  const run = side.kit && worked(side.kit, every).run
+  const [every, faults] = [useCompare((s) => s.every), useCompare((s) => s.faults)]
+  const run = side.kit && worked(side.kit, every, faults).run
   const text = useCompare(({ time }) => (run ? `${run.done.filter((t) => t <= time).length} finished` : side.plan && time >= side.plan.seconds ? `Done after ${side.plan.seconds.toFixed(1)} s` : ''))
   return text ? <p className="compare-done">{text}</p> : null
 }
 
 function Half({ cell, whole, arm, side, bind, onLook, name }: { cell: Cell; whole: Cell; arm: boolean; side: Side | undefined; bind: (c: CameraControls | null) => void; onLook: () => void; name: string }) {
   const room = studios[useStudio((s) => s.theme)]
-  const every = useCompare((s) => s.every)
-  const own = side?.kit ? worked(side.kit, every) : null
+  const [every, faults] = [useCompare((s) => s.every), useCompare((s) => s.faults)]
+  const own = side?.kit ? worked(side.kit, every, faults) : null
+  // With the numbers of the comparison, which can be others than those of the cell.
+  const line = own?.kit.layout.line
+  const seen = useMemo(() => (line ? { ...cell, line } : { ...cell, line: undefined }), [cell, line])
   const shown = useRef<{ time: number; of?: unknown; frame: Frame | LineFrame | null }>({ time: -1, frame: null })
   const frame = () => {
     const { time } = useCompare.getState()
@@ -148,21 +152,22 @@ function Half({ cell, whole, arm, side, bind, onLook, name }: { cell: Cell; whol
     >
       <color attach="background" args={[room.backdrop]} />
       <fog attach="fog" args={[room.backdrop, 12, 26]} />
-      <Watch />
+      <Watch of={own ?? side} />
       <Camera cell={whole} bind={bind} onLook={onLook} />
       <Sun cell={whole} bright={room.sun} fill={room.fill} />
       <Suspense fallback={null}>
         <StudioLight intensity={room.room} />
       </Suspense>
       <Floor reflection={0} color={room.floor} polished={room.polished} />
-      <CellView arm={arm} cell={side ? cell : { ...cell, line: undefined }} kit={own?.kit} frame={frame} time={() => useCompare.getState().time} />
+      <CellView arm={arm} cell={side && !side.kit ? cell : seen} kit={own?.kit} frame={frame} />
     </Canvas>
   )
 }
 
 /** Draws again whenever the shared time or a result changes. */
-function Watch() {
+function Watch({ of }: { of: unknown }) {
   const invalidate = useThree((s) => s.invalidate)
+  useEffect(() => invalidate(), [invalidate, of])
   useEffect(() => useCompare.subscribe(() => invalidate()), [invalidate])
   return null
 }

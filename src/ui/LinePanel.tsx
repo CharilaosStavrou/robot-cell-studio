@@ -8,12 +8,17 @@ import { neckText, percents, secs, stateWords, whatWords } from '../cell/lineWor
 import { WEIGHT_RANGE } from '../cell/items.ts'
 import { valueOf, withWhat } from '../cell/runLine.ts'
 import type { Result, WhatKey } from '../cell/runLine.ts'
+import { FAULT_RANGE, SHIFTS, breaks, usualFault } from '../cell/faults.ts'
+import type { Many } from '../cell/many.ts'
+import { oeeOf } from '../cell/oee.ts'
+import type { Times } from '../cell/losses.ts'
 import { POWER_RANGE } from '../cell/power.ts'
 import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import { humanoidOf } from '../cell/items.ts'
 import { BatteryCurve, NoStation, PowerSetup, WaitsFor, WalkerMethod, Who, span } from './WalkerLine.tsx'
 import './line.css'
 import type { BatteryUse, Shares, State } from '../cell/production.ts'
+import { workOf } from '../cell/split.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { checkPart } from '../cell/load.ts'
 import { catalog } from '../robots/catalog.ts'
@@ -24,8 +29,11 @@ import { useCell } from '../state/cell.ts'
 import { lineNow, useLine } from '../state/line.ts'
 import { usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
+import { useMany } from '../state/shifts.ts'
+import { Breakdowns, ShiftPick } from './Breakdowns.tsx'
 import { Docking } from './Docking.tsx'
 import { NumberField } from './NumberField.tsx'
+import { OeePart, pct1 } from './Oee.tsx'
 
 const useArmName = () => useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
 /** What does the line is called: the arm, or the humanoid. */
@@ -33,17 +41,19 @@ const useWorker = () => {
   const arm = useArmName()
   return useCell((s) => (s.line?.by ? (humanoidOf(s.items) ? itemName(humanoidOf(s.items)!) : 'The humanoid') : arm))
 }
-export const NOTE = 'All times are estimates. Breakdowns and people are not simulated.'
+const NOTE = 'All times are estimates. People are not simulated, and breakdowns only when you set them.'
 
 /** Production: what the line is made of, what comes out of it, and what would change that. */
 export function LinePanel() {
   const { line, items } = useCell()
+  const worker = useWorker()
   if (!line) return <NoLine />
   const cleared = clearedBoxes(line, items)
   return (
     <>
       <p className="line-note">{NOTE}</p>
       <Who line={line} />
+      <Breakdowns line={line} robot={worker} />
       <LineTrouble />
       <Results />
       <Setup line={line} />
@@ -202,7 +212,8 @@ function WalkerTrouble({ failure }: { failure: Failure }) {
 }
 
 function Results() {
-  const { result, outdated, working, progress, failure, what, run, stopped, cancel, retry } = useLine()
+  const { kit, result, outdated, working, progress, failure, what, run, stopped, cancel, retry } = useLine()
+  const many = useMany(kit)
   const arm = useWorker()
   const by = useCell((s) => s.line?.by)
   if (stopped) {
@@ -234,9 +245,15 @@ function Results() {
     )
   }
   const { outcome, line } = result
-  const [neck, gain] = neckText(result, arm)
+  const broken = breaks(line.faults)
+  // With breakdowns one shift says little, so the average of many stands here.
+  const mean = broken && many ? { ...result, outcome: { ...outcome, cycle: many.boxes ? (line.hours * 3600) / many.boxes : null, arm: { ...outcome.arm, working: workOf(many.split) } } } : result
+  const [neck, gain] = neckText(mean, arm)
   const { duty } = result
   const box = line.by ? 'Boxes' : 'Parts'
+  const inShift = broken ? ` in shift ${line.faults!.shift}` : ''
+  const put = broken ? many && many.boxes : outcome.parts
+  const times = broken ? many && many.times : result.times
   return (
     <>
     {stop && (
@@ -249,30 +266,38 @@ function Results() {
       <dl className="tiles">
         <div>
           <dt>{box} per hour</dt>
-          <dd>{perHour(outcome.perHour)}</dd>
+          <dd>{put === null ? '…' : perHour(put / line.hours)}</dd>
         </div>
         <div>
           <dt>In {hours(line.hours)}</dt>
-          <dd>{outcome.parts}</dd>
+          <dd>{put === null ? '…' : Math.round(put)}</dd>
         </div>
         <div>
           <dt>{line.by ? 'One box takes' : 'Cycle time'}</dt>
-          <dd>{line.by ? `${result.arm.toFixed(1)} s` : outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : '–'}</dd>
+          <dd>{line.by ? `${result.arm.toFixed(1)} s` : mean.outcome.cycle ? `${mean.outcome.cycle.toFixed(1)} s` : '–'}</dd>
         </div>
       </dl>
+      {broken && (
+        <p className="note-small">
+          {many
+            ? `The average of ${SHIFTS} shifts. 8 of 10 shifts bring ${many.low === many.high ? many.low : `${many.low} to ${many.high}`} ${box.toLowerCase()}, and ${Math.round(many.calm * 100)}% of them have no breakdown at all.`
+            : `Running ${SHIFTS} shifts with breakdowns…`}
+        </p>
+      )}
+      {broken && run && <ShiftPick line={line} run={run} many={many} robot={arm} what={box.toLowerCase()} />}
       {duty && (
         <p className="note-small">
-          {result.arm.toFixed(1)} s is the average walk with a box, there and back. Over the whole shift, with waiting and the battery, a box is put down every {outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : '–'}.
+          {result.arm.toFixed(1)} s is the average walk with a box, there and back. Over the whole shift, with waiting and the battery, a box is put down every {mean.outcome.cycle ? `${mean.outcome.cycle.toFixed(1)} s` : '–'}.
         </p>
       )}
       {duty && <NoStation result={result} />}
       {outcome.first === null && <p className="note-small">No part is finished in this time. Run it for longer.</p>}
       {/* Of a humanoid it matters only that it stands there. What it waits for is said below. */}
-      <Bar name={arm} shares={duty ? { ...outcome.arm, waiting: outcome.arm.waiting + outcome.arm.blocked, blocked: 0 } : outcome.arm} seconds={duty ? line.hours * 3600 : undefined} />
-      {outcome.machine && <Bar name="CNC machine" shares={outcome.machine} />}
-      {outcome.mobile && <Bar name="MiR250" shares={outcome.mobile} />}
+      <Bar name={`${arm}${inShift}`} shares={duty ? { ...outcome.arm, waiting: outcome.arm.waiting + outcome.arm.blocked, blocked: 0 } : outcome.arm} seconds={duty ? line.hours * 3600 : undefined} />
+      {outcome.machine && <Bar name={`CNC machine${inShift}`} shares={outcome.machine} />}
+      {outcome.mobile && <Bar name={`MiR250${inShift}`} shares={outcome.mobile} />}
       <p className="line-key" aria-hidden>
-        {(['working', 'waiting', ...(duty ? [] : ['blocked']), ...(outcome.mobile ? ['away'] : []), ...(duty ? ['battery'] : [])] as State[]).map((s) => (
+        {(['working', 'waiting', ...(duty ? [] : ['blocked']), ...(outcome.mobile ? ['away'] : []), ...(duty ? ['battery'] : []), ...(broken ? ['down'] : [])] as State[]).map((s) => (
           <span key={s} data-state={s}>
             {stateWords[s]}
           </span>
@@ -284,9 +309,11 @@ function Results() {
         <p>{neck}</p>
         <p className="note-small">{gain}</p>
       </div>
+      {times && <OeePart times={times} name={arm} shifts={broken ? SHIFTS : null} what={box.toLowerCase()} />}
       {result.held > 1 && (
         <p className="note-small">
-          {line.by ? `Boxes come faster than ${arm} takes them. ` : 'Parts come faster than the line takes them. '}
+          {broken && `Shift ${line.faults!.shift}: `}
+          {line.by ? `${broken ? 'boxes' : 'Boxes'} come faster than ${arm} takes them. ` : `${broken ? 'parts' : 'Parts'} come faster than the line takes them. `}
           {result.queue > 1 ? `The queue grows to ${result.queue} ${box.toLowerCase()}, then the conveyor is full and new ${box.toLowerCase()} have` : 'There is one place for a box, so new ones have'} to wait outside, {Math.round((result.held / (line.hours * 3600)) * 100)}% of the time.
         </p>
       )}
@@ -350,26 +377,29 @@ function BatteryBar({ use, line }: { use: BatteryUse; line: Line }) {
 }
 
 function WhatIf({ result }: { result: Result }) {
-  const { what, after, afterFailure, setWhat, working, progress, cancel } = useLine()
+  const { kit, what, after, afterLean, afterFailure, setWhat, working, progress, cancel } = useLine()
+  const [many, manyAfter] = [useMany(kit), useMany(after ? afterLean : null)]
   const arm = useWorker()
   const { line } = result
   const items = useCell((s) => s.items)
   const now = { line, items }
   const swaps = powerOf(line).way === 'swap'
-  const keys: WhatKey[] = line.by ? ['walk', ...(swaps ? (['swap', 'count'] as const) : []), 'way', 'interval'] : [...(line.machine ? (['machining'] as const) : []), ...(result.neck.others.concat(result.neck).some((o) => o.who === 'belt') ? (['interval'] as const) : []), 'pace']
+  const own: WhatKey[] = line.by ? ['walk', ...(swaps ? (['swap', 'count'] as const) : []), 'way', 'interval'] : [...(line.machine ? (['machining'] as const) : []), ...(result.neck.others.concat(result.neck).some((o) => o.who === 'belt') ? (['interval'] as const) : []), 'pace']
+  const keys: WhatKey[] = [...own, 'between', ...(line.faults?.robot ? (['repair'] as const) : [])]
   const start = (key: WhatKey) => {
     const was = valueOf(now, key)
     const [low, high] = rangeOf(key)
     const value =
       key === 'pace' ? Math.min(high, Math.round(was * 1.2 * 20) / 20)
       : key === 'way' ? 1 - was
+      : key === 'between' ? (was ? Math.min(high, was * 2) : usualFault.between)
       : key === 'count' ? (was > low ? was - 1 : was + 1)
       : key === 'walk' ? (was > 0.5 ? Math.round((was - 0.2) * 20) / 20 : high)
       : Math.max(low, Math.round(was * 0.8))
     setWhat({ key, value })
   }
   const show = (key: WhatKey, v: number) =>
-    key === 'pace' ? `${Math.round(v * 100)}%` : key === 'way' ? (v ? 'Charge' : 'Swap') : key === 'count' ? String(v) : key === 'walk' ? `${Number(v.toFixed(2))} m/s` : `${Number(v.toFixed(1))} s`
+    key === 'between' && !v ? 'never' : key === 'between' ? `${Number(v.toFixed(1))} h` : key === 'repair' ? `${Number(v.toFixed(1))} min` : key === 'pace' ? `${Math.round(v * 100)}%` : key === 'way' ? (v ? 'Charge' : 'Swap') : key === 'count' ? String(v) : key === 'walk' ? `${Number(v.toFixed(2))} m/s` : `${Number(v.toFixed(1))} s`
   return (
     <section className="whatif" aria-label="What if">
       <h3>What if?</h3>
@@ -391,7 +421,7 @@ function WhatIf({ result }: { result: Result }) {
           {afterFailure ? (
             <p className="note-small line-bad">That does not work: {afterFailure.why}</p>
           ) : (
-            <Compare before={result} after={after} title={whatWords[what.key].label} show={(r) => show(what.key, r.what?.value ?? valueOf(now, what.key))} arm={arm} busy={working} done={progress?.after ? progress.done / progress.of : 0} />
+            <Compare before={result} after={after} many={[many, manyAfter]} title={whatWords[what.key].label} show={(r) => show(what.key, r.what?.value ?? valueOf(now, what.key))} arm={arm} busy={working} done={progress?.after ? progress.done / progress.of : 0} />
           )}
           <div className="teach-add">
             <button
@@ -417,34 +447,44 @@ function WhatIf({ result }: { result: Result }) {
   )
 }
 
-const short: Partial<Record<WhatKey, string>> = { machining: 'Machine time', interval: 'Interval', pace: 'Arm speed', walk: 'Walking speed', swap: 'Swap time', count: 'Batteries' }
-const rangeOf = (key: WhatKey): readonly [number, number] => (key === 'walk' ? WALK_SPEED.range : key === 'swap' || key === 'count' ? POWER_RANGE[key] : key === 'way' ? [0, 1] : RANGE[key])
+const short: Partial<Record<WhatKey, string>> = { machining: 'Machine time', interval: 'Interval', pace: 'Arm speed', walk: 'Walking speed', swap: 'Swap time', count: 'Batteries', between: 'Breakdowns', repair: 'Repair time' }
+const rangeOf = (key: WhatKey): readonly [number, number] => (key === 'walk' ? WALK_SPEED.range : key === 'swap' || key === 'count' ? POWER_RANGE[key] : key === 'way' ? [0, 1] : key === 'between' || key === 'repair' ? FAULT_RANGE[key] : RANGE[key])
 const culprits = { machine: 'Machine', belt: 'Conveyor', arm: 'Arm', mobile: 'MiR250', change: 'Pallet change', battery: 'Battery' }
-function Compare({ before, after, title, show, arm, busy, done }: {
+function Compare({ before, after, many, title, show, arm, busy, done }: {
   before: Result
   after: Result | null
+  /** The averages of both, where something can break down. */
+  many: [Many | null, Many | null]
   title: string
   show: (result: Result) => string
   arm: string
   busy: boolean
   done: number
 }) {
-  const [a, b] = [before.outcome, after?.outcome]
+  const [a, b] = [before, after].map((r, i) => r && seen(r, many[i])) as [Seen | null, Seen | null]
   const sign = (v: number, digits: number) => (Math.abs(v) < 0.5 / 10 ** digits ? 'the same' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}`)
   const work = (s: Shares | null | undefined) => (s ? `${Math.round(s.working * 100)}%` : '–')
+  const average = many[0] !== null || (after !== null && breaks(after.line.faults)) || breaks(before.line.faults)
+  const cell = (s: Seen | null, text: (s: Seen) => string) => (s ? text(s) : '…')
   const what = before.duty ? 'Boxes' : 'Parts'
   const name = (r: Result) => (r.duty?.stopped != null ? 'Battery' : r.duty && r.neck.who === 'arm' ? arm : culprits[r.neck.who])
   const rows: [string, string, string, string?][] = [
-    [`${what} per hour`, perHour(a.perHour), b ? perHour(b.perHour) : '', b && sign(b.perHour - a.perHour, 1)],
-    [`${what} in ${hours(before.line.hours)}`, String(a.parts), b ? String(b.parts) : '', b && sign(b.parts - a.parts, 0)],
-    [before.duty ? 'A box every' : 'Cycle time', a.cycle ? `${a.cycle.toFixed(1)} s` : '–', b ? (b.cycle ? `${b.cycle.toFixed(1)} s` : '–') : ''],
-    [`${arm} working`, work(a.arm), work(b?.arm)],
-    ...(a.machine ? [['Machine working', work(a.machine), work(b?.machine)] as [string, string, string]] : []),
-    ...(a.mobile ? [['MiR250 working', work(a.mobile), work(b?.mobile)] as [string, string, string]] : []),
-    ...(before.duty ? [['Lost to the battery', span(before.duty.lost), after?.duty ? span(after.duty.lost) : ''], ['Stops at the station', String(before.duty.stops), after?.duty ? String(after.duty.stops) : '']] as [string, string, string][] : []),
+    [`${what} per hour`, cell(a, (s) => perHour(s.parts / s.hours)), cell(b, (s) => perHour(s.parts / s.hours)), a && b ? sign(b.parts / b.hours - a.parts / a.hours, 1) : undefined],
+    [`${what} in ${hours(before.line.hours)}`, cell(a, (s) => String(Math.round(s.parts))), cell(b, (s) => String(Math.round(s.parts))), a && b ? sign(b.parts - a.parts, 0) : undefined],
+    [before.duty ? 'A box every' : 'Cycle time', cell(a, (s) => s.cycle), cell(b, (s) => s.cycle)],
+    [`OEE of ${arm}`, cell(a, (s) => pct1(oeeOf(s.times).oee)), cell(b, (s) => pct1(oeeOf(s.times).oee))],
+    ...(average ? [['Lost to breakdowns', cell(a, (s) => span(s.times.lost.down)), cell(b, (s) => span(s.times.lost.down))] as [string, string, string]] : [
+      [`${arm} working`, work(before.outcome.arm), work(after?.outcome.arm)],
+      ...(before.outcome.machine ? [['Machine working', work(before.outcome.machine), work(after?.outcome.machine)]] : []),
+      ...(before.outcome.mobile ? [['MiR250 working', work(before.outcome.mobile), work(after?.outcome.mobile)]] : []),
+    ] as [string, string, string][]),
+    ...(before.duty ? [['Lost to the battery', cell(a, (s) => span(s.times.lost.battery)), cell(b, (s) => span(s.times.lost.battery))]] as [string, string, string][] : []),
+    ...(before.duty && !average ? [['Stops at the station', String(before.duty.stops), after?.duty ? String(after.duty.stops) : '']] as [string, string, string][] : []),
     ['Bottleneck', name(before), after ? name(after) : ''],
   ]
   return (
+    <>
+    {average && <p className="note-small">Averages of {SHIFTS} shifts.</p>}
     <table className="compare" aria-busy={busy && !after}>
       <thead>
         <tr>
@@ -473,7 +513,20 @@ function Compare({ before, after, title, show, arm, busy, done }: {
         ))}
       </tbody>
     </table>
+    </>
   )
+}
+/** What a line comes to: of one shift, or the average of many when something can break down. Null until that is there. */
+interface Seen {
+  parts: number
+  hours: number
+  cycle: string
+  times: Times
+}
+function seen({ line, outcome, times }: Result, many: Many | null): Seen | null {
+  const { hours } = line
+  if (!breaks(line.faults)) return { parts: outcome.parts, hours, cycle: outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : '–', times }
+  return many && { parts: many.boxes, hours, cycle: many.boxes ? `${((hours * 3600) / many.boxes).toFixed(1)} s` : '–', times: many.times }
 }
 
 /** One of the values a "what if" can change. */
@@ -481,6 +534,8 @@ function Value({ label, of, value, onChange }: { label: string; of: WhatKey; val
   const [min, max] = rangeOf(of)
   if (of === 'walk') return <Row label={label} value={value} min={min} max={max} step={0.1} digits={2} unit=" m/s" onChange={onChange} />
   if (of === 'count') return <Row label={label} value={value} min={min} max={max} step={1} digits={0} unit="" onChange={(v) => onChange(Math.round(v))} />
+  if (of === 'between') return <Row label={label} value={value} min={min} max={max} step={1} digits={1} unit=" h" onChange={onChange} />
+  if (of === 'repair') return <Row label={label} value={value} min={min} max={max} step={5} digits={1} unit=" min" onChange={onChange} />
   return of === 'pace' ? (
     <Row label={label} value={value * 100} min={min * 100} max={max * 100} step={5} digits={0} unit="%" onChange={(v) => onChange(v / 100)} />
   ) : (
@@ -619,8 +674,14 @@ function Method({ line }: { line: Line }) {
           </li>
         )}
         <li>Working means moving, or cutting and moving the door. Waiting means there is nothing to do yet. Blocked means a part is ready, but there is no place for it, or something is in the way.</li>
-        <li>The bottleneck is found by trying: each one is made 10% quicker, and the one that brings the most extra parts is named.</li>
-        <li>Not included: breakdowns, breaks, tool changes, quality checks, rejected parts and people. This is not a safety assessment.</li>
+        <li>The bottleneck is found by trying: each one is made 10% quicker, and the one that brings the most extra parts is named. That is done without breakdowns.</li>
+        <li>OEE is availability × performance × quality. Breakdowns, pallet changes and battery stops are losses of availability. Waiting is a loss of performance, and so are the start and the end of the shift. Scrap is a loss of quality. Waiting for something that is being repaired counts as a breakdown.</li>
+        {breaks(line.faults) && (
+          <li>
+            A breakdown comes after a time of work, and a repair takes a time, both drawn by chance around your averages (exponential). What was going on stops, with the box in the hands, and goes on after the repair. A conveyor works all the time, the CNC machine while it cuts or moves its door, and the MiR250 while it drives. {SHIFTS} shifts are run, and you see their average.
+          </li>
+        )}
+        <li>Not included: {breaks(line.faults) ? '' : 'breakdowns until you set them, '}breaks, tool changes, quality checks and people. This is not a safety assessment.</li>
       </ul>
     </details>
   )

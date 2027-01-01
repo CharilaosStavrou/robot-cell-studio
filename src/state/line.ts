@@ -6,10 +6,11 @@ import { create } from 'zustand'
 import type { Kit, LineInput } from '../cell/acts.ts'
 import { lineFrame } from '../cell/lineFrame.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
+import type { Lean } from '../cell/many.ts'
 import type { Failure } from '../cell/planner.ts'
 import type { Run } from '../cell/production.ts'
-import { resultOf, runLine } from '../cell/runLine.ts'
 import type { LineJob, LineMessage, Result, What } from '../cell/runLine.ts'
+import { SAME_MOVES, movesKeyOf, relined } from '../cell/stored.ts'
 import { loadEngine } from '../cell/walker.ts'
 import { useCell } from './cell.ts'
 import { shownFrame, usePlay } from './play.ts'
@@ -31,6 +32,8 @@ interface LineState {
   /** One changed value, and what comes of it. */
   what: What | null
   after: Result | null
+  /** The line of the "what if", ready for many shifts. */
+  afterLean: Lean | null
   afterFailure: Failure | null
   setWhat: (what: What | null) => void
   cancel: () => void
@@ -48,6 +51,7 @@ export const useLine = create<LineState>((set) => ({
   progress: null,
   what: null,
   after: null,
+  afterLean: null,
   afterFailure: null,
   setWhat: (what) => set({ what, ...(what ? {} : { after: null, afterFailure: null }) }),
   cancel() {
@@ -88,6 +92,11 @@ const drop = () => {
   busy = false
 }
 let asked = ''
+/** What the movements that are wanted now depend on, and the movements that were made last with what they depend on. */
+let movesAsked = ''
+let made: { key: string; kit: Kit } | null = null
+/** The movements are there already, because only times, batteries or breakdowns have changed. */
+const ready = (input: LineInput): Kit | null => (made?.key === movesKeyOf(input) ? relined(made.kit, input.line) : null)
 const BROKEN = 'because of an error in the app. Change something to try again.'
 const hear = (m: LineMessage) => {
   if (m.kind === 'progress') return useLine.setState({ progress: m })
@@ -99,10 +108,14 @@ const hear = (m: LineMessage) => {
     if (m.after) return useLine.setState({ after: null, afterFailure: m.failure })
     return useLine.setState({ kit: null, run: null, result: null, failure: m.failure, outdated: false, after: null })
   }
-  if (m.kind === 'after') return useLine.setState({ after: m.result, afterFailure: null })
+  if (m.kind === 'after') return useLine.setState({ after: m.result, afterLean: m.lean, afterFailure: null })
   // A "what if" works the line itself out again too. Nothing changed there, so what plays goes on.
   if (!outdatedNow()) return
-  const show = () => useLine.setState({ kit: m.kit, run: m.run, result: m.result, failure: null, outdated: false, stopped: false })
+  const wantedMoves = movesAsked
+  const show = () => {
+    made = { key: wantedMoves, kit: m.kit }
+    useLine.setState({ kit: m.kit, run: m.run, result: m.result, failure: null, outdated: false, stopped: false })
+  }
   if (!m.kit.walker) return show()
   // What moves the humanoid may still be on its way.
   const wanted = asked
@@ -111,19 +124,28 @@ const hear = (m: LineMessage) => {
     () => useLine.setState({ failure: { ok: false, cause: 'way', move: 0, blocker: null, why: 'The model of the humanoid did not load. Check your connection and change something to try again.' }, outdated: false }),
   )
 }
+/** Only an open production panel needs this, so the first page does not load it. */
+const running = () => import('../cell/runLine.ts')
 function start(job: LineJob, current: () => boolean) {
-  if (typeof Worker === 'undefined') {
-    if (!job.input.line.by) return runLine(job, hear)
-    return void import('../humanoid/line.ts').then(({ planWalkerLine }) => runLine(job, hear, planWalkerLine))
+  // A worker brings its own copy, so it can still do the work when this one does not load.
+  const failed = () => current() && work(job)
+  movesAsked = movesKeyOf(job.input)
+  const own = ready(job.input)
+  if (own && (!job.what || SAME_MOVES.includes(job.what.key))) {
+    if (busy) drop()
+    return void running().then(({ runLine }) => current() && runLine(job, hear, ({ line }) => ({ ok: true, kit: relined(own, line) })), failed)
   }
-  const ready = job.what ? null : storedKit(job.input)
-  if (!ready) return work(job)
-  void ready.then((kit) => {
+  if (typeof Worker === 'undefined') {
+    return void Promise.all([running(), job.input.line.by && import('../humanoid/line.ts')]).then(([{ runLine }, walker]) => current() && runLine(job, hear, walker?.planWalkerLine))
+  }
+  const stored = job.what ? null : storedKit(job.input)
+  if (!stored) return work(job)
+  void Promise.all([stored, running()]).then(([kit, { resultOf }]) => {
     if (!current()) return // the cell has changed since
     if (!kit) return work(job)
     hear({ kind: 'result', kit, ...resultOf(kit) })
     hear({ kind: 'done' })
-  })
+  }, failed)
 }
 function work(job: LineJob) {
   const needs = job.input.line.by ?? 'arm'
@@ -198,7 +220,7 @@ export function watchLine(): () => void {
           const own = (asked = JSON.stringify([job.input, job.what]))
           start(job, () => asked === own)
         }
-        if (typeof Worker !== 'undefined' && !what && storedKit(input)) later()
+        if (typeof Worker !== 'undefined' && ((!what && storedKit(input)) || (ready(input) && (!what || SAME_MOVES.includes(what.key))))) later()
         else timer = window.setTimeout(later, 300)
       }
     }

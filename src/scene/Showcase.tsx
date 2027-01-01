@@ -58,5 +58,5 @@ function Run({ kit }: { kit: Kit }) {
     now.current = lineFrame(kit, run, cell.line!, time.current)
     motion.active = true
   }, -3)
-  return <CellView cell={cell} kit={kit} frame={() => now.current} time={() => time.current} />
+  return <CellView cell={cell} kit={kit} frame={() => now.current} />
 }

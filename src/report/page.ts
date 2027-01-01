@@ -4,6 +4,7 @@ import { humanoidOf, isHumanoid, itemName, toCell, weightOf } from '../cell/item
 import type { Item } from '../cell/items.ts'
 import { STAND_RADIUS } from '../cell/check.ts'
 import { checkPart, percent } from '../cell/load.ts'
+import { SHIFTS, breaks } from '../cell/faults.ts'
 import { neckText, percents, stateWords } from '../cell/lineWords.ts'
 import type { Shares, State } from '../cell/production.ts'
 import type { Plan } from '../cell/planner.ts'
@@ -179,7 +180,13 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
   const notes = [
     `Payload and joint speeds are rated values from the maker's data sheet. Joints take ${ASSUMED.rampUp} s to reach full speed, and the tool moves at up to ${ASSUMED.travel} m/s, or ${ASSUMED.near} m/s close to a part. These three values are assumed.`,
     'The load check compares weights only. The centre of gravity, speed and acceleration also matter, so check the payload diagram of the maker.',
-    ...(line ? ['Every shift runs without breakdowns, breaks or missing parts. The door and process times are the values set in the app.'] : []),
+    ...(line
+      ? [
+          breaks(line.line.faults)
+            ? `This is shift ${line.line.faults.shift} of ${SHIFTS} that were drawn by chance. How often something breaks down and how long a repair takes are assumptions that were set in the app. Breaks and missing parts are left out. The door and process times are the values set in the app.`
+            : 'Every shift runs without breakdowns, breaks or missing parts. The door and process times are the values set in the app.',
+        ]
+      : []),
     ...(mobile ? [`The MiR250 drives at up to ${mirSpecs.speed.value} m/s (data sheet). Its acceleration, and the speed at which it docks, are assumed.`] : []),
     ...(doer
       ? [

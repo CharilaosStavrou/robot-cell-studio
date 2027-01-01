@@ -1,5 +1,5 @@
 /** One side of a comparison, when it is a humanoid. Apart from the arms, so that nobody else has to load its model. */
-import { sideCell, sideInput } from '../cell/compare.ts'
+import { sideCell, sideInput } from '../cell/sides.ts'
 import type { CompareJob, Side } from '../cell/compare.ts'
 import type { Kit } from '../cell/acts.ts'
 import { Cover, EVERY } from '../cell/cover.ts'

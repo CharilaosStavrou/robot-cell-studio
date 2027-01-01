@@ -8,7 +8,9 @@
 import type { Kit, LineInput } from './acts.ts'
 import type { Side } from './compare.ts'
 import type { Cell } from './file.ts'
+import type { Line } from './line.ts'
 import type { Plan, PlanInput } from './planner.ts'
+import type { WhatKey } from './runLine.ts'
 import { hasWork } from './shift.ts'
 
 /** What one file holds: the plan of the taught task, the movements of the line, or both, and both sides of a comparison with a humanoid. */
@@ -46,6 +48,19 @@ export function keyOf(input: PlanInput | LineInput): string {
   }
   return `${text.length}-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`
 }
+
+/**
+ * A fingerprint of what the movements of a line depend on. How often parts come, how long the
+ * machine works, batteries, breakdowns and the length of the shift change no movement. So a cell in
+ * which only such a number is another one still finds its movements.
+ */
+export function movesKeyOf({ line: { by, hands, from, machine, to, part, stack, pace, trip }, ...cell }: LineInput): string {
+  return keyOf({ ...cell, line: { by, hands, from, machine, to, part, stack, pace, trip: { count: trip.count } } } as LineInput)
+}
+/** A "what if" about one of these changes no movement either. */
+export const SAME_MOVES: readonly WhatKey[] = ['machining', 'interval', 'swap', 'count', 'way', 'between', 'repair']
+/** The same movements in a line with other numbers of that kind. */
+export const relined = (kit: Kit, line: Line): Kit => ({ ...kit, layout: { ...kit.layout, line } })
 
 /** Six digits are a thousandth of a millimetre at the tool, and a third of the size. */
 export const writeStored = (stored: Stored) => JSON.stringify(stored, (_, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v))

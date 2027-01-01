@@ -1,4 +1,6 @@
 /** The production run in plain words. */
+import { itemName } from './items.ts'
+import type { Item } from './items.ts'
 import { DOOR_SECONDS } from './line.ts'
 import type { Line } from './line.ts'
 import type { LineFrame } from './lineFrame.ts'
@@ -28,6 +30,8 @@ export const whatWords: Record<WhatKey, { label: string; unit: string }> = {
   swap: { label: 'Time for a swap', unit: ' s' },
   count: { label: 'Batteries', unit: '' },
   way: { label: 'At the station', unit: '' },
+  between: { label: 'Work between breakdowns', unit: ' h' },
+  repair: { label: 'Repair time', unit: ' min' },
 }
 
 const names = (arm: string): Record<Culprit, string> => ({
@@ -75,6 +79,16 @@ function walkerNeck({ line, neck, arm: each, duty }: Result, name: string): [str
   return [said[neck.who] ?? said.arm!, `If only its walking and lifting were 10% quicker, that would bring ${gain(by('arm'))}. The same for its battery stops: ${gain(by('battery'))}.`]
 }
 
+/** Minutes in words, and seconds below one and a half. */
+export const minutes = (seconds: number) => (seconds < 90 ? secs(seconds) : `${Math.round(seconds / 60)}\u00a0min`)
+/** What is broken down, by its name. */
+export const nameOfUnit = ({ who }: Pick<LineFrame['repairs'][number], 'who'>, robot: string, item?: Item) =>
+  who === 'arm' ? robot : who === 'machine' ? 'CNC machine' : who === 'mobile' ? 'MiR250' : item ? itemName(item) : 'Conveyor'
+/** One sentence for everything that is being repaired, but for the one that does the line. */
+const repairText = (f: LineFrame) =>
+  f.repairs.filter((r) => r.who !== 'arm').map((r) => `${nameOfUnit(r, '', f.items.find((i) => i.id === r.id))} is being repaired, ${minutes(r.left)} left.`).join(' ')
+const own = (f: LineFrame) => f.repairs.find((r) => r.who === 'arm')
+
 export const clock = (seconds: number) => {
   const s = Math.floor(seconds + 1e-6)
   const two = (n: number) => String(n).padStart(2, '0')
@@ -84,6 +98,8 @@ export const clock = (seconds: number) => {
 function walkerNow(f: LineFrame, line: Line, name: string): [string, string] {
   const { why } = f.now.arm
   const stage = f.walker!.stage && why === 'act' ? stageWords[f.walker!.stage] : null
+  const broken = own(f)
+  if (broken) return [`${name} is being repaired`, `It goes on in ${minutes(broken.left)}${f.carried ? ', with the box that it has in its hands' : ''}. Who repairs it is not simulated. ${repairText(f)}`]
   const does: Partial<Record<typeof why, string>> = {
     come: 'walks to the boxes', part: 'waits for a box', place: 'waits for a free place on the belt', pallet: 'waits for an empty pallet',
     toStation: 'walks to the battery station', spare: 'waits for a charged battery', swap: 'changes its battery', charging: 'charges its battery', fromStation: 'walks back to the boxes',
@@ -93,6 +109,7 @@ function walkerNow(f: LineFrame, line: Line, name: string): [string, string] {
     stage?.text,
     why === 'swap' && 'Who or what changes the battery is not simulated.',
     `Battery: ${Math.round((f.battery ?? 0) * 100)}%.`,
+    repairText(f),
     f.change !== null && `An empty ${line.to.split('-')[0]} comes in ${secs(f.change)}.`,
     f.queue > 1 && `${f.queue} boxes wait on the conveyor.`,
   ].filter(Boolean)
@@ -103,6 +120,8 @@ function walkerNow(f: LineFrame, line: Line, name: string): [string, string] {
 export function nowText(f: LineFrame, line: Line, arm: string): [string, string] {
   const { now } = f
   if (f.walker) return walkerNow(f, line, arm)
+  const broken = own(f)
+  if (broken) return [`${arm} is being repaired`, `It goes on in ${minutes(broken.left)}${f.held ? ', with the part that it holds' : ''}. Who repairs it is not simulated. ${repairText(f)}`]
   const busy = f.held ? (f.items.find((i) => i.id === f.held!.id)?.stage === 'finished' ? 'carries a finished part' : line.machine ? 'carries a raw part' : 'carries a part') : 'moves'
   const why: Record<string, string> = {
     act: busy, part: 'waits for a part', door: 'waits for the door', machine: 'waits for the machine', place: 'waits for a free place on the belt',
@@ -113,6 +132,7 @@ export function nowText(f: LineFrame, line: Line, arm: string): [string, string]
     unload: 'The machine holds a finished part.', part: 'The machine is empty.',
   }
   const text = [
+    repairText(f),
     now.machine && (box[now.machine.why] ?? ''),
     f.change !== null && `An empty pallet comes in ${secs(f.change)}. Who brings it is not simulated.`,
     now.mobile?.why === 'charging' && `The MiR250 charges outside the cell: ${Math.round((f.battery ?? 0) * 100)}%.`,

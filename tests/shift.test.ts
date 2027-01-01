@@ -11,7 +11,11 @@ import { advancePlay, shownFrame, usePlay, watchPlay } from '../src/state/play.t
 import { useStudio } from '../src/state/store.ts'
 
 const cell = examples.find((e) => e.id === 'tending')!.cell
-const settle = () => vi.advanceTimersByTimeAsync(900)
+/** The production run is loaded only when a panel needs it, and timers do not wait for that. */
+const settle = async () => {
+  await vi.advanceTimersByTimeAsync(900)
+  await vi.dynamicImportSettled()
+}
 const s = () => useCell.getState()
 const line = () => useLine.getState()
 let stops: (() => void)[] = []
@@ -71,6 +75,25 @@ describe('the production panel', () => {
     s().redo()
     await settle()
     expect([s().line!.machining, line().result!.outcome.parts]).toEqual([100, after])
+  })
+  it('with breakdowns plays another shift with the same movements, and says what is being repaired', async () => {
+    const { kit } = line()
+    const calm = line().result!.outcome.parts
+    s().setLine({ ...s().line!, faults: { seed: 1, shift: 1, robot: { between: 1, repair: 20 } } })
+    await settle()
+    expect(line().outdated).toBe(false)
+    // Nothing was planned again: these are the same steps, and not only equal ones.
+    const steps = (k: typeof kit) => Object.values(k!.acts).map((a) => a.plan.steps)
+    steps(line().kit).forEach((own, i) => expect(own).toBe(steps(kit)[i]))
+    expect(line().result!.outcome.parts).toBeLessThan(calm)
+    const [[from, to]] = line().run!.downs.arm
+    usePlay.getState().seek((from + to) / 2)
+    const [title, text] = nowText(lineNow()!, s().line!, 'UR10e')
+    expect(title).toBe('UR10e is being repaired')
+    expect(text).toMatch(/^It goes on in \d+\s(min|s)/)
+    s().undo()
+    await settle()
+    expect(line().result!.outcome.parts).toBe(calm)
   })
   it('tries another value without touching the setup', async () => {
     const own = s().line

@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import './compare.css'
-import { isWalker } from '../cell/compare.ts'
-import type { Doer, Side } from '../cell/compare.ts'
+import { isWalker } from '../cell/sides.ts'
+import type { Side } from '../cell/compare.ts'
+import type { Doer } from '../cell/sides.ts'
 import { STAND_RADIUS } from '../cell/check.ts'
 import { HUMANOIDS, humanoidOf } from '../cell/items.ts'
 import { kg } from '../cell/load.ts'
@@ -14,51 +15,64 @@ import { useCell } from '../state/cell.ts'
 import { isSide, keyFor, mixedOf, useCompare } from '../state/compare.ts'
 import { useStudio } from '../state/store.ts'
 import { ComparePair, lengthOf } from '../scene/ComparePair.tsx'
-import { NotIn, Rise, Splits, VerdictText, nameOf, workedOf } from './CompareLine.tsx'
+import { NotIn, OeeSides, Rise, Splits, VerdictText, nameOf, useView } from './CompareLine.tsx'
+import type { View } from './CompareLine.tsx'
+import { SHIFTS, breaks } from '../cell/faults.ts'
 import { span } from './WalkerLine.tsx'
 
-type Row = { label: string; value: (s: Side) => string; note?: (s: Side) => string; score: (s: Side) => number | null }
+type Row = { label: string; value: (v: View) => string; note?: (v: View) => string; score: (v: View) => number | null }
 const margin: Row = {
   label: 'Load margin',
-  value: (s) => (s.load === null || s.payload === null ? 'not verified' : s.payload >= s.load ? kg(s.payload - s.load) : `${kg(s.load - s.payload)} too much`),
-  note: (s) => (s.load === null || s.payload === null ? '' : `${kg(s.load)} of ${kg(s.payload)} used${isWalker(s.robot) ? '' : ', with the gripper'}`),
+  value: ({ side: s }) => (s.load === null || s.payload === null ? 'not verified' : s.payload >= s.load ? kg(s.payload - s.load) : `${kg(s.load - s.payload)} too much`),
+  note: ({ side: s }) => (s.load === null || s.payload === null ? '' : `${kg(s.load)} of ${kg(s.payload)} used${isWalker(s.robot) ? '' : ', with the gripper'}`),
   score: () => null,
 }
 const size = (v: number) => `${Math.round(v * 1000)} mm`
+const none = () => null
+const over = (v: View) => (v.broken ? `average of ${SHIFTS} shifts` : 'over the whole shift')
 /** Next to a humanoid. Nothing is marked as better here: what the numbers mean for a cell is for its owner to say. */
-const lineRows = (every: number | null): Row[] => {
-  const of = (s: Side) => workedOf(s, every)
-  const none = () => null
-  return [
-    { label: 'Boxes per hour', value: (s) => of(s)?.result.outcome.perHour.toFixed(1) ?? '–', note: (s) => (of(s) ? `over the whole shift${isWalker(s.robot) ? ', with its battery stops' : ''}` : ''), score: none },
-    { label: 'Seconds per box', value: (s) => { const w = of(s); return w?.split.boxes ? `${(w.split.seconds / w.split.boxes).toFixed(1)} s` : '–' }, note: (s) => (of(s) ? 'with all waiting' : ''), score: none },
-    { label: 'Lost to the battery', value: (s) => { const d = of(s)?.result.duty; return !of(s) ? '–' : d ? span(d.lost) : 'nothing' }, note: (s) => { const d = of(s)?.result.duty; return !of(s) ? '' : !d ? 'it runs on a cable' : d.stopped !== null ? `it stops for good after ${span(d.stopped)}` : `${d.stops} ${d.stops === 1 ? 'stop' : 'stops'}` }, score: none },
-    margin,
-    { label: 'Floor it covers', value: (s) => (s.area === null ? '–' : `${s.area.toFixed(1)} m²`), note: (s) => (s.area === null ? '' : 'body and box, seen from above, over the whole job'), score: none },
-    {
-      label: 'Fixed on the floor',
-      value: (s) => (isWalker(s.robot) ? 'No stand' : 'Its stand'),
-      note: (s) => { const b = s.cell.items.find((i) => i.kind === 'battery'); return isWalker(s.robot) ? (b ? `but a battery station, ${size(b.size[0])} × ${size(b.size[1])}` : 'and no battery station') : `${size(STAND_RADIUS * 2)} across, at one fixed place` },
-      score: none,
+const lineRows = (broken: boolean): Row[] => [
+  { label: 'Boxes per hour', value: ({ split }) => (split ? ((split.boxes * 3600) / split.seconds).toFixed(1) : '–'), note: (v) => (v.split ? `${over(v)}${isWalker(v.side.robot) ? ', with its battery stops' : ''}` : ''), score: none },
+  { label: 'Seconds per box', value: ({ split }) => (split?.boxes ? `${(split.seconds / split.boxes).toFixed(1)} s` : '–'), note: (v) => (v.split ? 'with all waiting' : ''), score: none },
+  ...(broken ? [{ label: 'Lost to breakdowns', value: ({ times }: View) => (times ? span(times.lost.down) : '–'), note: (v: View) => (v.times ? 'in a shift, on average' : ''), score: none }] : []),
+  {
+    label: 'Lost to the battery',
+    value: ({ side, times }) => (!times ? '–' : isWalker(side.robot) ? span(times.lost.battery) : 'nothing'),
+    note: ({ side, times, stops, w }) => {
+      const stopped = w?.result.duty?.stopped ?? null
+      const n = Number((stops ?? 0).toFixed(1))
+      return !times ? '' : !isWalker(side.robot) ? 'it runs on a cable' : stopped !== null ? `it stops for good after ${span(stopped)}` : `${n} ${n === 1 ? 'stop' : 'stops'}`
     },
-  ]
-}
+    score: none,
+  },
+  margin,
+  { label: 'Floor it covers', value: ({ side: s }) => (s.area === null ? '–' : `${s.area.toFixed(1)} m²`), note: ({ side: s }) => (s.area === null ? '' : 'body and box, seen from above, over the whole job'), score: none },
+  {
+    label: 'Fixed on the floor',
+    value: ({ side: s }) => (isWalker(s.robot) ? 'No stand' : 'Its stand'),
+    note: ({ side: s }) => { const b = s.cell.items.find((i) => i.kind === 'battery'); return isWalker(s.robot) ? (b ? `but a battery station, ${size(b.size[0])} × ${size(b.size[1])}` : 'and no battery station') : `${size(STAND_RADIUS * 2)} across, at one fixed place` },
+    score: none,
+  },
+]
+/** With breakdowns the numbers of a line are averages. A taught task has none. */
+const each = ({ side, broken, split }: View) => (broken ? (split?.boxes ? split.seconds / split.boxes : null) : side.cycle)
+const hourly = ({ side, broken, split }: View) => (broken ? split && (split.boxes * 3600) / split.seconds : side.perHour)
 /** A higher score is better, and gets the mark. */
 const rows: Row[] = [
-  { label: 'Cycle time', value: (s) => (s.cycle ? `${s.cycle.toFixed(1)} s` : '–'), note: (s) => (s.cycle ? 'per part' : ''), score: (s) => (s.cycle ? -s.cycle : null) },
-  { label: 'Parts per hour', value: (s) => (s.perHour ? s.perHour.toFixed(s.perHour < 100 ? 1 : 0) : '–'), score: (s) => s.perHour },
+  { label: 'Cycle time', value: (v) => (each(v) ? `${each(v)!.toFixed(1)} s` : '–'), note: (v) => (each(v) ? `per part${v.broken ? `, ${over(v)}` : ''}` : ''), score: (v) => (each(v) ? -each(v)! : null) },
+  { label: 'Parts per hour', value: (v) => (hourly(v) ? hourly(v)!.toFixed(hourly(v)! < 100 ? 1 : 0) : '–'), score: hourly },
   {
     label: 'Payload margin',
-    value: (s) => (s.load === null || s.payload === null ? 'not verified' : s.payload >= s.load ? kg(s.payload - s.load) : `${kg(s.load - s.payload)} too much`),
-    note: (s) => (s.load === null || s.payload === null ? '' : `${kg(s.load)} of ${kg(s.payload)} used`),
-    score: (s) => (s.load === null || s.payload === null ? null : s.payload - s.load),
+    value: margin.value,
+    note: ({ side: s }) => (s.load === null || s.payload === null ? '' : `${kg(s.load)} of ${kg(s.payload)} used`),
+    score: ({ side: s }) => (s.load === null || s.payload === null ? null : s.payload - s.load),
   },
-  { label: 'Reach margin', value: (s) => (s.reach === null ? '–' : s.reach >= 1500 ? 'over 1500 mm' : `${s.reach} mm`), note: (s) => (s.reach === null ? '' : 'at the farthest place'), score: (s) => s.reach },
+  { label: 'Reach margin', value: ({ side: s }) => (s.reach === null ? '–' : s.reach >= 1500 ? 'over 1500 mm' : `${s.reach} mm`), note: ({ side: s }) => (s.reach === null ? '' : 'at the farthest place'), score: ({ side: s }) => s.reach },
 ]
 
 export default function Compare() {
   // Not the time: it changes with every picture while it plays.
-  const { cell, job, pair, sides, every, choose, open, close } = useCompare(useShallow(({ cell, job, pair, sides, every, choose, open, close }) => ({ cell, job, pair, sides, every, choose, open, close })))
+  const { cell, job, pair, sides, faults, choose, open, close } = useCompare(useShallow(({ cell, job, pair, sides, faults, choose, open, close }) => ({ cell, job, pair, sides, faults, choose, open, close })))
   const ref = useRef<HTMLDialogElement>(null)
   const setStudio = useStudio((s) => s.set)
   useEffect(() => {
@@ -73,10 +87,12 @@ export default function Compare() {
   const mixed = mixedOf(pair)
   const line = job === 'line'
   const both = pair.map((r) => sides[keyFor(r, mixed)]).map((s) => (isSide(s) ? s : null)) as [Side | null, Side | null]
-  const list = mixed ? lineRows(every) : rows
+  // Two sides, always in this order.
+  const views: [View | null, View | null] = [useView(both[0]), useView(both[1])]
+  const list = mixed ? lineRows(breaks(faults)) : rows
   const best = (row: Row) => {
     // An arm that cannot do the job is not better at anything.
-    const [x, y] = both.map((s) => s && !s.why && row.score(s))
+    const [x, y] = views.map((v) => v && !v.side.why && row.score(v))
     if (typeof x !== 'number' || typeof y !== 'number' || Math.abs(x - y) < 1e-3 * Math.max(Math.abs(x), 1)) return null
     return x > y ? 0 : 1
   }
@@ -112,10 +128,10 @@ export default function Compare() {
         </div>
       ) : (
         <>
-          {line && <VerdictText sides={both} pair={pair} />}
+          {line && <VerdictText views={views} pair={pair} />}
           <ComparePair />
           <Clock sides={both} />
-          {line && <Splits sides={both} />}
+          {line && <Splits views={views} />}
           <table>
             <thead>
               <tr>
@@ -143,12 +159,12 @@ export default function Compare() {
               {list.map((row) => (
                 <tr key={row.label}>
                   <th scope="row">{row.label}</th>
-                  {both.map((s, i) => (
+                  {views.map((v, i) => (
                     <td key={i} data-best={best(row) === i}>
-                      {s ? (
+                      {v ? (
                         <>
-                          <strong>{row.value(s)}</strong>
-                          {row.note && <small>{row.note(s)}</small>}
+                          <strong>{row.value(v)}</strong>
+                          {row.note && <small>{row.note(v)}</small>}
                           {best(row) === i && <em>better</em>}
                         </>
                       ) : (
@@ -182,9 +198,10 @@ export default function Compare() {
               </tr>
             </tbody>
           </table>
+          {line && <OeeSides views={views} />}
           {line && (
             <div className="compare-more">
-              <Rise sides={both} />
+              <Rise views={views} />
               <NotIn pair={pair} />
             </div>
           )}

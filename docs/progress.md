@@ -8,7 +8,7 @@ Branch `phase-5c-oee-cost`. It begins at the end of `phase-5b-humanoid-or-arm`, 
 | --- | --- |
 | 1. Breakdowns, calculation and tests | done |
 | 2. OEE | done |
-| 3. Both in "Production", "What if?" and the comparison, in 3D and on the timeline. **Then stop for the OK** | in work |
+| 3. Both in "Production", "What if?" and the comparison, in 3D and on the timeline. **Then stop for the OK** | done, waits for the OK |
 | 4. Cost and payback | after the OK |
 | 5. Saving, links, PDF, README, both test runs. **Then stop and report** | after the OK |
 
@@ -22,7 +22,7 @@ Not in this phase: URScript (5D).
 
 **200 shifts** run in a worker that gets only the seconds of each movement, not the movements. The page shows the average and the range without the 20 lowest and the 20 highest.
 
-**OEE.** `src/cell/oee.ts` sorts every second of the robot into good boxes or one loss, so that the bar adds up to the planned time.
+**OEE.** `src/cell/losses.ts` sorts every second of the robot into good boxes or one loss, so that the bar adds up to the planned time.
 
 **No planning for it.** Breakdowns, scrap and cost change no movement. So the movements are found again by what they depend on, and an example keeps its stored plans when such a number changes.
 
@@ -47,14 +47,27 @@ Not in this phase: URScript (5D).
 | --- | --- | --- |
 | Without breakdowns | 1,629 x 10.19 s = 16,601 s of 28,800: **57.6 %** | 515 x 48.06 s = 24,752 s: **85.9 %** |
 | Availability x performance | 57.7 % x 99.9 % | 86.0 % x 99.9 % |
-| Eight boxes with a breakdown every 8 h and 30 min of repair | 81.53 x 17/16 + 60 = 146.6 s | 384.5 x 17/16 + about 62.8 s for pallet and battery = 471.3 s |
-| By hand | 28,788 / 146.6 x 8 = 1,571 boxes | 28,788 / 471.3 x 8 = 489 boxes |
+| Eight boxes with a breakdown every 8 h and 30 min of repair | 81.53 x 17/16 + 60 = 146.6 s | 384.5 x 17/16 + about 62.5 s for pallet and battery = 471.0 s |
+| By hand | 28,788 / 146.6 x 8 = 1,571 boxes | 28,788 / 471.0 x 8 = 489 boxes |
 | 20,000 shifts | 1,575 boxes, **55.7 %** | 490 boxes, **81.8 %** |
 | 200 shifts with seed 1 | 1,570 boxes, 55.5 % | 489 boxes, 81.6 % |
 | No breakdown at all, by hand: e to the minus of work over 8 h | 56.2 % | 42.3 % |
 | The same in 20,000 shifts, in 200 with seed 1 | 55.4 %, 51 % | 41.6 %, 39 % |
 
 The runs come out a little above the sum by hand, because a repair that goes on after the end of the shift costs less than all of its time. 200 shifts are off by chance: give or take 8 boxes for the UR10e, and 3.5 points for the share without a breakdown.
+
+## Step 3, in the app
+
+- **"Production".** "Breakdowns and scrap" has a switch for each unit that the line has, the hours of work, the minutes of a repair, the series of random numbers and the scrap. With a breakdown set, the boxes, the cycle time, the OEE and "What if?" are averages of 200 shifts. The panel says so, with the range of 8 of 10 shifts and the share without any breakdown.
+- **One shift plays.** The panel says which, steps through all 200, jumps to the next one with a breakdown, and lists its breakdowns. The bars of "working, waiting, broken down" belong to that shift and have its number in their names.
+- **"What if?"** has the work between breakdowns and the repair time of the robot. It works with or without breakdowns in the cell.
+- **In the picture** a broken unit has a red sign with a spanner and the minutes that are left, and a red ring on the floor. The belt of a broken conveyor and the tool of a broken CNC stand still, and their lamps are red. On the timeline the repairs are red, on the whole bar and in the row of the unit. A conveyor gets a row of its own only in a shift in which it breaks down.
+- **The comparison** has the same breakdowns for both robots. They begin with what the cell says and do not change the cell. Verdict, time for one box and table show averages. The pictures and the curve show one shift, and say which. Under the table is the OEE of both, with the sentence that it compares a robot with its own best.
+- **Files and links** read breakdowns and scrap as strictly as every other number: a wrong number is put right, an unknown unit is left out. The rest of saving, PDF and README is step 5.
+- **Time for 200 shifts:** 0.35 s for one robot in Node. In the built app both robots of the comparison are there about 1 s after the switch. Without the file of the worker the page does it itself, and the numbers are the same.
+- **Tests:** 40 files, 693 passed, 8 skipped, none failed, run alone. The run under heavy load belongs to step 5. Without breakdowns the runs and pictures are still the same as with the code of 5B: 13,704 comparisons, 0 differ. The stored plans did not change.
+- **Pictures:** `docs/review/5c`.
+- **The first page** loads 4,473.1 kB. It is 4,487.3 kB in `main` and 4,477.3 kB at the end of 5B. For that, the run of a line, the sides of the comparison and the red sign are loaded only when they are needed.
 
 # Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
 

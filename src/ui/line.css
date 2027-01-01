@@ -31,7 +31,7 @@
 .compare { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .compare th { text-align: left; font-weight: 450; color: var(--ink-2); padding: 6px 0; }
 .compare thead th:not(:first-child) { text-align: right; font-weight: 600; color: var(--ink); }
-.compare td { text-align: right; padding: 6px 0 6px 8px; vertical-align: top; }
+.compare td { text-align: right; padding: 6px 0 6px 8px; vertical-align: top; white-space: nowrap; }
 .compare thead th:last-child, .compare td:last-child { width: 88px; }
 .compare td:last-child { font-weight: 620; }
 .compare tbody tr { border-top: 1px solid var(--line); }
@@ -103,3 +103,8 @@
   .line-who .segmented button, .power .segmented button { height: 40px; }
   .stops summary { min-height: 40px; align-content: center; }
 }
+
+/* Broken down */
+.use-bar i[data-state='down'], .line-key [data-state='down']::before { background: var(--bad-fill); }
+.tl-row .tl-step[data-state='down'], .timeline-line .tl-key [data-state='down']::before { background: var(--bad-fill); color: #fff; }
+.tl-whole s { position: absolute; top: 3px; height: 14px; min-width: 3px; border-radius: 2px; background: var(--bad-fill); }

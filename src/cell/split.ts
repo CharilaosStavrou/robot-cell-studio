@@ -103,3 +103,5 @@ export function splitOf(kit: Pick<Kit, 'layout' | 'moves' | 'acts' | 'walker'>, 
 /** Seconds of one box, or null when none was put down. */
 export const perBox = ({ boxes, seconds, all }: Split): { seconds: number; of: Record<Use, number> } | null =>
   boxes ? { seconds: seconds / boxes, of: Object.fromEntries(uses.map((u) => [u, all[u] / boxes])) as Record<Use, number> } : null
+/** Share of the time in which the robot moves, walks or has its hands at a box. */
+export const workOf = ({ all, seconds }: Split) => (['walk', 'turn', 'lift', 'move', 'grip'] as const).reduce((sum, u) => sum + all[u], 0) / seconds

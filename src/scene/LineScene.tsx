@@ -1,53 +1,61 @@
 /** What only a production line has: the door, the belts that run, the sensor, and the many parts on their way. */
 import { useFrame } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { Suspense, lazy, useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import type { Material } from 'three'
 import type { Kit } from '../cell/acts.ts'
 import type { Place } from '../cell/check.ts'
-import { BELT, CNC, DOOR, HOOD, itemName } from '../cell/items.ts'
+import { BELT, CNC, DOOR, HOOD, humanoidOf, itemName } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
 import { beltLength, laidFor, lineBase, stopOn } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
+import { breaks } from '../cell/faults.ts'
 import { secs } from '../cell/secs.ts'
 import { toRad } from '../kinematics/math.ts'
 import { useCell } from '../state/cell.ts'
 import { lineNow, useLine } from '../state/line.ts'
 import { usePlay } from '../state/play.ts'
+import { useStudio } from '../state/store.ts'
+import { catalog } from '../robots/catalog.ts'
 import { Block, Part, Raw, Slab, Tube, m } from './ItemShapes.tsx'
 
 const glass = new MeshStandardMaterial({ color: '#1b2329', roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.5, depthWrite: false })
 const beam = new MeshBasicMaterial({ color: '#e0443e', transparent: true, opacity: 0.55, toneMapped: false })
 const lamp = (color: string) => new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, roughness: 0.4 })
-const lamps = { run: lamp('#2f9e62'), wait: lamp('#e0a11b'), off: new MeshStandardMaterial({ color: '#c9ced2', roughness: 0.4 }) }
+const lamps = { run: lamp('#2f9e62'), wait: lamp('#e0a11b'), down: lamp('#c42a1b'), off: new MeshStandardMaterial({ color: '#c9ced2', roughness: 0.4 }) }
 const light = new MeshBasicMaterial({ color: '#f6fbff', toneMapped: false })
 const cleat = new MeshStandardMaterial({ color: '#4d5257', roughness: 0.8 })
 
 /** Where the moment on screen comes from: the open cell, or a cell that is only shown. */
 export interface LineSource {
   now: () => LineFrame | null
-  time: () => number
 }
-const open: LineSource = { now: lineNow, time: () => usePlay.getState().time }
+const Repairs = lazy(() => import('./Repairs.tsx').then((m) => ({ default: m.Repairs })))
+/** Pixels at the top of the open cell that the buttons cover. */
+const HEADER = 74
+const open: LineSource = { now: lineNow }
 
 export function LineScene() {
   const shown = useCell((s) => s.teachOpen && s.teachTab === 'line')
   const { line, items, place } = useCell()
   const kit = useLine((s) => s.kit)
+  const arm = useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
+  const me = line?.by && humanoidOf(items)
   const base = useMemo(() => (line ? lineBase(line, items, place) : []), [line, items, place])
   if (!shown || !line) return null
   return (
     <>
-      <LineParts line={line} base={base} place={place} kit={kit} source={open} />
+      <LineParts line={line} base={base} place={place} kit={kit} source={open} robot={me ? itemName(me) : arm} top={HEADER} />
       <PalletAway line={line} items={base} />
     </>
   )
 }
 
-export function LineParts({ line, base, place, kit, source }: { line: Line; base: Item[]; place: Place; kit: Kit | null; source: LineSource }) {
+/** `robot` is the name of whoever does the line. */
+export function LineParts({ line, base, place, kit, source, robot, top = 0 }: { line: Line; base: Item[]; place: Place; kit: Kit | null; source: LineSource; robot: string; top?: number }) {
   return (
     <>
       {base.map((i) => {
@@ -56,6 +64,11 @@ export function LineParts({ line, base, place, kit, source }: { line: Line; base
         return null
       })}
       {kit && <Parts line={line} items={base} kit={kit} source={source} />}
+      {breaks(line.faults) && (
+        <Suspense fallback={null}>
+          <Repairs place={place} source={source} robot={robot} top={top} />
+        </Suspense>
+      )}
     </>
   )
 }
@@ -65,6 +78,8 @@ const At = ({ item, children }: { item: Item; children: ReactNode }) => (
     {children}
   </group>
 )
+
+const broken = (f: LineFrame, who: 'machine' | 'from' | 'to') => f.repairs.some((r) => r.who === who)
 
 /** The automatic door slides behind the panel on the right. Lamp, light and tool show what the machine does. */
 function Front({ item: { size: [w, d, h] }, source }: { item: Item; source: LineSource }) {
@@ -85,7 +100,7 @@ function Front({ item: { size: [w, d, h] }, source }: { item: Item; source: Line
     const door = f?.items.find((i) => i.door !== undefined)?.door ?? 1
     const edge = left + door * (right - left)
     panels.current?.children.forEach((g, i) => (g.position.x = Math.max(edge, left + i * wide) + wide / 2))
-    if (top.current) top.current.material = !f ? lamps.off : f.cutting !== null ? lamps.run : lamps.wait
+    if (top.current) top.current.material = !f ? lamps.off : broken(f, 'machine') ? lamps.down : f.cutting !== null ? lamps.run : lamps.wait
     if (!quill.current || !tool.current) return
     const part = f?.inside
     const u = f?.cutting ?? null
@@ -94,7 +109,7 @@ function Front({ item: { size: [w, d, h] }, source }: { item: Item; source: Line
     // Down, along the part and across it, and up again.
     const down = Math.min(1, u / 0.08, (1 - u) / 0.08)
     const reach = (head - p - part.size[2] + 0.004) * down * down * (3 - 2 * down)
-    const time = source.time()
+    const time = f!.ran.machine
     quill.current.children[0].scale.y = Math.max(0.01, reach - 0.05)
     tool.current.position.y = -reach
     tool.current.rotation.y = time * 21
@@ -145,16 +160,15 @@ function Belt({ item, line, stop, source }: { item: Item; line: Line; stop: numb
   const count = Math.floor((w - BELT.deep) / CLEAT)
   const cleats = useRef<InstancedMesh>(null)
   const led = useRef<Mesh>(null)
+  const end = item.id === line.from ? 'from' : 'to'
   useFrame(() => {
+    const f = source.now()
     if (cleats.current) {
-      const moved = source.now() ? (source.time() * line.belt.speed) % CLEAT : 0
+      const moved = f ? (f.ran[end] * line.belt.speed) % CLEAT : 0
       for (let i = 0; i < count; i++) cleats.current.setMatrixAt(i, matrix.makeTranslation(-w / 2 + BELT.deep / 2 + i * CLEAT + moved, h + 0.0004, 0))
       cleats.current.instanceMatrix.needsUpdate = true
     }
-    if (led.current) {
-      const f = source.now()
-      led.current.material = !f ? lamps.off : f.sensor ? lamps.wait : lamps.run
-    }
+    if (led.current) led.current.material = !f ? lamps.off : broken(f, end) ? lamps.down : f.sensor ? lamps.wait : lamps.run
   })
   const { hood } = item
   const reach = stop === null ? 0 : stop + beltLength(line.part, laidFor(line)) / 2

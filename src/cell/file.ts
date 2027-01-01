@@ -11,6 +11,7 @@ import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import { WEIGHT_RANGE, humanoidOf, isHumanoid, isSole, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
 import { RANGE } from './line.ts'
+import { FAULT_RANGE, units, usualFault } from './faults.ts'
 import { POWER_RANGE, usualPower } from './power.ts'
 import type { Line } from './line.ts'
 import { FLOOR, settleLoose } from './place.ts'
@@ -181,7 +182,16 @@ function readLine(v: unknown): Line | undefined {
     battery: readBattery(v.battery, num),
     ...(isFields(v.power) && { power: readPower(v.power, num) }),
     hours: num(v, 'hours', RANGE.hours, 8),
+    ...readFaults(v.faults, num),
+    ...(num(v, 'scrap', RANGE.scrap, 0) > 0 && { scrap: num(v, 'scrap', RANGE.scrap, 0) }),
   }
+}
+/** Breakdowns. A unit that is not there, or cannot be read, never breaks down. */
+function readFaults(v: unknown, num: Num): Pick<Line, 'faults'> {
+  if (!isFields(v)) return {}
+  const { between, repair, seed, shift } = FAULT_RANGE
+  const own = units.flatMap((u) => (isFields(v[u]) ? [[u, { between: num(v[u], 'between', between, usualFault.between), repair: num(v[u], 'repair', repair, usualFault.repair) }]] : []))
+  return own.length ? { faults: { seed: num(v, 'seed', seed, 1, true), shift: num(v, 'shift', shift, 1, true), ...Object.fromEntries(own) } } : {}
 }
 type Num = (from: unknown, key: string, range: readonly [number, number], usual: number, whole?: boolean) => number
 function readPower(v: Fields, num: Num): Line['power'] {

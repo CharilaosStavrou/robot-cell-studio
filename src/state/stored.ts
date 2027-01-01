@@ -1,22 +1,27 @@
 /** Finds the plan that comes with an example, when the open cell is exactly that example. */
 import type { Kit, LineInput } from '../cell/acts.ts'
-import { isWalker, sideCell, sideInput } from '../cell/compare.ts'
-import type { Doer, Side } from '../cell/compare.ts'
+import { isWalker, sideCell, sideInput } from '../cell/sides.ts'
+import type { Side } from '../cell/compare.ts'
+import type { Doer } from '../cell/sides.ts'
 import { examples } from '../cell/examples.ts'
 import type { Cell } from '../cell/file.ts'
 import type { Plan, PlanInput } from '../cell/planner.ts'
-import { keyOf, lineInputOf, planInputOf } from '../cell/stored.ts'
+import { keyOf, lineInputOf, movesKeyOf, planInputOf, relined } from '../cell/stored.ts'
 import type { Stored } from '../cell/stored.ts'
 
 const files = import.meta.glob<string>('../cell/plans/*.json', { query: '?url', import: 'default', eager: true })
 
-/** The example each fingerprint belongs to. */
-let known: Map<string, string> | null = null
-function exampleOf(key: string): string | undefined {
+/** The example that a plan belongs to, and its name in the file there. A task is found by everything in it, a line by what its movements depend on. */
+let known: Map<string, { id: string; key: string }> | null = null
+function exampleOf(key: string) {
   known ??= new Map(
     examples.flatMap(({ id, cell, against }) => {
+      const task = planInputOf(cell)
       const sides = against && isWalker(against) ? [cell.robot.model, against].map((who) => sideInput(cell, who, true)) : []
-      return [planInputOf(cell), lineInputOf(cell), ...sides].flatMap((input): [string, string][] => (input ? [[keyOf(input), id]] : []))
+      return [
+        ...(task ? [[keyOf(task), { id, key: keyOf(task) }] as const] : []),
+        ...[lineInputOf(cell), ...sides].flatMap((input) => (input ? [[movesKeyOf(input), { id, key: keyOf(input) }] as const] : [])),
+      ]
     }),
   )
   return known.get(key)
@@ -43,20 +48,21 @@ export const storedExample = (id: string): Promise<Stored> => load(id) ?? Promis
 
 /** Null when there is none. The promise gives null when the file does not load or belongs to another cell. */
 export function storedPlan(input: PlanInput): Promise<Plan | null> | null {
-  const key = keyOf(input)
-  const id = exampleOf(key)
-  return (id && load(id)?.then((s) => (s.task?.key === key ? s.task.plan : null), () => null)) || null
+  const found = exampleOf(keyOf(input))
+  return (found && load(found.id)?.then((s) => (s.task?.key === found.key ? s.task.plan : null), () => null)) || null
 }
 export function storedKit(input: LineInput): Promise<Kit | null> | null {
-  const key = keyOf(input)
-  const id = exampleOf(key)
-  return (id && load(id)?.then((s) => (s.line?.key === key ? s.line.kit : null), () => null)) || null
+  const found = exampleOf(movesKeyOf(input))
+  return (found && load(found.id)?.then((s) => (s.line?.key === found.key ? relined(s.line.kit, input.line) : null), () => null)) || null
 }
 /** One side of a comparison with a humanoid. */
 export function storedSide(cell: Cell, who: Doer): Promise<Side | null> | null {
   const input = sideInput(cell, who, true)
-  const key = input && keyOf(input)
-  const id = key && exampleOf(key)
-  const find = (s: Stored) => s.sides?.find((o) => o.key === key)?.side
-  return (id && load(id)?.then((s) => (find(s) ? { ...find(s)!, cell: sideCell(cell, who, true) } : null), () => null)) || null
+  const found = input && exampleOf(movesKeyOf(input))
+  if (!found) return null
+  const find = (s: Stored): Side | null => {
+    const side = s.sides?.find((o) => o.key === found.key)?.side
+    return side ? { ...side, kit: side.kit && relined(side.kit, input.line), cell: sideCell(cell, who, true) } : null
+  }
+  return load(found.id)?.then(find, () => null) ?? null
 }

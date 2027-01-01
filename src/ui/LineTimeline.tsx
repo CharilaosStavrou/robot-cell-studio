@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
+import { SHIFTS, breaks } from '../cell/faults.ts'
 import { lastBefore } from '../cell/lineFrame.ts'
 import { clock, nowText } from '../cell/lineWords.ts'
 import type { Run, Span, Why } from '../cell/production.ts'
@@ -9,13 +10,14 @@ import { lineNow, useLine } from '../state/line.ts'
 import { usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { humanoidOf, itemName } from '../cell/items.ts'
+import { repairsOf } from './Breakdowns.tsx'
 import { Buttons, useTimelineHeight } from './Timeline.tsx'
 import './line.css'
 
 const SPEEDS = [1, 4, 16, 60]
 const words: Partial<Record<Why, string>> = {
   act: 'Moves', run: 'Cutting', part: 'No part', door: 'Door', machine: 'Waits', place: 'No place', pallet: 'Pallet', mobile: 'MiR250', crossing: 'MiR250',
-  closing: 'Door', opening: 'Door', unload: 'Finished part', drive: 'Drives', served: 'With the arm', cell: 'Stands', arm: 'Arm in the way', outside: 'Outside', charging: 'Charging',
+  closing: 'Door', opening: 'Door', unload: 'Finished part', drive: 'Drives', served: 'With the arm', cell: 'Stands', arm: 'Arm in the way', outside: 'Outside', charging: 'Charging', broken: 'Repair',
   come: 'Walks', toStation: 'To the station', fromStation: 'Back', spare: 'No spare', swap: 'Swap', empty: 'Battery low',
 }
 
@@ -39,7 +41,12 @@ export default function LineTimeline() {
   else if (line && !ready) {
     title = result ? 'Outdated, working it out again' : 'Working it out'
     text = `Planning every ${me ? 'walk' : 'movement'} and checking it for collisions${progress && !progress.after ? `: ${Math.floor(progress.done)} of ${progress.of}` : ''}.`
-  } else if (ready) [title, text] = ['Ready to play', `${result.outcome.parts} ${me ? 'boxes' : 'parts'} in ${result.line.hours} h. Drag the bar to look at any moment. Breakdowns and people are not simulated.`]
+  } else if (ready) {
+    const { faults, hours } = result.line
+    const made = `${result.outcome.parts} ${me ? 'boxes' : 'parts'} in ${hours} h`
+    title = 'Ready to play'
+    text = breaks(faults) ? `This is shift ${faults.shift} of ${SHIFTS}: ${made}. Red marks are breakdowns.` : `${made}. Drag the bar to look at any moment. Breakdowns can be set in the panel. People are not simulated.`
+  }
   const share = progress && !progress.after ? progress.done / progress.of : 0.03
   return (
     <section ref={box} className="timeline timeline-line" aria-label="Timeline of the production run" data-state={!line ? 'empty' : failure && !outdated ? 'failed' : ready ? 'ready' : 'busy'}>
@@ -97,7 +104,9 @@ function Shift({ run, cycle, arm }: { run: Run; cycle: number; arm: string }) {
     [arm, run.arm],
     ...(run.machine.length ? [['CNC', run.machine] as [string, Span[]]] : []),
     ...(run.mobile.length ? [['MiR250', run.mobile] as [string, Span[]]] : []),
+    ...(['from', 'to'] as const).flatMap((w) => (run.downs[w].length ? [[w === 'from' ? 'Conveyor in' : 'Conveyor out', beltSpans(run, w)] as [string, Span[]]] : [])),
   ]
+  const broken = repairsOf(run)
   return (
     <div className="tl-shift">
       <span className="tl-clock">{clock(time)}</span>
@@ -121,6 +130,9 @@ function Shift({ run, cycle, arm }: { run: Run; cycle: number; arm: string }) {
         onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && at(e)}
       >
         <i style={{ width: `${(time / end) * 100}%` }} />
+        {broken.map((r) => (
+          <s key={`${r.who} ${r.start}`} style={{ left: `${(r.start / end) * 100}%`, width: `${(Math.min(r.seconds, end - r.start) / end) * 100}%` }} />
+        ))}
         <b style={{ left: `${(time / end) * 100}%` }} />
         <em>{clock(end)}</em>
       </div>
@@ -147,9 +159,9 @@ function Shift({ run, cycle, arm }: { run: Run; cycle: number; arm: string }) {
           <div key={name} className="tl-row">
             {visible(spans, from, from + span).map((s) => {
               const [a, b] = [Math.max(0, px(s.start)), Math.min(width, px(s.start + s.seconds))]
-              const label = words[s.why] ?? ''
+              const label = name.startsWith('Conveyor') && s.why === 'drive' ? 'Runs' : (words[s.why] ?? '')
               return (
-                <span key={s.start} className="tl-step" data-state={s.state} data-now={time >= s.start && time < s.start + s.seconds} style={{ left: a, width: b - a }}>
+                <span key={s.start} className="tl-step" data-state={s.state} data-now={!name.startsWith('Conveyor') && time >= s.start && time < s.start + s.seconds} style={{ left: a, width: b - a }}>
                   {b - a > label.length * 7.2 + 8 ? label : ''}
                 </span>
               )
@@ -164,9 +176,20 @@ function Shift({ run, cycle, arm }: { run: Run; cycle: number; arm: string }) {
         <span data-state="blocked">Blocked</span>
         {run.mobile.length > 0 && <span data-state="away">Outside</span>}
         {run.stops.length > 0 && <span data-state="battery">Battery</span>}
+        {broken.length > 0 && <span data-state="down">Broken down</span>}
       </p>
     </div>
   )
+}
+/** A conveyor runs all the time, but for its repairs. */
+function beltSpans(run: Run, who: 'from' | 'to'): Span[] {
+  const out: Span[] = []
+  let at = 0
+  for (const [a, b] of run.downs[who]) {
+    out.push({ start: at, seconds: a - at, state: 'working', why: 'drive' }, { start: a, seconds: Math.min(b, run.seconds) - a, state: 'down', why: 'broken' })
+    at = Math.min(b, run.seconds)
+  }
+  return [...out, { start: at, seconds: run.seconds - at, state: 'working', why: 'drive' }]
 }
 function visible(spans: Span[], a: number, b: number): Span[] {
   const first = Math.max(0, lastBefore(spans, a, (s) => s.start))
