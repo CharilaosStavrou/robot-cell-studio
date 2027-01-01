@@ -2,19 +2,20 @@
  * What the time for one box is made of, over a whole run. Every second of the run belongs to
  * exactly one use, so the parts add up to the time per box: seconds of the run over boxes put down.
  */
-import { actOf, walkOf } from './acts.ts'
+import { keyOf } from './acts.ts'
 import type { Act, ActKind, Kit } from './acts.ts'
+import { brokenWait } from './production.ts'
 import type { Run, Why } from './production.ts'
 import { BOTH } from '../humanoid/gait.ts'
 import type { HumanoidPlan, Stage } from '../humanoid/plan.ts'
 
-/** On foot without and with a turn, both hands at the box, the arm on its way, its gripper closing or opening, and standing still. */
-export type Use = 'walk' | 'turn' | 'lift' | 'move' | 'grip' | 'wait' | 'change' | 'battery'
-export const uses: readonly Use[] = ['walk', 'turn', 'lift', 'move', 'grip', 'wait', 'change', 'battery']
+/** On foot without and with a turn, both hands at the box, the arm on its way, its gripper closing or opening, and standing still. The last one is a repair, its own or that of something it waits for. */
+export type Use = 'walk' | 'turn' | 'lift' | 'move' | 'grip' | 'wait' | 'change' | 'battery' | 'down'
+export const uses: readonly Use[] = ['walk', 'turn', 'lift', 'move', 'grip', 'wait', 'change', 'battery', 'down']
 export const useWords: Record<Use, string> = {
-  walk: 'Walking', turn: 'Turning', lift: 'Lifting and putting down', move: 'Moving', grip: 'Gripping and letting go', wait: 'Waiting', change: 'Pallet change', battery: 'Battery',
+  walk: 'Walking', turn: 'Turning', lift: 'Lifting and putting down', move: 'Moving', grip: 'Gripping and letting go', wait: 'Waiting', change: 'Pallet change', battery: 'Battery', down: 'Breakdown',
 }
-interface Piece {
+export interface Piece {
   from: number
   to: number
   use: Use
@@ -55,7 +56,7 @@ function fill(pieces: Piece[], seconds: number, use: Use): Piece[] {
   return out
 }
 
-const still: Partial<Record<Why, Use>> = { pallet: 'change', toStation: 'battery', fromStation: 'battery', swap: 'battery', charging: 'battery', spare: 'battery', empty: 'battery' }
+const still: Partial<Record<Why, Use>> = { broken: 'down', pallet: 'change', toStation: 'battery', fromStation: 'battery', swap: 'battery', charging: 'battery', spare: 'battery', empty: 'battery' }
 export interface Split {
   /** Boxes put down in the run, and the seconds of the run. */
   boxes: number
@@ -63,30 +64,38 @@ export interface Split {
   /** Seconds of the whole run for each use. */
   all: Record<Use, number>
 }
-export function splitOf(kit: Kit, run: Run): Split {
+/** The pieces of each movement or walk, without the movement itself. That is all that many shifts need. */
+export type Pieces = { acts: Record<string, Piece[]>; come: Piece[] }
+export const piecesOf = ({ walker, acts }: Kit): Pieces => ({
+  acts: walker ? Object.fromEntries(Object.entries(walker.acts).map(([key, a]) => [key, piecesOfWalk(a.walk)])) : Object.fromEntries(Object.entries(acts).map(([key, a]) => [key, piecesOfAct(a)])),
+  come: walker?.come ? piecesOfWalk(walker.come) : [],
+})
+const known = new WeakMap<object, Pieces>()
+export function splitOf(kit: Pick<Kit, 'layout' | 'moves' | 'acts' | 'walker'>, run: Run, pieces?: Pieces): Split {
   const all = Object.fromEntries(uses.map((u) => [u, 0])) as Record<Use, number>
-  const known = new Map<unknown, Piece[]>()
-  /** The first seconds of a walk or a movement. What is cut off at the end of the run does not count. */
-  const count = (key: unknown, pieces: () => Piece[], seconds: number) => {
-    let list = known.get(key)
-    if (!list) known.set(key, (list = pieces()))
-    for (const p of list) all[p.use] += Math.max(0, Math.min(p.to, seconds) - p.from)
+  const whole = kit.walker?.acts ?? kit.acts
+  let of = pieces ?? known.get(whole)
+  if (!of) known.set(whole, (of = piecesOf(kit as Kit)))
+  /** What falls between two seconds of a walk or a movement. What is cut off at the end of the run does not count. */
+  const count = (list: readonly Piece[], from: number, to: number) => {
+    for (const p of list) all[p.use] += Math.max(0, Math.min(p.to, to) - Math.max(p.from, from))
   }
   const began = new Map<number, [ActKind, number]>()
   const machine = kit.layout.line.machine !== null
   run.first.forEach((t, n) => began.set(t, [machine ? 'load' : 'move', n]))
   run.second.forEach((t, n) => began.set(t, ['unload', n]))
-  const walk = (plan: HumanoidPlan, seconds: number) => count(plan, () => piecesOfWalk(plan), seconds)
+  // After a repair a movement goes on where it was.
+  let [list, done]: [readonly Piece[], number] = [of.come, 0]
   for (const s of run.arm) {
-    if (s.why === 'come') walk(kit.walker!.come!, s.seconds)
-    else if (s.why !== 'act') all[still[s.why] ?? 'wait'] += s.seconds
-    else {
-      const [kind, n] = began.get(s.start)!
-      if (kit.walker) walk(walkOf(kit, n).walk, s.seconds)
-      else {
-        const act = actOf(kit, kind, n)
-        count(act, () => piecesOfAct(act), s.seconds)
-      }
+    if (s.why === 'come' || s.why === 'act') {
+      const next = s.why === 'act' ? began.get(s.start) : undefined
+      if (next) [list, done] = [of.acts[keyOf(kit, ...next)], 0]
+      count(list, done, done + s.seconds)
+      done += s.seconds
+    } else {
+      const broken = brokenWait(run, s)
+      all.down += broken
+      all[still[s.why] ?? 'wait'] += s.seconds - broken
     }
   }
   return { boxes: run.done.filter((t) => t <= run.seconds).length, seconds: run.seconds, all }
