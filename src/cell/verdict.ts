@@ -47,8 +47,15 @@ export function mainReason(slow: Told, fast: Told): Group {
   return (Object.keys(groups) as Group[]).reduce((best, g) => (more(g) > more(best) + 1e-9 ? g : best))
 }
 
-/** Null while one of them is still being planned. */
-export function verdict(pair: readonly [Told, Told], hours: number): Verdict {
+/** The same words for steel blocks, which are no boxes. */
+export const naming = (boxes: boolean) => (text: string) => (boxes ? text : text.replace(/\bbox\b/g, 'part').replace(/\bboxes\b/g, 'parts').replace(/\bBoxes\b/g, 'Parts'))
+
+export function verdict(pair: readonly [Told, Told], hours: number, boxes = true): Verdict {
+  const { head, more } = inBoxes(pair, hours)
+  const say = naming(boxes)
+  return { head: say(head), more: say(more) }
+}
+function inBoxes(pair: readonly [Told, Told], hours: number): Verdict {
   const [a, b] = pair
   const long = `In ${hours} h`
   const able = pair.filter((t) => !t.why)

@@ -7,7 +7,7 @@ import { secs } from '../cell/secs.ts'
 import { STARVED, enoughFor, waitsForBoxes } from '../cell/enough.ts'
 import { perBox, useWords, uses } from '../cell/split.ts'
 import type { Use } from '../cell/split.ts'
-import { the as named, verdict } from '../cell/verdict.ts'
+import { the as named, naming, verdict } from '../cell/verdict.ts'
 import type { Told } from '../cell/verdict.ts'
 import { catalog } from '../robots/catalog.ts'
 import { TURN_SPEED, WALK_SPEED, humanoidCatalog } from '../robots/humanoidCatalog.ts'
@@ -20,6 +20,8 @@ export const nameOf = (who: Doer) => (isWalker(who) ? humanoidCatalog[who].short
 /** With its article, inside a sentence. */
 const the = (who: Doer) => named({ who, name: nameOf(who) })
 type Pair<T> = readonly [T, T]
+/** What the line moves, in words: boxes, or parts when they are of metal. */
+const useSay = () => naming(useCompare((s) => s.cell?.line?.part.make !== 'metal'))
 
 const noTime = Object.fromEntries(uses.map((u) => [u, 0])) as Record<Use, number>
 function told(side: Side, w: Worked | null): Told {
@@ -30,11 +32,12 @@ export const workedOf = (side: Side | null, every: number | null) => (side?.kit 
 
 /** At the top: who puts down more and why, and that only one robot stands in each cell. */
 export function VerdictText({ sides, pair }: { sides: Pair<Side | null>; pair: Pair<Doer> }) {
-  const { every, cell } = useCompare()
+  const [every, cell] = [useCompare((s) => s.every), useCompare((s) => s.cell)]
+  const say = useSay()
   const [a, b] = sides
   const hours = cell!.line!.hours
   if (!a || !b) return <section className="verdict" aria-live="polite" />
-  const { head, more } = verdict([told(a, workedOf(a, every)), told(b, workedOf(b, every))], hours)
+  const { head, more } = verdict([told(a, workedOf(a, every)), told(b, workedOf(b, every))], hours, cell!.line!.part.make !== 'metal')
   const walker = pair.find(isWalker)
   const arm = pair.find((p) => !isWalker(p))
   const added = sides.find((s) => s?.added)?.added
@@ -44,7 +47,7 @@ export function VerdictText({ sides, pair }: { sides: Pair<Side | null>; pair: P
       {more && <p>{more}</p>}
       {walker && (
         <p className="note-small">
-          Only the robot that does the job stands in its cell{arm && `: ${the(arm)} without ${the(walker)} and the battery station, ${the(walker)} without the stand of ${the(arm)}`}. Everything else is the same, also the places of the boxes.
+          Only the robot that does the job stands in its cell{arm && `: ${the(arm)} without ${the(walker)} and the battery station, ${the(walker)} without the stand of ${the(arm)}`}. Everything else is the same, also the places of the {say('boxes')}.
           {added && ` ${added.map((x) => (x === 'battery' ? 'a battery station' : the(walker))).join(' and ').replace(/^./, (c) => c.toUpperCase())} ${added.length > 1 ? 'are' : 'is'} not in your cell, so the app put ${added.length > 1 ? 'them' : 'it'} there for this comparison.`}
         </p>
       )}
@@ -55,7 +58,7 @@ export function VerdictText({ sides, pair }: { sides: Pair<Side | null>; pair: P
       )}
       {every !== null && (
         <p className="note-small">
-          Compared with a new box every {secs(every)}, and not every {secs(cell!.line!.belt.interval)} as in your cell.{' '}
+          Compared with a new {say('box')} every {secs(every)}, and not every {secs(cell!.line!.belt.interval)} as in your cell.{' '}
           <button className="link" onClick={() => useCompare.setState({ every: null })}>
             Back to every {secs(cell!.line!.belt.interval)}
           </button>
@@ -67,7 +70,8 @@ export function VerdictText({ sides, pair }: { sides: Pair<Side | null>; pair: P
 
 /** One bar for each side. Both have the same scale, so the longer one takes longer for a box. */
 export function Splits({ sides }: { sides: Pair<Side | null> }) {
-  const { every, cell } = useCompare()
+  const [every, cell] = [useCompare((s) => s.every), useCompare((s) => s.cell)]
+  const say = useSay()
   const all = sides.map((s) => workedOf(s, every))
   const boxes = all.map((w) => w && perBox(w.split))
   const longest = Math.max(...boxes.map((b) => b?.seconds ?? 0))
@@ -80,8 +84,8 @@ export function Splits({ sides }: { sides: Pair<Side | null> }) {
   if (!longest) return null
   return (
     <section className="split">
-      <h3>The time for one box</h3>
-      <p className="note-small">The whole shift, divided by the boxes that were put down. Both bars have the same scale.</p>
+      <h3>{say('The time for one box')}</h3>
+      <p className="note-small">{say('The whole shift, divided by the boxes that were put down. Both bars have the same scale.')}</p>
       {sides.map((side, i) => {
         const [w, box] = [all[i], boxes[i]]
         if (!side || !w || !box) return <div key={i} className="split-side" />
@@ -94,7 +98,7 @@ export function Splits({ sides }: { sides: Pair<Side | null> }) {
               <strong>{nameOf(side.robot)}</strong>
               <span>{box.seconds.toFixed(1)} s</span>
             </header>
-            <div className="split-bar" role="img" aria-label={`${nameOf(side.robot)}, ${box.seconds.toFixed(1)} seconds for one box: ${shown.map((u) => `${useWords[u].toLowerCase()} ${box.of[u].toFixed(1)}`).join(', ')}`}>
+            <div className="split-bar" role="img" aria-label={`${nameOf(side.robot)}, ${box.seconds.toFixed(1)} seconds for one ${say('box')}: ${shown.map((u) => `${useWords[u].toLowerCase()} ${box.of[u].toFixed(1)}`).join(', ')}`}>
               {shown.map((u) => (
                 <i key={u} data-use={u} style={{ width: `${(box.of[u] / longest) * 100}%` }} title={`${useWords[u]}: ${box.of[u].toFixed(1)} s`} />
               ))}
@@ -110,11 +114,11 @@ export function Splits({ sides }: { sides: Pair<Side | null> }) {
             </ul>
             {starved && (
               <div className="starved" role="status">
-                <strong>The {cell!.items.find((x) => x.id === cell!.line!.from)?.kind === 'table' ? 'supply of boxes' : 'conveyor'} limits this side.</strong> A new box comes every {secs(interval)}, so {the(side.robot)} waits {box.of.wait.toFixed(1)} s for each one. It could do more.
+                <strong>The {cell!.items.find((x) => x.id === cell!.line!.from)?.kind === 'table' ? say('supply of boxes') : 'conveyor'} limits this side.</strong> A new {say('box')} comes every {secs(interval)}, so {the(side.robot)} waits {box.of.wait.toFixed(1)} s for each one. It could do more.
                 {enough !== null ? (
                   <div>
                     <button className="button" onClick={() => useCompare.setState({ every: enough })}>
-                      Compare with enough boxes for both
+                      {say('Compare with enough boxes for both')}
                     </button>
                   </div>
                 ) : (
@@ -134,7 +138,8 @@ const [H, LEFT, RIGHT, TOP, FLOOR] = [210, 44, 92, 12, 182]
 const wide = () => (window.innerWidth > 860 ? 560 : Math.max(330, window.innerWidth - 24))
 /** Boxes put down so far, hour by hour, with the stops for the battery. A press shows that moment in both cells. */
 export function Rise({ sides }: { sides: Pair<Side | null> }) {
-  const { every, cell } = useCompare()
+  const [every, cell] = [useCompare((s) => s.every), useCompare((s) => s.cell)]
+  const say = useSay()
   const W = wide()
   const time = useCompare((s) => Math.round(s.time / 20) * 20)
   const box = useRef<SVGSVGElement>(null)
@@ -169,15 +174,15 @@ export function Rise({ sides }: { sides: Pair<Side | null> }) {
   const shown = over ?? (time > 0 ? time : null)
   return (
     <section className="rise">
-      <h3>Boxes put down over the shift</h3>
+      <h3>{say('Boxes put down over the shift')}</h3>
       <p className="note-small" style={{ margin: 0 }}>
-        {shown === null ? 'Circles: it goes to change or charge its battery.' : `After ${span(shown)}: ${there.map((l) => `${nameOf(l.who)} ${count(l.i, shown).toLocaleString('en-US')}`).join(', ')}.`}
+        {shown === null ? (runs.some((r) => r?.stops.length) ? 'Circles: it goes to change or charge its battery.' : 'Press on a moment to see it in both cells.') : `After ${span(shown)}: ${there.map((l) => `${nameOf(l.who)} ${count(l.i, shown).toLocaleString('en-US')}`).join(', ')}.`}
       </p>
       <svg
         ref={box}
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label={`Boxes put down over ${hours} h. ${there.map((l) => `${nameOf(l.who)} ${l.n}${runs[l.i]!.stops.length ? `, with ${runs[l.i]!.stops.length} battery stops` : ''}`).join('. ')}.`}
+        aria-label={`${say('Boxes put down over')} ${hours} h. ${there.map((l) => `${nameOf(l.who)} ${l.n}${runs[l.i]!.stops.length ? `, with ${runs[l.i]!.stops.length} battery stops` : ''}`).join('. ')}.`}
         onPointerMove={(e) => setOver(at(e))}
         onPointerLeave={() => setOver(null)}
         onPointerDown={(e) => useCompare.setState({ time: at(e), playing: false })}
@@ -221,7 +226,7 @@ export function Rise({ sides }: { sides: Pair<Side | null> }) {
 
 /** What nobody should read into the numbers. */
 export function NotIn({ pair }: { pair: Pair<Doer> }) {
-  const { cell } = useCompare()
+  const cell = useCompare((s) => s.cell)
   const walks = mixedOf(pair)
   const line = cell!.line!
   const pace = humanoidOf(cell!.items)?.pace ?? WALK_SPEED.usual

@@ -58,6 +58,11 @@ describe('the sentence at the top', () => {
     expect(verdict([{ ...arm, why: 'Too heavy.', boxes: 0 }, apollo], 8).head).toBe('Only Apollo can do this job here: 514 boxes in 8 h, 64.3 per hour. The UR10e cannot.')
     expect(verdict([{ ...arm, why: 'a' }, { ...apollo, why: 'b' }], 8).head).toBe('Neither the UR10e nor Apollo can do this job here.')
   })
+  it('speaks of parts when they are no boxes', () => {
+    const { head, more } = verdict([arm, apollo], 8, false)
+    expect(head).toMatch(/^In 8 h the UR10e puts down 1,600 parts and .* for each part\.$/)
+    expect(head + more).not.toMatch(/box/)
+  })
   it('never praises anybody', () => {
     const all = [arm, apollo, g1].flatMap((a) => [arm, apollo, g1].filter((b) => b !== a).map((b) => verdict([a, b], 8))).map((v) => v.head + v.more).join(' ')
     expect(all).not.toMatch(/better|best|advantage|flexible|only \d|even|wins/i)

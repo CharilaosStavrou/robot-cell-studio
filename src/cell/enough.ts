@@ -13,13 +13,15 @@ export function waitsForBoxes(run: Run): number {
 }
 /** The longest time in whole seconds from one box to the next that keeps all of them busy, or null when even a full belt is too slow. */
 export function enoughFor(kits: readonly Kit[], now: number): number | null {
-  for (let every = Math.ceil(now) - 1; every >= 1; every--) {
-    const busy = kits.every((kit) => {
-      const { line } = kit.layout
-      const run = simulate(timingOf(kit, { ...line, belt: { ...line.belt, interval: every } }), line.hours * 3600)
-      return waitsForBoxes(run) * run.seconds < 1
-    })
-    if (busy) return every
+  const runWith = (kit: Kit, interval: number) => {
+    const { line } = kit.layout
+    return simulate(timingOf(kit, { ...line, belt: { ...line.belt, interval } }), line.hours * 3600)
   }
+  const waits = (run: Run) => waitsForBoxes(run) * run.seconds >= 1
+  const full = kits.map((kit) => runWith(kit, 1))
+  if (full.some(waits)) return null
+  // Nobody can have fewer boxes than the quickest one puts down, so the search begins there.
+  const quickest = Math.min(...full.map((run) => run.seconds / Math.max(1, run.done.filter((t) => t <= run.seconds).length)))
+  for (let every = Math.min(Math.ceil(now) - 1, Math.ceil(quickest)); every >= 1; every--) if (!kits.some((kit) => waits(runWith(kit, every)))) return every
   return null
 }

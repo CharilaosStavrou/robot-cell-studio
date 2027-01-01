@@ -104,7 +104,7 @@ Three findings of the review are built in.
 
 **Both use the same places.** An arm puts boxes 20 mm apart, a humanoid leaves 200 mm for its hands. So the two stacks were not the same. Next to a humanoid the arm now uses the places of the humanoid, and its place on the belt (`hands` in the line, never saved). That changes the arm in the test cell from 190.0 to 203.6 per hour, because it has more room at place 4.
 
-**2. Turning speed.** 45 degrees per second for both robots and for every walking speed (`TURN_SPEED`). Apollo had 40 and the G1 had 52. All steps of a turn are alike and take as long as the speed says: for half a turn Apollo takes 7 steps of 0.57 s and the G1 takes 10 of 0.4 s. A step takes at least 0.48 and 0.32 s, so a turn of a few degrees is slower. Both can do it: joint limits, joint speeds, collisions and standing feet are checked as before. The example with the humanoid is planned again, the other seven files are the same byte for byte.
+**2. Turning speed.** 45 degrees per second for both robots and for every walking speed (`TURN_SPEED`). Apollo had 40 and the G1 had 52. All steps of a turn are alike and take as long as the speed says: for half a turn Apollo takes 7 steps of 0.57 s and the G1 takes 10 of 0.4 s. A step takes at least 0.48 and 0.32 s, so a turn of a few degrees is slower. Both can do it: joint limits, joint speeds, collisions and standing feet are checked as before. The example with the humanoid is planned again. The other seven examples stay as they are, and their six files are the same byte for byte (the heavy part has none).
 
 **3. The conveyor.** A side that waits for boxes for more than 1 % of the shift says so, with the seconds per box. One button compares both with enough boxes: the longest interval in whole seconds at which nobody waits. The cell keeps its own interval.
 
@@ -148,6 +148,10 @@ Pictures 6 to 10 in [`docs/review/5b`](review/5b).
 - **PDF, "Credits and method", README:** the turning speed stands next to the walking speed, as an assumption. The README has the production with a humanoid, the vacuum gripper, the comparison and the new limits.
 - **Keyboard:** open the example, change a robot, stop the planning and close, all without a mouse. **Phone:** both cells on top of each other, nothing wider than the screen.
 - **First page:** 4477.3 kB, `main` has 4487.3 kB. The styles of the comparison are loaded with it now.
+
+**Planning a comparison** from nothing, in the built app on this computer with 4 cores and no graphics card: UR10e against Apollo 29 s, against the G1 39 s. The arm takes about 2 s of that. With "Stop planning" and a bar. More boxes for both sides, another interval or other batteries take no time.
+
+**Found in the built app:** a value that was a new one at every look stopped the whole comparison from being drawn. No test saw it, because none drew the screen. `tests/compare-screen.test.ts` draws it now and fails for such a value.
 
 **Not built, only worked out: walking in a curve.** Taken from the planned steps of the test cell. Each box has 8 turns of about 85 degrees, 15 s in all. A curve of 0.9 m radius at 45 degrees per second needs a straight piece ahead before and after the corner. Where there is one, curves save 5.7 s per box for Apollo (64 to 72 per hour) and 6.8 s for the G1 (68 to 78). The turn of about 170 degrees after stepping back from the belt, and the ones right at the pallet, stay. It would change the footsteps, the lane that is kept free for the box, both stored plans with a humanoid and most of the tests, and it adds one more assumption that no maker gives.
 

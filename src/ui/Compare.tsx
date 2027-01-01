@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import './compare.css'
 import { isWalker } from '../cell/compare.ts'
 import type { Doer, Side } from '../cell/compare.ts'
@@ -56,7 +57,8 @@ const rows: Row[] = [
 ]
 
 export default function Compare() {
-  const { cell, job, pair, sides, every, choose, open, close } = useCompare()
+  // Not the time: it changes with every picture while it plays.
+  const { cell, job, pair, sides, every, choose, open, close } = useCompare(useShallow(({ cell, job, pair, sides, every, choose, open, close }) => ({ cell, job, pair, sides, every, choose, open, close })))
   const ref = useRef<HTMLDialogElement>(null)
   const setStudio = useStudio((s) => s.set)
   useEffect(() => {
