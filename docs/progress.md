@@ -71,7 +71,7 @@ The runs come out a little above the sum by hand, because a repair that goes on 
 
 # Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
 
-Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before the OK. This file says what is done and what comes next. The notes of phase 5A follow below.
+Branch `phase-5b-humanoid-or-arm`, merged into `main`. This file says what is done and what comes next. The notes of phase 5A follow below.
 
 ## Status
 
@@ -81,7 +81,7 @@ Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before 
 | 2. Vacuum gripper for the arms | done |
 | 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | done, OK on 1 January 2027 |
 | 4. "Humanoid or arm?" | done |
-| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | done, waits for the OK to merge |
+| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | done, OK for the merge on 1 January 2027 |
 
 Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 
@@ -121,8 +121,6 @@ Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 - Read again too: the G1 with 9000 mAh, 54 V and 5 A, about 2 h (Unitree), and Apollo with batteries that are swapped after 4 h (Apptronik, press release of 2023).
 
 ## Step 3, a humanoid in "Production"
-
-Pictures: [`docs/review/5b`](review/5b).
 
 - **Who does it** is a choice at the top of the panel: the arm, Apollo or the G1. `by: 'humanoid'` in the line, with `power` for its batteries once they are changed. Cells without these words are as before.
 - **One walk for each place** (`src/humanoid/line.ts`): it waits at one spot in front of the boxes, takes a box, puts it on its place and comes back to that spot without standing still in between. `CarryInput` in `task.ts` has three new optional fields for that: `back`, `facing` and `arm`. Without them the planner does what it did, and the stored plan of the example is the same byte for byte.
@@ -173,7 +171,7 @@ Three findings of the review are built in.
 
 **1. Only the robot that does the job stands in its cell.** `alone` in `LineInput` plans a humanoid without the stand and the arm, and the side of an arm gets the cell without humanoid and station (`sideCell` in `src/cell/compare.ts`). When the cell has no humanoid or no station, the comparison puts them where they are needed and says so. The cell of the user stays as it is.
 
-**Both use the same places.** An arm puts boxes 20 mm apart, a humanoid leaves 200 mm for its hands. So the two stacks were not the same. Next to a humanoid the arm now uses the places of the humanoid, and its place on the belt (`hands` in the line, never saved). That changes the arm in the test cell from 190.0 to 203.6 per hour, because it has more room at place 4.
+**Both use the same places.** An arm puts boxes 20 mm apart, a humanoid leaves 200 mm for its hands. So the two stacks were not the same. Next to a humanoid the arm now uses the places of the humanoid, and its place on the belt (`hands` in the line, never saved). That changes the arm in the test cell from 190.0 to 203.6 per hour, because it has more room at place 4. It stays like this, decided with the OK for the merge.
 
 **2. Turning speed.** 45 degrees per second for both robots and for every walking speed (`TURN_SPEED`). Apollo had 40 and the G1 had 52. All steps of a turn are alike and take as long as the speed says: for half a turn Apollo takes 7 steps of 0.57 s and the G1 takes 10 of 0.4 s. A step takes at least 0.48 and 0.32 s, so a turn of a few degrees is slower. Both can do it: joint limits, joint speeds, collisions and standing feet are checked as before. The example with the humanoid is planned again. The other seven examples stay as they are, and their six files are the same byte for byte (the heavy part has none).
 
@@ -210,8 +208,6 @@ Three findings of the review are built in.
 
 ## Step 5, the ninth example and the rest
 
-Pictures 6 to 10 in [`docs/review/5b`](review/5b).
-
 - **"Humanoid or arm?"** is the test cell of the review, UR10e with the vacuum gripper against Apollo. Its file holds the production of the cell and both sides of the comparison (`sides` in `src/cell/stored.ts`). It opens without planning: no planning worker starts.
 - A box every 8 s is more than either side takes away, so the conveyor does not decide. A test holds that.
 - **Start page:** the first example takes a row and the last two share one, so nine fill every row.
@@ -238,7 +234,9 @@ Pictures 6 to 10 in [`docs/review/5b`](review/5b).
 
 **Found in the built app:** a value that was a new one at every look stopped the whole comparison from being drawn. No test saw it, because none drew the screen. `tests/compare-screen.test.ts` draws it now and fails for such a value.
 
-**Not built, only worked out: walking in a curve.** Taken from the planned steps of the test cell. Each box has 8 turns of about 85 degrees, 15 s in all. A curve of 0.9 m radius at 45 degrees per second needs a straight piece ahead before and after the corner. Where there is one, curves save 5.7 s per box for Apollo (64 to 72 per hour) and 6.8 s for the G1 (68 to 78). The turn of about 170 degrees after stepping back from the belt, and the ones right at the pallet, stay. It would change the footsteps, the lane that is kept free for the box, both stored plans with a humanoid and most of the tests, and it adds one more assumption that no maker gives.
+## Ideas for later
+
+**Walking in a curve.** Not built, only worked out. Taken from the planned steps of the test cell. Each box has 8 turns of about 85 degrees, 15 s in all. A curve of 0.9 m radius at 45 degrees per second needs a straight piece ahead before and after the corner. Where there is one, curves save 5.7 s per box for Apollo (64 to 72 per hour) and 6.8 s for the G1 (68 to 78). The turn of about 170 degrees after stepping back from the belt, and the ones right at the pallet, stay. It would change the footsteps, the lane that is kept free for the box, both stored plans with a humanoid and most of the tests, and it adds one more assumption that no maker gives.
 
 # Phase 5A: two humanoid robots
 
