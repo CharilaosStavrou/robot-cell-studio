@@ -7,7 +7,7 @@ import { quatFromAxisAngle, quatMul, rotate, toDeg, toRad } from '../kinematics/
 import type { Vec3 } from '../kinematics/math.ts'
 import { catalog } from '../robots/catalog.ts'
 import { GRIPPER_CLOSED, armModel, models } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { STAND_HEIGHT, armHits, itemsOverlap } from './check.ts'
 import type { ArmHits, Place } from './check.ts'
 import { halfExtent, surfaces, toCell, toItem, wrapTurn } from './items.ts'
@@ -67,21 +67,23 @@ const TIP = (() => {
 const GRIP_DEPTH = 0.03
 const AIR = 0.003
 
-/** Height of the grip above the underside of a part. The fingertips stay clear of what it stands on. */
-export const gripHeight = (part: Pick<Item, 'size'>) =>
-  Math.max(TIP + AIR, part.size[2] - Math.min(GRIP_DEPTH, part.size[2] / 2))
+/** Height of the grip above the underside of a part. The fingertips stay clear of what it stands on. Cups lie on its top. */
+export const gripHeight = (part: Pick<Item, 'size'>, hand?: Hand) =>
+  hand ? part.size[2] : Math.max(TIP + AIR, part.size[2] - Math.min(GRIP_DEPTH, part.size[2] / 2))
 
 /** The sides of a part the fingers can close across, the narrower one first. */
-export function gripSides({ size }: Pick<Item, 'size'>): (0 | 1)[] {
+export function gripSides({ size }: Pick<Item, 'size'>, hand?: Hand): (0 | 1)[] {
   const narrow = size[0] < size[1] ? 0 : 1
+  // The vacuum gripper is square, so it can hold a part turned either way.
+  if (hand) return [narrow, narrow ? 0 : 1]
   return ([narrow, 1 - narrow] as (0 | 1)[]).filter((k, i) => i === 0 || fitsFingers(size[k]))
 }
 
 /** Every way to take a part from above, in the robot base frame: across each side that fits, both ways round. */
-export function gripPoses(part: Item, place: Place): Pose[] {
+export function gripPoses(part: Item, place: Place, hand?: Hand): Pose[] {
   const [x, y] = toItem(place, part.x, part.y)
-  const pos: Vec3 = [x, y, part.z + gripHeight(part) - STAND_HEIGHT]
-  return gripSides(part).flatMap((k) =>
+  const pos: Vec3 = [x, y, part.z + gripHeight(part, hand) - STAND_HEIGHT]
+  return gripSides(part, hand).flatMap((k) =>
     [0, 180].map((flip): Pose => {
       // The fingers close along Y of the tool, and Z of the tool points down.
       const yaw = toRad(part.turn - place.turn + (k === 1 ? 0 : 90) + flip)
@@ -106,14 +108,14 @@ export const SEEDS = 40
 const touching = (h: ArmHits) => h.self.length + h.floor.length + h.stand.length + h.items.length
 
 /** Can the arm hold the part here, with the gripper pointing straight down? */
-export function reachPart(robot: RobotId, part: Item, place: Place, items: readonly Item[]): Reach {
-  const model = armModel(robot, true)
+export function reachPart(robot: RobotId, part: Item, place: Place, items: readonly Item[], hand?: Hand): Reach {
+  const model = armModel(robot, true, hand)
   const others = items.filter((i) => i.id !== part.id)
-  const poses = gripPoses(part, place)
+  const poses = gripPoses(part, place, hand)
   let best: { joints: number[]; hits: ArmHits; count: number } | null = null
   for (const pose of poses) {
     for (const joints of solvePostures(model, model.ready, pose, SEEDS)) {
-      const hits = armHits({ model: robot, gripper: true, closed: false, joints }, place, others)
+      const hits = armHits({ model: robot, gripper: true, hand, closed: false, joints }, place, others)
       const count = touching(hits)
       if (count === 0) return { ok: true, joints, hits: null, short: 0, tilt: 0 }
       if (!best || count < best.count) best = { joints, hits, count }
@@ -154,10 +156,10 @@ function reachReason(robot: RobotId, r: Reach, where: string, items: readonly It
 }
 
 /** Checks one arm on the place of the robot: rated load, then both ends of the task. */
-export function assess(robot: RobotId, part: Item, dropped: Item, place: Place, items: readonly Item[]): Fit {
-  const check = checkPart(part, robot)
-  const pick = reachPart(robot, part, place, items)
-  const drop = reachPart(robot, dropped, place, items)
+export function assess(robot: RobotId, part: Item, dropped: Item, place: Place, items: readonly Item[], hand?: Hand): Fit {
+  const check = checkPart(part, robot, true, hand)
+  const pick = reachPart(robot, part, place, items, hand)
+  const drop = reachPart(robot, dropped, place, items, hand)
   const load = check.problems.find((p) => p.what === 'arm' || p.what === 'unverified')
   const share = check.share === null ? '' : ` (${percent(check.share)})`
   const reasons: Reason[] = [

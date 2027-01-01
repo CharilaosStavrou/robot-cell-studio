@@ -178,8 +178,10 @@ function PointRow({ node, index }: { node: Point; index: number }) {
 }
 
 /** Of some parts, the one that leaves the fingers the least room. */
-const widest = (items: readonly Item[], ids: string[]): Item | null =>
-  items.filter((i) => ids.includes(i.id)).sort((a, b) => aimOf(a, true).room - aimOf(b, true).room)[0] ?? null
+const widest = (items: readonly Item[], ids: string[]): Item | null => {
+  const { hand } = useStudio.getState()
+  return items.filter((i) => ids.includes(i.id)).sort((a, b) => aimOf(a, true, hand).room - aimOf(b, true, hand).room)[0] ?? null
+}
 
 /** What one round takes out of the battery. */
 function BatteryNote({ load }: { load: number }) {

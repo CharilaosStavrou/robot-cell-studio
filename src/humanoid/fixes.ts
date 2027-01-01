@@ -57,7 +57,7 @@ export function crewFixes(input: PlanInput, failure: Failure): Fix[] {
   }
   /** Give this part to the arm. */
   const byArm = (): Fix | null => {
-    if (!checkPart(part, input.robot).ok || !input.gripper) return null
+    if (!checkPart(part, input.robot, true, input.hand).ok || !input.gripper) return null
     const next = moves.map((m, i) => {
       if (i !== failure.move) return m
       const { by: _, ...rest } = m

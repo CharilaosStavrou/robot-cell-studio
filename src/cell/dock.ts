@@ -8,6 +8,8 @@ import { gripSides } from './fit.ts'
 import { itemsOverlap } from './check.ts'
 import type { Item } from './items.ts'
 import type { Point } from './route.ts'
+import { VACUUM } from '../robots/models.ts'
+import type { Hand } from '../robots/models.ts'
 
 export const DOCK = {
   /** Metres from the robot to the marker, and the size of the plate. */
@@ -47,16 +49,17 @@ export function markersOf(nodes: readonly Point[], mir: Item, items: readonly It
 const EDGE = 0.4
 export interface Aim {
   marker: boolean
-  /** Millimetres a part may be away from where the arm expects it, and the room beside it between the open fingers. */
+  /** Millimetres a part may be away from where the arm expects it, and the room beside it between the open fingers. For cups, how far they may be off its middle. */
   off: number
   room: number
   ok: boolean
 }
 /** Does the arm still find the parts when the mobile robot stops as far off as it may? */
-export function aimOf(part: Pick<Item, 'size'>, marker: boolean): Aim {
+export function aimOf(part: Pick<Item, 'size'>, marker: boolean, hand?: Hand): Aim {
   const { dockAt, dockTurn, stopAt, stopTurn, stopX } = mirSpecs
   const [far, turn] = marker ? [dockAt.value, dockTurn.value] : [Math.max(stopAt.value, stopX.value), stopTurn.value]
   const off = far + Math.sin((turn * Math.PI) / 180) * EDGE * 1000
-  const room = (gripperSpecs.stroke.value - part.size[gripSides(part)[0]] * 1000) / 2
+  const narrow = part.size[gripSides(part)[0]] * 1000
+  const room = (hand ? narrow - VACUUM.least * 1000 : gripperSpecs.stroke.value - narrow) / 2
   return { marker, off, room, ok: off <= room }
 }

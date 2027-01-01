@@ -1,5 +1,5 @@
 import { catalog, extras } from '../robots/catalog.ts'
-import { humanoidCatalog, DEX3_PAGE, HONEST } from '../robots/humanoidCatalog.ts'
+import { humanoidCatalog, DEX3_PAGE, HONEST, TURN_SPEED, WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
 import { parts } from '../robots/models.ts'
 import type { ModelId } from '../robots/models.ts'
@@ -107,6 +107,16 @@ export function Credits() {
         </a>{' '}
         with 500 g on a 5 cm cylinder. The fingers of Apollo do not move, because the joints in its model are fixed.
       </p>
+      <p className="lead">
+        Assumed, because no maker gives a value: both humanoids walk at {WALK_SPEED.usual} m/s and turn on the spot at {TURN_SPEED} degrees per second. The time for
+        bending and gripping, for a battery swap and for charging is assumed too. The battery goes down evenly from the one number that each maker gives.
+      </p>
+      <h3>How a humanoid is compared with an arm</h3>
+      <p className="lead">
+        Each side has only the robot that does the job in its cell. The boxes, their places and the shift are the same. The sentence at the top is made from
+        the calculated times only. Cost, safety, grip and balance while walking are not in it. A difference between Apollo and the G1 comes from our assumptions
+        and from their size, not from measured speeds.
+      </p>
       <h3>How collisions are found</h3>
       <p className="lead">
         Every link and object is replaced by a few simple solid shapes, and the app checks whether these overlap in the pose
@@ -114,8 +124,8 @@ export function Credits() {
         up to about 20 mm early, and a light touch can be missed.
       </p>
       <p className="lead">
-        Tables, conveyors, boxes, pallets, fences and the CNC machine are generic shapes drawn for this app. The gripper is
-        shown without the adapter plate some robots need.
+        Tables, conveyors, boxes, pallets, fences, the CNC machine, the vacuum gripper and the battery station are generic shapes drawn for this app. The
+        numbers of the vacuum gripper are those of the OnRobot VG10. The grippers are shown without the adapter plate some robots need.
       </p>
     </Modal>
   )

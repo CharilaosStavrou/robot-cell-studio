@@ -5,7 +5,7 @@
 import { toRad } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 
-export type Kind = 'table' | 'conveyor' | 'pallet' | 'box' | 'fence' | 'cnc' | 'mir' | 'apollo' | 'g1'
+export type Kind = 'table' | 'conveyor' | 'pallet' | 'box' | 'fence' | 'cnc' | 'mir' | 'apollo' | 'g1' | 'battery'
 
 export interface Item {
   id: string
@@ -36,9 +36,11 @@ export interface Hood {
 }
 
 /** Ready-made parts. A part with another size or weight than its preset counts as custom. */
-export type Make = 'carton' | 'metal' | 'crate'
+export type Make = 'carton' | 'large' | 'metal' | 'crate'
 export const presets: Record<Make, { label: string; size: Vec3; weight: number }> = {
   carton: { label: 'Small carton', size: [0.2, 0.08, 0.12], weight: 0.5 },
+  /** For two hands, or for a vacuum gripper. */
+  large: { label: 'Large carton', size: [0.4, 0.3, 0.25], weight: 3 },
   /** Solid steel of this size weighs 4.5 kg at 7850 kg per cubic metre. */
   metal: { label: 'Metal part', size: [0.12, 0.08, 0.06], weight: 4.5 },
   crate: { label: 'Full crate', size: [0.4, 0.3, 0.22], weight: 12 },
@@ -90,16 +92,20 @@ export const kinds: Record<Kind, KindSpec> = {
   // The size is that of the 3D model while it stands with hanging arms. It looks along X.
   apollo: { label: 'Apollo', hint: 'Humanoid by Apptronik', size: [0.44, 0.82, 1.79], range: null, stacks: false },
   g1: { label: 'G1 EDU', short: 'G1', hint: 'Humanoid by Unitree', size: [0.24, 0.55, 1.31], range: null, stacks: false },
+  battery: { label: 'Battery station', short: 'Battery', hint: 'Where a humanoid swaps or charges its battery in production', size: [0.6, 0.45, 1.05], range: null, stacks: false },
 }
 export const kindIds = Object.keys(kinds) as Kind[]
 
 export const isHumanoid = (kind: Kind): kind is 'apollo' | 'g1' => kind === 'apollo' || kind === 'g1'
+export const HUMANOIDS = ['apollo', 'g1'] as const
 /** The humanoid of a cell. There is one at most. */
 export const humanoidOf = (items: readonly Item[]) => items.find((i) => isHumanoid(i.kind)) as (Item & { kind: 'apollo' | 'g1' }) | undefined
 
-/** There is only one mobile robot and one humanoid, so they need no number. */
+/** A cell has one of these at most: mobile robot, humanoid, battery station. */
+export const isSole = (kind: Kind) => kind === 'mir' || kind === 'battery' || isHumanoid(kind)
+/** So they need no number. */
 export const itemName = (item: Pick<Item, 'id' | 'kind'>) =>
-  item.kind === 'mir' || isHumanoid(item.kind) ? kinds[item.kind].label : `${kinds[item.kind].label} ${item.id.split('-').at(-1)}`
+  isSole(item.kind) ? kinds[item.kind].label : `${kinds[item.kind].label} ${item.id.split('-').at(-1)}`
 
 export function nextId(kind: Kind, items: readonly Item[]): string {
   const used = new Set(items.map((i) => i.id))
@@ -178,7 +184,7 @@ export function conveyorLegs(w: number): number[] {
 }
 
 export function surfaces({ kind, size: [w, d, h] }: Pick<Item, 'kind' | 'size'>): Surface[] {
-  if (kind === 'fence' || isHumanoid(kind)) return []
+  if (kind === 'fence' || kind === 'battery' || isHumanoid(kind)) return []
   if (kind !== 'cnc') return [{ z: h, at: [0, 0], half: [w / 2, d / 2] }]
   // Inside the machine, behind the door.
   const { wall, column, back } = CNC

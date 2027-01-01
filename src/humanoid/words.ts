@@ -6,7 +6,7 @@ import { nameIn } from '../cell/words.ts'
 import { humanoids } from '../robots/humanoids.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
 import type { Hit } from './check.ts'
-import { handLinks } from './check.ts'
+import { ARM, handLinks } from './check.ts'
 
 export function bodyPart(id: HumanoidId, link: number): string {
   const { links, groups, torso } = humanoids[id]
@@ -30,7 +30,7 @@ export function bodyPart(id: HumanoidId, link: number): string {
 /** One phrase for what touches what, like "the left hand would touch Table 1". */
 export function hitPhrase(id: HumanoidId, hit: Hit, box: Item, items: readonly Item[]): string {
   const name = itemName(box)
-  const thing = (at: string) => (at === ROBOT ? 'the stand of the arm' : nameIn(items, at))
+  const thing = (at: string) => (at === ROBOT ? 'the stand of the arm' : at === ARM ? 'the arm, which stands still' : nameIn(items, at))
   switch (hit.what) {
     case 'thing': return `${bodyPart(id, hit.link)} would touch ${thing(hit.id)}`
     case 'box-thing': return `${name} would touch ${thing(hit.id)}`

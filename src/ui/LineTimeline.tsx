@@ -8,19 +8,24 @@ import { useCell } from '../state/cell.ts'
 import { lineNow, useLine } from '../state/line.ts'
 import { usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
+import { humanoidOf, itemName } from '../cell/items.ts'
 import { Buttons, useTimelineHeight } from './Timeline.tsx'
+import './line.css'
 
 const SPEEDS = [1, 4, 16, 60]
 const words: Partial<Record<Why, string>> = {
   act: 'Moves', run: 'Cutting', part: 'No part', door: 'Door', machine: 'Waits', place: 'No place', pallet: 'Pallet', mobile: 'MiR250', crossing: 'MiR250',
   closing: 'Door', opening: 'Door', unload: 'Finished part', drive: 'Drives', served: 'With the arm', cell: 'Stands', arm: 'Arm in the way', outside: 'Outside', charging: 'Charging',
+  come: 'Walks', toStation: 'To the station', fromStation: 'Back', spare: 'No spare', swap: 'Swap', empty: 'Battery low',
 }
 
 /** The timeline of a production run: the whole shift as one bar, and the next few cycles close up. */
-export function LineTimeline() {
-  const { result, run, outdated, working, progress, failure } = useLine()
+export default function LineTimeline() {
+  const { result, run, outdated, working, progress, failure, stopped } = useLine()
   const line = useCell((s) => s.line)
-  const arm = useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
+  const robot = useStudio((s) => catalog[s.robotId].short ?? catalog[s.robotId].name)
+  const me = useCell((s) => (s.line?.by ? humanoidOf(s.items) : undefined))
+  const arm = me ? itemName(me) : robot
   const { speed, setSpeed, mode } = usePlay()
   // A few times a second is enough for words.
   usePlay((s) => (s.mode === 'off' ? -1 : Math.floor((s.time * 4) / Math.max(1, s.speed))))
@@ -30,10 +35,11 @@ export function LineTimeline() {
   let [title, text] = ['Set up production', 'Then the cell can work through a whole shift.']
   if (frame) [title, text] = nowText(frame, result!.line, arm)
   else if (line && failure && !outdated) [title, text] = ['This does not work yet', failure.why]
+  else if (line && stopped) [title, text] = ['Planning stopped', 'Change something in the cell or in the setup, or plan it again as it is.']
   else if (line && !ready) {
     title = result ? 'Outdated, working it out again' : 'Working it out'
-    text = `Planning every movement and checking it for collisions${progress && !progress.after ? `: ${progress.done} of ${progress.of}` : ''}.`
-  } else if (ready) [title, text] = ['Ready to play', `${result.outcome.parts} parts in ${result.line.hours} h. Drag the bar to look at any moment. Breakdowns and people are not simulated.`]
+    text = `Planning every ${me ? 'walk' : 'movement'} and checking it for collisions${progress && !progress.after ? `: ${Math.floor(progress.done)} of ${progress.of}` : ''}.`
+  } else if (ready) [title, text] = ['Ready to play', `${result.outcome.parts} ${me ? 'boxes' : 'parts'} in ${result.line.hours} h. Drag the bar to look at any moment. Breakdowns and people are not simulated.`]
   const share = progress && !progress.after ? progress.done / progress.of : 0.03
   return (
     <section ref={box} className="timeline timeline-line" aria-label="Timeline of the production run" data-state={!line ? 'empty' : failure && !outdated ? 'failed' : ready ? 'ready' : 'busy'}>
@@ -52,7 +58,7 @@ export function LineTimeline() {
         </div>
         <div className="tl-cycle">
           <strong>{ready ? (frame ? `${frame.parts} of ${result.outcome.parts}` : result.outcome.parts) : '–'}</strong>
-          <span>Finished parts, estimate</span>
+          <span>{me ? 'Boxes put down, estimate' : 'Finished parts, estimate'}</span>
         </div>
       </div>
       {ready ? <Shift run={run} cycle={result.outcome.cycle ?? 60} arm={arm} /> : <div className="tl-track tl-empty">{working && line && <span style={{ width: `${share * 100}%` }} />}</div>}
@@ -157,6 +163,7 @@ function Shift({ run, cycle, arm }: { run: Run; cycle: number; arm: string }) {
         <span data-state="waiting">Waiting</span>
         <span data-state="blocked">Blocked</span>
         {run.mobile.length > 0 && <span data-state="away">Outside</span>}
+        {run.stops.length > 0 && <span data-state="battery">Battery</span>}
       </p>
     </div>
   )

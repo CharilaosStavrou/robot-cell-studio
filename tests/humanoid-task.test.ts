@@ -226,7 +226,7 @@ describe('what is drawn and written about a humanoid', () => {
     const { robot, gripper, closed, joints, place, items, moves } = alone
     const pdf = reportPage({ cell: { name: 'Apollo', robot: { model: robot, gripper, closed, joints, ...place }, items, job: { moves } }, picture: null, date: '1 January 2027', line: null, plan: result.plan, drawText: () => null })
     const text = [...Buffer.from(pdf.bytes('Apollo')).toString('latin1').matchAll(/<([0-9a-f]*)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join(' ')
-    for (const words of ['Apptronik Apollo', '8.0 of 25 kg', 'Walking speed, assumed', 'Balance while walking', 'Small shapes: footsteps']) expect(text).toContain(words)
+    for (const words of ['Apptronik Apollo', '8.0 of 25 kg', 'Walking and turning, assumed', 'Balance while walking', 'Small shapes: footsteps']) expect(text).toContain(words)
   })
   it('names the commit that both models come from', () => {
     for (const id of ['apollo', 'g1']) expect(JSON.parse(readFileSync(`src/robots/data/${id}.json`, 'utf8')).source.commit.slice(0, 7)).toBe(HUMANOID_COMMIT)

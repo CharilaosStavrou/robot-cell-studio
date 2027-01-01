@@ -46,6 +46,7 @@ export const stageWords: Record<Stage, { label: string; text: string; state: 'mo
   lower: { label: 'Puts down', text: 'It bends and puts the box down. The centre of mass stays above the feet.', state: 'working' },
   release: { label: 'Lets go', text: 'The palms move away from the box.', state: 'working' },
   rise: { label: 'Stands up', text: 'It stands up again, with its hands clear of the box.', state: 'working' },
+  back: { label: 'Walks back', text: 'It walks back to where it waits for the next box. Balance while walking is not simulated.', state: 'moving' },
   stand: { label: 'Steps back', text: 'It steps back and lowers its arms.', state: 'moving' },
 }
 

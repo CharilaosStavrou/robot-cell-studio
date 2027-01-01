@@ -11,6 +11,7 @@ vi.stubGlobal('localStorage', {
 import { ROBOT, armHits, itemsOverlap, overlaps } from '../src/cell/check.ts'
 import { fileName, readCell, writeCell } from '../src/cell/file.ts'
 import type { Cell } from '../src/cell/file.ts'
+import { examples } from '../src/cell/examples.ts'
 import { halfExtent, kindIds, kinds, surfaces } from '../src/cell/items.ts'
 import type { Item, Kind } from '../src/cell/items.ts'
 import { moveItem, removeItem, resizeItem, restHeight, snap } from '../src/cell/place.ts'
@@ -134,7 +135,7 @@ describe('overlap warnings', () => {
 
   it('never adds or duplicates something into something else', () => {
     buildFullCell()
-    expect(cell().items).toHaveLength(11)
+    expect(cell().items).toHaveLength(12)
     const before = overlaps(cell().items, cell().place)
     // Only the panel that was turned by hand and the table that was made bigger may collide.
     for (const pair of before) expect(pair.some((id) => id === 'fence-1' || id === 'table-1')).toBe(true)
@@ -201,7 +202,7 @@ describe('a full cell', () => {
     const end = writeCell(currentCell())
     const count = cell().past.length
     expect(count).toBe(steps.length - 1)
-    expect(count).toBe(14)
+    expect(count).toBe(15)
     const seen: string[] = []
     for (let i = 0; i < count; i++) {
       seen.push(writeCell(currentCell()))
@@ -267,13 +268,22 @@ describe('a full cell', () => {
     expect(writeCell(currentCell())).toBe(before)
   })
 
+  it('opens an example in one step, whatever order its values were written in', () => {
+    const { cell: own } = examples.find((e) => e.id === 'humanoid-or-arm')!
+    const before = cell().past.length
+    cell().open(structuredClone(own))
+    cell().commit()
+    cell().commit()
+    expect(cell().past.length).toBe(before + 1)
+  })
+
   it('saves by name, replaces, lists and deletes', () => {
     buildFullCell()
     const full = { ...currentCell(), name: 'Full' }
     expect(saveCell(full)).toBe(true)
     expect(saveCell({ ...full, name: 'Empty', items: [] })).toBe(true)
     expect(saveCell({ ...full, items: full.items.slice(1) })).toBe(true)
-    expect(savedCells().map((s) => [s.name, s.cell.items.length])).toEqual([['Full', 10], ['Empty', 0]])
+    expect(savedCells().map((s) => [s.name, s.cell.items.length])).toEqual([['Full', 11], ['Empty', 0]])
     forgetCell('Full')
     expect(savedCells().map((s) => s.name)).toEqual(['Empty'])
   })

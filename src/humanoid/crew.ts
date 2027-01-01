@@ -19,6 +19,7 @@ import { Planner, badStart, fingers, go, planMove, tripAt } from '../cell/planne
 import type { Failure, Leg, MovePlan, Plan, PlanInput, PlanResult } from '../cell/planner.ts'
 import { carry } from '../cell/route.ts'
 import { Stuck, armAt, drives, planTask } from '../cell/shift.ts'
+import { SPEED } from '../cell/swing.ts'
 import { takes } from '../cell/walker.ts'
 import type { WalkerJob } from '../cell/walker.ts'
 import { anyTouch } from '../collision/arm.ts'
@@ -51,11 +52,12 @@ const PACE = { arm: 1, hands: 1.2, foot: 2.6 }
 /** Jobs planned before and the looks they took, so that one more box at the end does not plan all of it again. */
 const kept = new Map<string, { result: CarryResult; cost: number }>()
 /** What worked for boxes like this one in the same task, the latest first. */
-type Hints = Map<string, Hint[]>
-function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => void, limit = LIMIT): CarryResult {
+export type Hints = Map<string, Hint[]>
+export function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => void, limit = LIMIT): CarryResult {
   const box = input.items.find((i) => i.id === input.box)!
   const like = JSON.stringify([input.robot, input.speed, box.size, weightOf(box), box.z, input.goal.z])
-  const before = hints.get(like) ?? []
+  // In production all boxes come from the same place, so what worked at another height helps too.
+  const before = [...(hints.get(like) ?? []), ...(input.back ? [...hints].flatMap(([key, list]) => (key === like ? [] : list.slice(0, 1))) : [])]
   // The hints belong to the question, so that a task always gets the same plan, whatever was planned before.
   const key = JSON.stringify([input, before.map((h) => [h.hold, h.pick, h.drop, Object.values(h.rides).map((r) => r.angles)])])
   // A plan is the same for any limit that is enough to find it. A refusal is not.
@@ -73,7 +75,7 @@ function carryPlan(input: CarryInput, hints: Hints, tell?: (share: number) => vo
   if (found.ok) {
     const { hint } = found
     const hold = JSON.stringify(hint.hold)
-    hints.set(like, [hint, ...before.filter((h) => JSON.stringify(h.hold) !== hold)].slice(0, 3))
+    hints.set(like, [hint, ...(hints.get(like) ?? []).filter((h) => JSON.stringify(h.hold) !== hold)].slice(0, 3))
   }
   return found
 }
@@ -110,7 +112,7 @@ export function planCrew(input: PlanInput, progress?: (done: number) => void): P
 }
 
 function crew(input: PlanInput, progress?: (done: number) => void): Plan {
-  const { robot, place, joints, closed, gripper, items } = input
+  const { robot, place, joints, closed, gripper, items, hand } = input
   const me = humanoidOf(items)!
   const id = me.kind
   const { name } = humanoidCatalog[id]
@@ -137,7 +139,7 @@ function crew(input: PlanInput, progress?: (done: number) => void): Plan {
   }
 
   const rest = closed ? GRIPPER_CLOSED : 0
-  const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [items], loads: [], begin: { joints, grip: rest } }
+  const plan: Plan = { robot, ...(hand && { hand }), place, steps: [], seconds: 0, worlds: [items], loads: [], begin: { joints, grip: rest } }
   const jobs: WalkerJob[] = []
   const slots: Slot[] = []
   /** For each move, and for the way back of the arm: the moves that count as done in the world it was planned in. */
@@ -147,7 +149,7 @@ function crew(input: PlanInput, progress?: (done: number) => void): Plan {
   let world = items
   let armTime = 0
   let q = joints
-  const planner = new Planner(robot, place)
+  const planner = new Planner(robot, place, SPEED, hand)
   planner.steady = true
   const waits = { arm: 0, walker: 0 }
 
@@ -196,7 +198,7 @@ function crew(input: PlanInput, progress?: (done: number) => void): Plan {
       const done = t >= s.put
       return done === counted.has(s.move) ? [] : [solidOf(done ? s.after : s.before)]
     })
-  const { radius } = armModel(robot, true).reach
+  const { radius } = armModel(robot, true, hand).reach
 
   /**
    * The first moment from `from` on when the two come too close, or null. The moments in `sore`
@@ -217,7 +219,7 @@ function crew(input: PlanInput, progress?: (done: number) => void): Plan {
       const its = knows.get(step?.move ?? -1) ?? NOBODY
       const world: Obstacle[] = [...elsewhere(all, 'arm', its, t), ...(near < 0 ? [{ id: me.id, solids: body.solids }] : [])]
       if (world.length) {
-        const hits = poseHits(robot, arm.joints, gripper ? arm.grip : null, world, arm.load, APART)
+        const hits = poseHits(robot, arm.joints, gripper ? arm.grip : null, world, arm.load, APART, hand)
         if (hits.items.length || hits.load?.items.length) return t
       }
       const others = elsewhere(all, 'humanoid', mine, t)

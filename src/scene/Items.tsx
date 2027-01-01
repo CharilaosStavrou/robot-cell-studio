@@ -75,6 +75,13 @@ function Played() {
       const shown = new Map(line.items.map((i) => [i.id, i]))
       for (const [id, group] of groups) {
         const item = shown.get(id)
+        if (line.walker?.id === id) {
+          // Its body is placed in the cell, not on the spot where it stands in the setup.
+          moved.current.add(id)
+          group.position.set(0, 0, 0)
+          group.rotation.set(0, 0, 0)
+          continue
+        }
         if (item && group.visible && item.kind !== 'mir') continue
         moved.current.add(id)
         group.visible = item !== undefined
@@ -204,12 +211,13 @@ function Marks() {
   const moves = useCell((s) => s.job.moves)
   const robot = useStudio((s) => s.robotId)
   const gripper = useStudio((s) => s.gripper)
+  const hand = useStudio((s) => s.hand)
   const items = useCell((s) => s.items)
   const flat = useCell((s) => s.view === '2d')
   const main = useCell((s) => (s.fitOpen ? s.task?.part : s.selected))
   if (flat) return null
   const marked = items.flatMap((item) => {
-    const text = markOf(item, items, moves, doer, robot, gripper)
+    const text = markOf(item, items, moves, doer, robot, gripper, hand)
     return text ? [{ item, text }] : []
   })
   return marked.map(({ item, text }) => (

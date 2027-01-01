@@ -9,7 +9,7 @@ import { STAND_HEIGHT } from '../cell/check.ts'
 import type { Swing } from '../cell/swing.ts'
 import { loadRobot, loadedRobot } from '../robots/load.ts'
 import { armModel, models, robotIds } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import type { QualityChoice, QualityLevel } from './quality.ts'
 
 export { STAND_HEIGHT }
@@ -57,6 +57,8 @@ interface Studio {
 
   /** Is the gripper on the arm, and are its fingers closed? */
   gripper: boolean
+  /** Which gripper, when it is not the 2F-85. */
+  hand: Hand | undefined
   closed: boolean
 
   lockAngle: boolean
@@ -85,8 +87,9 @@ interface Studio {
   /** Loads a robot and shows it, in its start pose unless one is given. */
   selectRobot: (id: RobotId, joints?: number[]) => Promise<void>
   /** Sets the arm exactly, as undo and opening a cell need it. */
-  setArm: (joints: number[], gripper: boolean, closed: boolean) => void
-  setGripper: (on: boolean) => void
+  setArm: (joints: number[], gripper: boolean, closed: boolean, hand: Hand | undefined) => void
+  /** Puts a gripper on or takes it off. Null is the 2F-85. Without a word about it, the one from before. */
+  setGripper: (on: boolean, hand?: Hand | null) => void
   setClosed: (on: boolean) => void
   moveTool: (pos: Vec3, quat?: Quat) => void
   setJoint: (index: number, angle: number) => void
@@ -106,9 +109,9 @@ interface Studio {
   setTheme: (theme: Theme) => void
 }
 
-const poseState = (id: RobotId, gripper: boolean, goal: number[]) => ({
+const poseState = (id: RobotId, gripper: boolean, goal: number[], hand: Hand | undefined) => ({
   goal,
-  target: toolPose(armModel(id, gripper), goal),
+  target: toolPose(armModel(id, gripper, hand), goal),
   status: 'ok' as ReachStatus,
   gap: 0,
   tilt: 0,
@@ -153,8 +156,9 @@ export const useStudio = create<Studio>((set, get) => ({
   started: false,
   lost: false,
   gripper: true,
+  hand: undefined,
   closed: false,
-  ...poseState(firstRobot, true, models[firstRobot].ready),
+  ...poseState(firstRobot, true, models[firstRobot].ready, undefined),
 
   lockAngle: false,
   gizmo: 'move',
@@ -176,7 +180,7 @@ export const useStudio = create<Studio>((set, get) => ({
 
   async selectRobot(id, joints = models[id].ready) {
     const show = () =>
-      set({ robotId: id, loading: null, started: true, activeJoint: null, ...poseState(id, get().gripper, joints) })
+      set({ robotId: id, loading: null, started: true, activeJoint: null, ...poseState(id, get().gripper, joints, get().hand) })
     if (loadedRobot(id)) {
       set({ loadError: null })
       return show()
@@ -192,13 +196,16 @@ export const useStudio = create<Studio>((set, get) => ({
     }
   },
 
-  setArm: (joints, gripper, closed) => set({ gripper, closed, ...poseState(get().robotId, gripper, joints) }),
-  setGripper: (gripper) => set({ gripper, ...poseState(get().robotId, gripper, get().goal) }),
+  setArm: (joints, gripper, closed, hand) => set({ gripper, closed, hand, ...poseState(get().robotId, gripper, joints, hand) }),
+  setGripper(gripper, to) {
+    const hand = to === undefined ? get().hand : (to ?? undefined)
+    set({ gripper, hand, closed: get().closed && !hand, ...poseState(get().robotId, gripper, get().goal, hand) })
+  },
   setClosed: (closed) => set({ closed }),
 
   moveTool(pos, quat) {
-    const { robotId, gripper, goal, target, lockAngle } = get()
-    const model = armModel(robotId, gripper)
+    const { robotId, gripper, hand, goal, target, lockAngle } = get()
+    const model = armModel(robotId, gripper, hand)
     const next = {
       pos: [pos[0], pos[1], Math.max(pos[2], -STAND_HEIGHT)] as Vec3,
       quat: quat ?? target.quat,
@@ -214,13 +221,13 @@ export const useStudio = create<Studio>((set, get) => ({
   },
 
   setJoint(index, angle) {
-    const { robotId, gripper, goal } = get()
+    const { robotId, gripper, hand, goal } = get()
     const { min, max } = models[robotId].joints[index]
-    set(poseState(robotId, gripper, goal.map((v, i) => (i === index ? clamp(angle, min, max) : v))))
+    set(poseState(robotId, gripper, goal.map((v, i) => (i === index ? clamp(angle, min, max) : v)), hand))
   },
 
-  resetPose: () => set(poseState(get().robotId, get().gripper, models[get().robotId].ready)),
-  recall: () => set(poseState(get().robotId, get().gripper, get().goal)),
+  resetPose: () => set(poseState(get().robotId, get().gripper, models[get().robotId].ready, get().hand)),
+  recall: () => set(poseState(get().robotId, get().gripper, get().goal, get().hand)),
   pointDown: () => {
     const { target, moveTool } = get()
     moveTool(target.pos, aimDown(target.quat))
@@ -239,8 +246,8 @@ export const useStudio = create<Studio>((set, get) => ({
     store(FPS_KEY, showFps ? '1' : '0')
   },
   straighten() {
-    const { robotId, gripper, goal, target } = get()
-    const options = solvePostures(armModel(robotId, gripper), goal, target)
+    const { robotId, gripper, hand, goal, target } = get()
+    const options = solvePostures(armModel(robotId, gripper, hand), goal, target)
     if (options.length) set({ change: { phase: 'waiting', options, then: { status: 'ok', tilt: 0 } } })
     return options.length > 0
   },

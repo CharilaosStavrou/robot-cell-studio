@@ -1,21 +1,47 @@
 /** Plans a production line and runs it, and runs it once more with one value changed. */
 import { planLine } from './acts.ts'
 import type { Kit, LineInput } from './acts.ts'
+import { powerOf } from './line.ts'
 import type { Line } from './line.ts'
 import { timingOf } from './lineFrame.ts'
 import type { Failure } from './planner.ts'
-import { batteryOf, bottleneckOf, outcomeOf, simulate } from './production.ts'
-import type { BatteryUse, Bottleneck, Outcome, Run } from './production.ts'
+import { humanoidOf } from './items.ts'
+import { batteryOf, bottleneckOf, dutyUse, outcomeOf, simulate } from './production.ts'
+import type { BatteryUse, Bottleneck, DutyUse, Outcome, Run } from './production.ts'
+import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
 
 /** The one value of a "what if". */
-export type WhatKey = 'machining' | 'interval' | 'pace'
+export type WhatKey = 'machining' | 'interval' | 'pace' | 'walk' | 'swap' | 'count' | 'way'
 export interface What {
   key: WhatKey
+  /** For `way`: 0 is a swap, 1 is standing and charging. */
   value: number
 }
-export const withWhat = (line: Line, { key, value }: What): Line =>
-  key === 'interval' ? { ...line, belt: { ...line.belt, interval: value } } : { ...line, [key]: value }
-export const valueOf = (line: Line, key: WhatKey) => (key === 'interval' ? line.belt.interval : line[key])
+type Where = Pick<LineInput, 'line' | 'items'>
+/** The same line with one other value. The walking speed belongs to the humanoid, and everything else to the line. */
+export function withWhat<T extends Where>(input: T, { key, value }: What): T {
+  const { line, items } = input
+  if (key === 'walk') {
+    const me = humanoidOf(items)
+    return { ...input, items: items.map((i) => (i !== me ? i : (({ pace: _, ...rest }) => (Math.abs(value - WALK_SPEED.usual) < 1e-6 ? rest : { ...rest, pace: value }))(i))) }
+  }
+  const power = (patch: Partial<ReturnType<typeof powerOf>>) => ({ ...line, power: { ...powerOf(line), ...patch } })
+  const next: Line =
+    key === 'interval' ? { ...line, belt: { ...line.belt, interval: value } }
+    : key === 'swap' ? power({ swap: value })
+    : key === 'count' ? power({ count: Math.round(value) })
+    : key === 'way' ? power({ way: value ? 'charge' : 'swap' })
+    : { ...line, [key]: value }
+  return { ...input, line: next }
+}
+export function valueOf({ line, items }: Where, key: WhatKey): number {
+  if (key === 'walk') return humanoidOf(items)?.pace ?? WALK_SPEED.usual
+  if (key === 'interval') return line.belt.interval
+  if (key === 'way') return powerOf(line).way === 'charge' ? 1 : 0
+  return key === 'swap' || key === 'count' ? powerOf(line)[key] : line[key]
+}
+/** These change only how long the humanoid is away, so no movement has to be planned again. */
+const SAME_WALKS: readonly WhatKey[] = ['swap', 'count', 'way']
 
 export interface Result {
   line: Line
@@ -27,6 +53,10 @@ export interface Result {
   held: number
   queue: number
   battery: BatteryUse | null
+  /** What the battery of the humanoid costs, and the seconds that it needs to the station and back. */
+  duty: DutyUse | null
+  /** The value of a "what if" that this belongs to, when it has one. */
+  what?: What
 }
 export interface LineJob {
   input: LineInput
@@ -44,9 +74,9 @@ export function resultOf(kit: Kit): { run: Run; result: Result } {
   const { line, count } = kit.layout
   const timing = timingOf(kit)
   const run = simulate(timing, line.hours * 3600)
-  const acts = Object.values(kit.acts)
+  const all = Object.entries(kit.walker?.acts ?? kit.acts)
   const mean = (kind: string) => {
-    const own = acts.filter((_, i) => Object.keys(kit.acts)[i].startsWith(kind))
+    const own = all.flatMap(([key, a]) => (key.startsWith(kind) ? [a] : []))
     return own.length ? own.reduce((sum, a) => sum + a.seconds, 0) / own.length : 0
   }
   const { mobile } = timing
@@ -55,7 +85,7 @@ export function resultOf(kit: Kit): { run: Run; result: Result } {
     run,
     result: {
       line, outcome: outcomeOf(run), neck: bottleneckOf(timing), arm: mean('load') + mean('unload') + mean('move'),
-      trip: mobile && mobile.inn + mobile.out + mobile.away, held: run.held, queue: run.queue, battery: batteryOf(run),
+      trip: mobile && mobile.inn + mobile.out + mobile.away, held: run.held, queue: run.queue, battery: kit.walker ? null : batteryOf(run), duty: dutyUse(run),
     },
   }
 }
@@ -66,9 +96,10 @@ export const light = (kit: Kit): Kit => ({
   acts: Object.fromEntries(Object.entries(kit.acts).map(([key, a]) => [key, { ...a, plan: { ...a.plan, worlds: a.plan.worlds.map(() => []) } }])),
 })
 
-export function runLine({ input, what }: LineJob, send: (message: LineMessage) => void) {
+/** `by` is what plans the movements. For a humanoid that is another one, so that nobody else has to load it. */
+export function runLine({ input, what }: LineJob, send: (message: LineMessage) => void, by: typeof planLine = planLine) {
   const plan = (own: LineInput, after: boolean) => {
-    const r = planLine(own, (done, of) => send({ kind: 'progress', done, of, after }))
+    const r = by(own, (done, of) => send({ kind: 'progress', done, of, after }))
     if (r.ok) return r.kit
     send({ kind: 'failure', failure: { ...r, world: undefined }, after })
     return null
@@ -77,9 +108,9 @@ export function runLine({ input, what }: LineJob, send: (message: LineMessage) =
   if (kit) {
     send({ kind: 'result', kit: light(kit), ...resultOf(kit) })
     if (what) {
-      const line = withWhat(input.line, what)
-      const other = plan({ ...input, line }, true)
-      if (other) send({ kind: 'after', what, result: resultOf(other).result })
+      const own = withWhat(input, what)
+      const other = SAME_WALKS.includes(what.key) ? { ...kit, layout: { ...kit.layout, line: own.line } } : plan(own, true)
+      if (other) send({ kind: 'after', what, result: { ...resultOf(other).result, what } })
     }
   }
   send({ kind: 'done' })

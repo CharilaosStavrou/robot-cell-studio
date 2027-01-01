@@ -22,6 +22,7 @@ import type { Cause, Failure, Leg, MovePlan, Plan, PlanInput, PlanResult, Stretc
 import { ridersOf } from './place.ts'
 import { carry, checkTop, linkMoves, mirOf, nodesOf, pointName, stopWords } from './route.ts'
 import type { Link, Point, Pose2 } from './route.ts'
+import { SPEED } from './swing.ts'
 import { nameIn } from './words.ts'
 
 export const drives = ({ items, route }: Pick<PlanInput, 'items' | 'route'>) => Boolean(route?.points.length && mirOf(items))
@@ -108,14 +109,14 @@ function planShift(input: PlanInput, progress?: (done: number) => void): PlanRes
 }
 
 function shift(task: PlanInput, progress?: (done: number) => void): Plan {
-  const { robot, place, joints, closed, gripper } = task
+  const { robot, place, joints, closed, gripper, hand } = task
   const mir = mirOf(task.items)!
   const nodes = nodesOf(mir, task.route!)
   const input = { ...task, markers: markersOf(nodes, mir, task.items) }
   const moves = validMoves(input.moves, input.items)
   const links = linkMoves(input.items, moves, input.route!)
-  const planner = new Planner(robot, place)
-  planner.steady = humanoidOf(input.items) !== undefined
+  const planner = new Planner(robot, place, SPEED, hand)
+  planner.steady ||= humanoidOf(input.items) !== undefined
   const name = (i: number) => itemName(input.items.find((o) => o.id === moves[i].part)!)
 
   // What can be said without planning any movement comes first, so that it is said at once.
@@ -149,7 +150,7 @@ function shift(task: PlanInput, progress?: (done: number) => void): Plan {
   }
 
   const rest = closed ? GRIPPER_CLOSED : 0
-  const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [], loads: [], begin: { joints, grip: rest } }
+  const plan: Plan = { robot, ...(hand && { hand }), place, steps: [], seconds: 0, worlds: [], loads: [], begin: { joints, grip: rest } }
   /** The moment the arm is free again, and its pose then. */
   let armTime = 0
   let q = joints
@@ -187,7 +188,7 @@ function shift(task: PlanInput, progress?: (done: number) => void): Plan {
     const parts = carry(world, mir.id, parked)
     const riders = ridersOf(mir.id, parts)
     const mine = parts.filter((o) => o.id === mir.id || riders.has(o.id))
-    const reach = armModel(robot, gripper).reach.radius + 1
+    const reach = armModel(robot, gripper, hand).reach.radius + 1
     let t = since
     while (t <= until + 1e-9) {
       const here = runAt(r, t - from)
@@ -197,7 +198,7 @@ function shift(task: PlanInput, progress?: (done: number) => void): Plan {
         continue
       }
       const { joints: j, grip, load } = armAt(plan, t, moves.length > 0)
-      const hits = poseHits(robot, j, gripper ? grip : null, obstacles(place, carry(mine, mir.id, here)), load, APART)
+      const hits = poseHits(robot, j, gripper ? grip : null, obstacles(place, carry(mine, mir.id, here)), load, APART, hand)
       const hit = hits.items[0]?.id ?? hits.load?.items[0]
       if (hit) return hit
       const soon = runAt(r, t + 0.02 - from)
@@ -362,7 +363,7 @@ export function armAt(plan: Plan, time: number, works = true): { joints: number[
   const { step, joints, grip, held } = frameAt(plan, time)
   if (!held) return { joints, grip, load: null }
   const { pos, quat } = plan.loads[plan.steps[step].move]
-  const tool = toolPose(armModel(plan.robot, true), joints)
+  const tool = toolPose(armModel(plan.robot, true, plan.hand), joints)
   const { size } = plan.worlds.at(-1)!.find((i) => i.id === held.id)!
   return { joints, grip, load: solid(loadCorners(size).map((c) => add(tool.pos, rotate(tool.quat, add(pos, rotate(quat, c)))))) }
 }

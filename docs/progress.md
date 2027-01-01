@@ -1,3 +1,172 @@
+# Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
+
+Branch `phase-5b-humanoid-or-arm`, merged into `main`. This file says what is done and what comes next. The notes of phase 5A follow below.
+
+## Status
+
+| Step | State |
+| --- | --- |
+| 1. Battery of the humanoids, calculation and tests | done |
+| 2. Vacuum gripper for the arms | done |
+| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | done, OK on 1 January 2027 |
+| 4. "Humanoid or arm?" | done |
+| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | done, OK for the merge on 1 January 2027 |
+
+Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
+
+## Plan
+
+**Battery.** One number per robot from the maker: 4 h and 2 h. So the battery goes down evenly with time while the robot is on, whatever it does. `src/cell/power.ts` keeps the batteries: in the robot, at the charger, ready. The run in `production.ts` asks it between two boxes, so a box in the hands is always finished first. Swap time and charging time are assumptions that the user can change.
+
+**Vacuum gripper.** A second hand for the six arms, next to the 2F-85: `hand: 'vacuum'` in the cell. Without that word it is the 2F-85, so old cells, links, files and stored plans stay as they are. The shape is ours. The planner is the same one, with its collision shape, its weight and its tool point, and it chooses between equal ways without looking at the last digit of a sine.
+
+**Production with a humanoid.** `by: 'humanoid'` in the line, as in a taught move. A new file `src/humanoid/line.ts` plans one walk for each place on the pallet: from a waiting spot in front of the boxes, to the box, to its place, and back. So every walk begins and ends at the same spot, and each place is planned once. The walks to the battery station and back begin there too. The run, the belt and the pallet are the ones that the arm has. All of it is planned in a worker of its own.
+
+**Battery station.** A new thing for the cell, drawn by us. One per cell. When there is none, the app looks for a free place with a way to it and offers that.
+
+**First page.** 2658 kB on `main`, and not more after this. What only production or a humanoid needs is loaded when it is opened.
+
+## Step 1, battery
+
+- `src/cell/power.ts` keeps the batteries, `simulate` in `production.ts` asks it between two boxes. Nothing of it is used by an arm.
+- **By hand:** 8 h, full at the start, swap at 20 %, 30 s for a box, 130 s for a stop. Apollo goes at 11,530 s and 23,180 s: 2 swaps, 951 boxes. The G1 goes at 5,770, 11,660, 17,550 and 23,440 s: 4 swaps, 942 boxes. `tests/power.test.ts` has the sums.
+- **Charging time** means from empty to full, and it goes evenly: a battery that still has 20 % needs 80 % of it. That fits the 1.8 h for the G1, which are for all of its 9 Ah.
+- For the G1 the charging time is never less than 1.8 h, whatever is set.
+- A spare battery goes to its charger when the swap is done. Each spare one has a charger of its own.
+- While it waits at the station for a spare one, the robot is on and its battery goes down.
+- It goes when the battery reaches the level while it waits for a box, or else after the box that it has begun.
+- Our start values: swap at 20 %, 2 min for a swap, 2 h for charging, 3 batteries with the one in the robot. The same for both robots.
+- The bottleneck is found by making each one 10 % quicker. With that rule the robot itself always comes before its battery, because a quicker robot moves more boxes with every charge. So the sentence has to say how much time the battery costs too.
+
+## Step 2, vacuum gripper
+
+- `hand: 'vacuum'` next to `gripper: true`. Without it nothing changes: no key in files, links, stored plans or fingerprints. Any other value is refused with a message.
+- Shape: a frame of profiles with 16 cups and a block for the valves, drawn in `src/scene/vacuum.ts` and loaded only when an arm carries it. For collisions it is a hub and one flat piece of 390 x 390 mm around frame and cups, which ends 3 mm above the part.
+- It takes a part at the middle of its top. The top has to be 80 x 80 mm at least, so that the four cups in the middle lie on it. That limit comes from our shape. The rated 10 kg count however many cups lie on the part.
+- The gripper is square, so four ways to turn it are equally good. The planner is `steady` with it, as with a humanoid. `tests/vacuum-digits.test.ts` plans with other last digits, and fails when that is switched off.
+- `tests/vacuum.test.ts` plays plans of all six arms again in steps of 10 ms, with a gripper that it builds from the data sheet itself: no collision.
+- When a part is too wide for the 2F-85 and the arm can do the whole task with the vacuum gripper, the app offers it.
+- Read in the [data sheet v2.6](https://onrobot.com/storage/datasheets/vg10/datasheet_vg10_v2.6_en.pdf) and on the product page: 1.62 kg, 0.35 s to grip, 0.20 s to let go, 105 x 390 x 390 mm unfolded, 10 kg rated and 15 kg at most. All as in the brief. The sheet counts the cups for hard, closed surfaces only and says to test others. So the app says that suction on a real carton is not calculated.
+- Read again too: the G1 with 9000 mAh, 54 V and 5 A, about 2 h (Unitree), and Apollo with batteries that are swapped after 4 h (Apptronik, press release of 2023).
+
+## Step 3, a humanoid in "Production"
+
+- **Who does it** is a choice at the top of the panel: the arm, Apollo or the G1. `by: 'humanoid'` in the line, with `power` for its batteries once they are changed. Cells without these words are as before.
+- **One walk for each place** (`src/humanoid/line.ts`): it waits at one spot in front of the boxes, takes a box, puts it on its place and comes back to that spot without standing still in between. `CarryInput` in `task.ts` has three new optional fields for that: `back`, `facing` and `arm`. Without them the planner does what it did, and the stored plan of the example is the same byte for byte.
+- **Conveyor:** it stands at the end of the belt and takes the box there. The longer side of the box lies between its palms, because with its hands closer together its arms meet its legs when it bends down to a pallet. Boxes on the belt stay 250 mm apart instead of 40 mm, because it needs room for its hands.
+- **Table as a source:** one place at an edge. A new box stands there when it is due and the place is free.
+- **Two rows at most** are suggested for a pallet, because it reaches about 40 cm over an edge. One row alone stands at the edge.
+- **The arm in the cell** stands still and counts as an obstacle.
+- **Refusals** with a reason: CNC machine, MiR250, too heavy, wrong size, pile too high (said before anything is planned), no way to the station.
+- **Battery station:** a new thing, one per cell. Without one the humanoid stops when its battery is low. The app then offers a place that it has checked, with a planned way there and back.
+- **Worker of its own** (`walk.worker.ts`, 441 kB). Limits count looks, as in 5A. "Stop planning" and "Plan it now".
+- **What if?** Walking speed is planned again. Swap time, number of batteries and swap or charge only change the run, so the answer comes at once.
+- **Compare robots** compares arms only, until step 4. The PDF names the humanoid and its battery.
+
+**One shift by hand**, the same cell for both: conveyor to pallet, 2 x 2 x 2 cartons of 3 kg, 60 s to change the pallet, 0.7 m/s, swap at 20 % in 120 s.
+
+| | Apollo | G1 |
+| --- | --- | --- |
+| Eight walks, there and back | 50.93, 34.73, 53.93, 34.13, 51.53, 34.73, 54.53, 34.13 s | 44.35, 30.35, 43.95, 30.75, 44.35, 30.35, 43.95, 30.75 s |
+| Sum, and the average | 348.64 s, 43.58 s | 298.8 s, 37.35 s |
+| Battery: goes at | 11,540 s and 23,211 s | 5,797, 11,707, 17,631 and 23,541 s |
+| One stop: there, swap, back | 12.5 + 120 + 8.3 = 140.8 s | 10.95 + 120 + 7.75 = 138.7 s |
+| Lost to the battery | 2 x 140.8 = 282 s | 4 x 138.7 = 555 s |
+| Changes of the pallet | 69 x 60 = 4,140 s | 78 x 60 = 4,680 s |
+| Working, with the first walk | 24,374 s | 23,561 s |
+| Boxes in 8 h, per hour | 559, 69.9 | 630, 78.8 |
+
+**Planning time** in node on this computer (4 cores), one job at a time. Each place is planned once, however many boxes the shift has.
+
+| Pallet | Apollo | G1 |
+| --- | --- | --- |
+| 8 places (2 x 2 x 2) | 19.6 s | 28.6 s |
+| 16 places (2 x 2 x 4), the highest pile of the G1 with this carton | 53.7 s | 54.2 s |
+| 20 places (2 x 2 x 5), the highest pile of Apollo with this carton | 62.0 s | refused after 2 s, with the height |
+
+**The empty 3D picture.** Found and repeated: a new sharpness or size empties the canvas, and the browser shows that until the next frame. With a slow renderer that is long enough to see. `src/scene/redraw.ts` draws again in the same moment. Read back at the end of the task that changes the sharpness: 0 % of the picture was filled before, 100 % now. The mirror picture in the floor was one frame late in production when nothing played. That is gone too.
+
+**First page:** 17.8 kB lighter than `main`, measured with the same script (4469.5 against 4487.3 kB, everything counted that the page loads without a click). The panel for teaching and the timeline of production are loaded when they are opened.
+
+**Tests:** 34 files, 615 passed, 7 skipped (the same 7 as on `main`). Once alone (235 s) and once with eight processes that burn the processor on four cores (662 s). The numbers that the tests print are the same both times, except for the milliseconds that some of them measure.
+
+**Seen in the built app**, which has the same files as the preview: the cell of the table above opened from a link for each robot, 559 and 630 boxes, no errors in the console.
+
+**Old links and files:** the examples were written as links by the source of `main` and read by this branch. Cells and fingerprints are the same.
+
+## Step 4, "Humanoid or arm?"
+
+Three findings of the review are built in.
+
+**1. Only the robot that does the job stands in its cell.** `alone` in `LineInput` plans a humanoid without the stand and the arm, and the side of an arm gets the cell without humanoid and station (`sideCell` in `src/cell/compare.ts`). When the cell has no humanoid or no station, the comparison puts them where they are needed and says so. The cell of the user stays as it is.
+
+**Both use the same places.** An arm puts boxes 20 mm apart, a humanoid leaves 200 mm for its hands. So the two stacks were not the same. Next to a humanoid the arm now uses the places of the humanoid, and its place on the belt (`hands` in the line, never saved). That changes the arm in the test cell from 190.0 to 203.6 per hour, because it has more room at place 4. It stays like this, decided with the OK for the merge.
+
+**2. Turning speed.** 45 degrees per second for both robots and for every walking speed (`TURN_SPEED`). Apollo had 40 and the G1 had 52. All steps of a turn are alike and take as long as the speed says: for half a turn Apollo takes 7 steps of 0.57 s and the G1 takes 10 of 0.4 s. A step takes at least 0.48 and 0.32 s, so a turn of a few degrees is slower. Both can do it: joint limits, joint speeds, collisions and standing feet are checked as before. The example with the humanoid is planned again. The other seven examples stay as they are, and their six files are the same byte for byte (the heavy part has none).
+
+**3. The conveyor.** A side that waits for boxes for more than 1 % of the shift says so, with the seconds per box. One button compares both with enough boxes: the longest interval in whole seconds at which nobody waits. The cell keeps its own interval.
+
+**Test cell of the review**, per hour. Conveyor at (-1.3, 0.9), pallet at (0.9, -0.2) turned by 90 degrees, 2 x 2 x 2 cartons of 3 kg, a box every 8 s, 60 s to change the pallet, 8 h.
+
+| | Before, as in the review | Now |
+| --- | --- | --- |
+| UR10e | 190.0 | 203.6 on the places of the humanoid, 190.0 on its own closer ones |
+| Apollo | 59.5 | 64.4 |
+| G1 | 68.4 | 68.1 |
+| With the stand in the cell | both humanoids fail at place 4 | the same |
+
+**Where the time goes**, in seconds per box over the whole shift:
+
+| | UR10e | Apollo | G1 |
+| --- | --- | --- | --- |
+| Walking, or moving | 9.64 | 22.41 | 19.53 |
+| Turning | | 15.53 | 15.07 |
+| Lifting and putting down, or gripping | 0.55 | 10.16 | 10.15 |
+| Waiting for the first box | 0.01 | 0.01 | 0.01 |
+| Pallet change | 7.48 | 7.27 | 7.05 |
+| Battery | | 0.54 | 1.04 |
+| Sum | 17.68 | 55.92 | 52.84 |
+| Boxes: 28,800 s over that | 1,629 | 515 | 545 |
+
+- **The sentence at the top** comes from `src/cell/verdict.ts`: who puts down more, and the part of the time per box that makes most of the difference. The same rules for both sides, and below 1 % it says "about the same".
+- **Floor:** a grid of 50 mm, and one function for both (`src/cell/cover.ts`). UR10e 2.5 m2, Apollo 10.5 m2, G1 8.6 m2, with the ways to the station.
+- **Facts about the cell:** one row says what is fixed on the floor: the stand of the arm, or no stand but a battery station.
+- **Tests:** `tests/humanoid-or-arm.test.ts` counts the boxes of both again by hand, compares the places, goes through both sides in steps of 40 and 50 ms, and holds the turning against the angles of the feet. `tests/verdict.test.ts` has the sentences.
+- When the battery gets low while the pallet is being changed, the humanoid goes at that moment. So the two times overlap, and a sum by hand has to count them once.
+- Found on the way: when another arm could not wait in its usual pose, the comparison named that as the reason, although a free pose had been found. Now it names what really stops it.
+
+## Step 5, the ninth example and the rest
+
+- **"Humanoid or arm?"** is the test cell of the review, UR10e with the vacuum gripper against Apollo. Its file holds the production of the cell and both sides of the comparison (`sides` in `src/cell/stored.ts`). It opens without planning: no planning worker starts.
+- A box every 8 s is more than either side takes away, so the conveyor does not decide. A test holds that.
+- **Start page:** the first example takes a row and the last two share one, so nine fill every row.
+- **Saving, JSON, link:** the same fingerprint after each of them. What only the comparison knows (`hands`, `alone`) never gets into a file, and a link that has it loses it. **Undo:** one step for the example. Before, a cell whose values were written in another order left two.
+- **PDF, "Credits and method", README:** the turning speed stands next to the walking speed, as an assumption. The README has the production with a humanoid, the vacuum gripper, the comparison and the new limits.
+- **Keyboard:** open the example, change a robot, stop the planning and close, all without a mouse. **Phone:** both cells on top of each other, nothing wider than the screen.
+- **First page:** 4477.3 kB, `main` has 4487.3 kB. The styles of the comparison are loaded with it now.
+
+**Planning a comparison** from nothing, in the built app on this computer with 4 cores and no graphics card: UR10e against Apollo 29 s, against the G1 39 s. The arm takes about 2 s of that. With "Stop planning" and a bar. More boxes for both sides, another interval or other batteries take no time.
+
+**Tests, in the final form:** 37 files, 652 passed, 8 skipped. Once alone (219 s) and once with eight processes that burn the processor on four cores (653 s). The numbers that the tests print are the same both times, except for measured milliseconds. The eighth one skipped is a check of `tests/fit.test.ts` that only counts for an example with a question in "Which robot fits?".
+
+**Shift of the three robots by hand**, in seconds. Each comes to the boxes shown above.
+
+| | UR10e | Apollo | G1 |
+| --- | --- | --- | --- |
+| Shift | 28,800 | 28,800 | 28,800 |
+| Until the first box is there | 12.2 | 12.2 | 12.2 |
+| Changes of the pallet | 203 x 60 = 12,180 | 64 x 60 = 3,840, of which 96.3 pass while it is at the station: 3,743.7 | 68 x 60 = 4,080, of which 240 pass at the station: 3,840 |
+| Battery | 0 | 2 x (9.91 + 120 + 9.91) = 279.6 | 4 x (10.53 + 120 + 10.53) = 564.2 |
+| Left for boxes | 16,607.8 | 24,764.5 | 24,383.6 |
+| Eight boxes | 81.53 | 384.5 | 358.1 |
+| Full pallets, and boxes of the next one | 203 and 5 | 64 and 3 | 68 and 1 |
+
+**Found in the built app:** a value that was a new one at every look stopped the whole comparison from being drawn. No test saw it, because none drew the screen. `tests/compare-screen.test.ts` draws it now and fails for such a value.
+
+## Ideas for later
+
+**Walking in a curve.** Not built, only worked out. Taken from the planned steps of the test cell. Each box has 8 turns of about 85 degrees, 15 s in all. A curve of 0.9 m radius at 45 degrees per second needs a straight piece ahead before and after the corner. Where there is one, curves save 5.7 s per box for Apollo (64 to 72 per hour) and 6.8 s for the G1 (68 to 78). The turn of about 170 degrees after stepping back from the belt, and the ones right at the pallet, stay. It would change the footsteps, the lane that is kept free for the box, both stored plans with a humanoid and most of the tests, and it adds one more assumption that no maker gives.
+
 # Phase 5A: two humanoid robots
 
 Branch `phase-5a-humanoids`, merged into `main`. This file says what is done and what comes next, so that work can go on from here at any time.

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { itemName } from '../cell/items.ts'
-import { stepWords } from '../cell/job.ts'
+import { wordsOf } from '../cell/job.ts'
 import { stretchAt } from '../cell/planner.ts'
 import type { Plan, Stretch } from '../cell/planner.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
@@ -97,17 +97,17 @@ export function Timeline() {
   const finished = now && (plan!.mir || plan!.walker) && tick >= now.start + now.seconds
   let [title, text] = ['Teach the first part', 'Click a box, then click where it goes.']
   if (!busy && mobile) [title, text] = ['Draw the path', 'Click on the floor where the MiR250 should drive.']
-  const armTitle = () => (finished || now!.kind === 'wait' || !plan!.loads[now!.move] && now!.kind !== 'return' ? '' : now!.kind === 'return' ? `${arm}: Return` : `${arm}: ${stepWords[now!.kind].label}, ${nameOf(plan!, now!.move)}`)
+  const armTitle = () => (finished || now!.kind === 'wait' || !plan!.loads[now!.move] && now!.kind !== 'return' ? '' : now!.kind === 'return' ? `${arm}: Return` : `${arm}: ${wordsOf(now!.kind, plan!.hand).label}, ${nameOf(plan!, now!.move)}`)
   if (now && plan!.walker) {
     const stage = stageAt(plan!.walker, tick)
     title = walkerTitle(plan!, tick)
     text = [stage ? stageWords[stage].text : '', armTitle() && `${armTitle()}.`, plan!.mir ? mobileText(plan!, tick) : ''].filter(Boolean).slice(0, 2).join(' ')
   } else if (now && plan!.mir) {
-    title = !parts ? 'The MiR250 drives its path' : finished ? `${arm}: done` : now.kind === 'wait' ? `${arm}: waits for the MiR250` : now.kind === 'return' ? `${arm}: Return` : `${arm}: ${stepWords[now.kind].label}, ${nameOf(plan!, now.move)}`
+    title = !parts ? 'The MiR250 drives its path' : finished ? `${arm}: done` : now.kind === 'wait' ? `${arm}: waits for the MiR250` : now.kind === 'return' ? `${arm}: Return` : `${arm}: ${wordsOf(now.kind, plan!.hand).label}, ${nameOf(plan!, now.move)}`
     text = mobileText(plan!, tick)
   } else if (now) {
-    title = now.kind === 'return' ? 'Return' : `${stepWords[now.kind].label}: ${nameOf(plan!, now.move)}`
-    text = now.note ?? stepWords[now.kind].text
+    title = now.kind === 'return' ? 'Return' : `${wordsOf(now.kind, plan!.hand).label}: ${nameOf(plan!, now.move)}`
+    text = now.note ?? wordsOf(now.kind, plan!.hand).text
   } else if (planning && count) {
     title = plan ? 'Outdated, planning again' : 'Planning'
     text = parts ? `${walks ? 'Checking every step for collisions and balance' : 'Working out the movements and checking them for collisions'}: ${Math.floor(done)} of ${count} ${count === 1 ? 'part' : 'parts'} done.` : 'Working out the way and checking it for collisions.'
@@ -239,7 +239,7 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
     return all
   }, [])
   const share = (s: number) => `${(s / plan.seconds) * 100}%`
-  const label = walker && time > 0 ? walkerTitle(plan, time) : plan.steps[step] && plan.loads.length ? stepWords[plan.steps[step].kind].label : 'Start'
+  const label = walker && time > 0 ? walkerTitle(plan, time) : plan.steps[step] && plan.loads.length ? wordsOf(plan.steps[step].kind, plan.hand).label : 'Start'
   return (
     <div
       ref={root}
@@ -275,10 +275,10 @@ function Track({ plan, off }: { plan: Plan; off: boolean }) {
           data-state={many && (s.kind === 'wait' ? 'waiting' : s.kind === 'grip' || s.kind === 'release' ? 'working' : 'moving')}
           data-now={i === step && !(many && time > s.start + s.seconds)}
           hidden={plan.loads.length === 0 || idle}
-          title={`${stepWords[s.kind].label}, ${s.seconds.toFixed(1)} s`}
+          title={`${wordsOf(s.kind, plan!.hand).label}, ${s.seconds.toFixed(1)} s`}
           style={{ left: share(s.start), width: share(s.seconds) }}
         >
-          {px(s.seconds) > stepWords[s.kind].label.length * 7.4 + 10 ? (s.kind === 'wait' ? 'Waits' : stepWords[s.kind].label) : ''}
+          {px(s.seconds) > wordsOf(s.kind, plan!.hand).label.length * 7.4 + 10 ? (s.kind === 'wait' ? 'Waits' : wordsOf(s.kind, plan!.hand).label) : ''}
         </span>
       ))}
       {mir?.stretches.map((s, i) => {

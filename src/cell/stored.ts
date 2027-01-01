@@ -6,18 +6,22 @@
  * again and fails when a stored plan is not what the planner makes of the cell today.
  */
 import type { Kit, LineInput } from './acts.ts'
+import type { Side } from './compare.ts'
 import type { Cell } from './file.ts'
 import type { Plan, PlanInput } from './planner.ts'
 import { hasWork } from './shift.ts'
 
-/** What one file holds: the plan of the taught task, the movements of the line, or both. */
+/** What one file holds: the plan of the taught task, the movements of the line, or both, and both sides of a comparison with a humanoid. */
 export interface Stored {
   task?: { key: string; plan: Plan }
   line?: { key: string; kit: Kit }
+  sides?: { key: string; side: StoredSide }[]
 }
+/** The cell of a side follows from the cell of the example. */
+export type StoredSide = Omit<Side, 'cell'>
 
 const common = ({ robot, items, route }: Cell) => ({
-  robot: robot.model, gripper: robot.gripper, joints: robot.joints, place: { x: robot.x, y: robot.y, turn: robot.turn }, items, ...(route && { route }),
+  robot: robot.model, gripper: robot.gripper, ...(robot.hand && { hand: robot.hand }), joints: robot.joints, place: { x: robot.x, y: robot.y, turn: robot.turn }, items, ...(route && { route }),
 })
 export function planInputOf(cell: Cell): PlanInput | null {
   const input = { ...common(cell), closed: cell.robot.closed, moves: cell.job?.moves ?? [] }

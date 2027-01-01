@@ -58,11 +58,11 @@ export function audit(plan: Plan, dt = 0.02) {
     const world = obstacles(plan.place, f.items.filter((i) => i.id !== f.held?.id && i.id !== inHand))
     const item = f.held && f.items.find((i) => i.id === f.held!.id)!
     const load = item && (() => {
-      const tool = toolPose(armModel(robot, true), f.joints)
+      const tool = toolPose(armModel(robot, true, plan.hand), f.joints)
       const l = plan.loads[plan.steps[f.step].move]
       return solid(loadCorners(item.size).map((c) => add(tool.pos, rotate(tool.quat, add(l.pos, rotate(l.quat, c))))))
     })()
-    const hits = poseHits(robot, f.joints, f.grip, world, load)
+    const hits = poseHits(robot, f.joints, f.grip, world, load, 0, plan.hand)
     if (!isFree(hits)) out.collisions.push(`${t.toFixed(2)} ${kind} ${JSON.stringify(hits)}`)
   }
   return out

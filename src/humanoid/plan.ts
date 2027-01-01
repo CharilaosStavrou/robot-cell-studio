@@ -4,7 +4,7 @@
  * its checks and the picture, so what is checked is what is seen.
  */
 import type { Pose } from '../kinematics/fk.ts'
-import { add, quatFromAxisAngle, quatMul, rotate, scale, sub } from '../kinematics/math.ts'
+import { add, quatFromAxisAngle, quatMul, rotate, scale, sub, toRad } from '../kinematics/math.ts'
 import type { Quat, Vec3 } from '../kinematics/math.ts'
 import type { HumanoidModel, Pair } from '../kinematics/model.ts'
 import type { Item } from '../cell/items.ts'
@@ -15,7 +15,7 @@ import type { BodyPose } from './body.ts'
 import { ease, smoothAt, soleAt, weightKnots } from './gait.ts'
 import type { Feet, Footstep, Stride } from './gait.ts'
 import type { Girth } from './way.ts'
-import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
+import { TURN_SPEED, WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import { armOf, endOf, legOf, solveLimb } from './limb.ts'
 import type { Limb } from './limb.ts'
 
@@ -45,10 +45,12 @@ export interface Manner {
   mirror: number[]
   mirrorLeg: number[]
 }
+/** In a turn it keeps its usual rhythm as far as it can: a step takes as long as one ahead, or up to a fifth less. */
+const stride = (s: Omit<Stride, 'turn' | 'quick'>): Stride => ({ ...s, turn: toRad(TURN_SPEED) * s.seconds, quick: s.seconds * 0.8 })
 export const manners: Record<HumanoidId, Manner> = {
   apollo: {
     hip: 1.075, weight: 0.92, taller: 0.008,
-    stride: { half: 0.125, length: 0.42, seconds: 0.6, turn: 0.42, lift: 0.075 },
+    stride: stride({ half: 0.125, length: 0.42, seconds: 0.6, lift: 0.075 }),
     girth: { side: 0.47, round: 0.52 },
     bent: [0.08, 0.1, -0.48, 1.03, -0.03, -0.58],
     hang: [0.2, 0, 0.1, -0.34, 0.283, 0.132, -0.134],
@@ -58,7 +60,7 @@ export const manners: Record<HumanoidId, Manner> = {
   },
   g1: {
     hip: 0.755, weight: 0.62, taller: 0.027,
-    stride: { half: 0.1185, length: 0.28, seconds: 0.4, turn: 0.36, lift: 0.055 },
+    stride: stride({ half: 0.1185, length: 0.28, seconds: 0.4, lift: 0.055 }),
     girth: { side: 0.31, round: 0.36 },
     bent: [-0.35, 0, 0, 0.7, -0.35, 0],
     hang: [0.1, 0.26, 0, 1.25, -0.024, 0.124, -0.256],
@@ -67,7 +69,7 @@ export const manners: Record<HumanoidId, Manner> = {
     mirrorLeg: [1, -1, -1, 1, 1, -1],
   },
 }
-/** Steps for a walking speed in metres per second: slower ones are shorter and take longer. */
+/** Steps for a walking speed in metres per second: slower ones are shorter and take longer. Turning stays the same. */
 export function strideFor(id: HumanoidId, speed: number): Stride {
   const { stride } = manners[id]
   const k = Math.sqrt(speed / WALK_SPEED.usual)
@@ -124,7 +126,7 @@ export const BENDS = 0.8
 const HOVER = 0.07
 export type Opening = [aside: number, above: number]
 
-export type Stage = 'walk' | 'reach' | 'grip' | 'lift' | 'carry' | 'lower' | 'release' | 'rise' | 'stand'
+export type Stage = 'walk' | 'reach' | 'grip' | 'lift' | 'carry' | 'lower' | 'release' | 'rise' | 'stand' | 'back'
 export interface HumanoidPlan {
   robot: HumanoidId
   seconds: number

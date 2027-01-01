@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { humanoidOf, itemName, kinds, surfaces, weightOf } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
-import { MAX_MOVES, gridMoves, gridRoom, gridShape, itemsAfter, stepWords } from '../cell/job.ts'
+import { MAX_MOVES, gridMoves, gridRoom, gridShape, itemsAfter, wordsOf } from '../cell/job.ts'
 import type { Move } from '../cell/job.ts'
 import type { Fix } from '../cell/fixes.ts'
 import { checkPart, kg } from '../cell/load.ts'
@@ -10,14 +10,15 @@ import { onSurface } from '../cell/fit.ts'
 import { SPEED } from '../cell/swing.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { stageWords } from '../cell/walker.ts'
-import { HONEST, LOWEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
-import { catalog } from '../robots/catalog.ts'
+import { HONEST, LOWEST, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { SUCTION, catalog, vacuumSpecs } from '../robots/catalog.ts'
 import { useCell } from '../state/cell.ts'
 import { shownFrame, usePlay } from '../state/play.ts'
 import { useStudio } from '../state/store.ts'
 import { linkMoves, pointName } from '../cell/route.ts'
 import { MobilePanel } from './MobilePanel.tsx'
 import { NumberField } from './NumberField.tsx'
+import { WalkSpeed } from './WalkSpeed.tsx'
 
 const LinePanel = lazy(() => import('./LinePanel.tsx').then((m) => ({ default: m.LinePanel })))
 
@@ -173,6 +174,7 @@ function applyFix(fix: Fix) {
   if (fix.kind === 'moves') cell.setMoves(fix.moves)
   if (fix.kind === 'route') cell.setRoute(fix.route)
   if (fix.kind === 'gripper') studio.setGripper(true)
+  if (fix.kind === 'hand') studio.setGripper(true, fix.hand)
   if (fix.kind === 'ready') {
     studio.setClosed(false)
     studio.resetPose()
@@ -237,6 +239,7 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
 }) {
   const { items, job, route, setMoves } = useCell()
   const robot = useStudio((s) => s.robotId)
+  const hand = useStudio((s) => s.hand)
   const plan = usePlay((s) => (s.outdated ? null : s.plan))
   const failed = usePlay((s) => !s.outdated && s.failure?.move === index && s.failure.cause !== 'empty' && s.failure.cause !== 'start' && s.failure.cause !== 'drive')
   const now = usePlay((s) => shownFrame(s)?.step ?? -1)
@@ -342,9 +345,9 @@ function MoveRow({ move, index, open, toggle, up, down, remove }: {
               {steps.map(({ s, i }) => (
                 <li key={i}>
                   <button aria-current={now === i} onClick={() => seek(s.start + 1e-3)}>
-                    <strong>{stepWords[s.kind].label}</strong>
+                    <strong>{wordsOf(s.kind, hand).label}</strong>
                     <em>{seconds(s.seconds)}</em>
-                    <span>{stepWords[s.kind].text}</span>
+                    <span>{wordsOf(s.kind, hand).text}</span>
                     {s.note && <span className="step-note">{s.note}</span>}
                   </button>
                 </li>
@@ -448,6 +451,7 @@ const near = (a: Item, b: Item) => Math.abs(a.x - b.x) <= b.size[0] / 2 + b.size
 function Method() {
   const speeds = useStudio((s) => catalog[s.robotId].speeds)
   const name = useStudio((s) => catalog[s.robotId].name)
+  const hand = useStudio((s) => s.hand)
   const { rampUp, travel, near: slow, fingers, settle } = ASSUMED
   return (
     <details className="method">
@@ -462,41 +466,23 @@ function Method() {
         </li>
         <li>
           Assumed, because the datasheets do not say: a joint needs {rampUp} s to get to that speed. The tool moves at up to {travel} m/s,
-          and {slow} m/s straight down to a part and up again. The grip takes {settle} s to build up or let go.
+          and {slow} m/s straight down to a part and up again.{!hand && ` The grip takes ${settle} s to build up or let go.`}
         </li>
-        <li>The fingers move at {fingers * 1000} mm/s. The manual of the 2F-85 allows 20 to 150 mm/s.</li>
+        {hand ? (
+          <li>
+            The cups take hold in {vacuumSpecs.grip.value} s and let go in {vacuumSpecs.release.value.toFixed(2)} s, as in the{' '}
+            <a href={vacuumSpecs.grip.source} target="_blank" rel="noreferrer">
+              data sheet of the VG10
+            </a>
+            . {SUCTION}
+          </li>
+        ) : (
+          <li>The fingers move at {fingers * 1000} mm/s. The manual of the 2F-85 allows 20 to 150 mm/s.</li>
+        )}
         <li>Not included: delays in the controller, cameras, and waiting for parts.</li>
       </ul>
       <p>Collisions are checked with simplified shapes. This is not a safety assessment.</p>
     </details>
-  )
-}
-
-/** The walking speed, which is an assumption, and what a plan with a humanoid does not say. */
-export function WalkSpeed({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
-  const setItems = useCell((s) => s.setItems)
-  const items = useCell((s) => s.items)
-  const { usual, range } = WALK_SPEED
-  return (
-    <>
-      <div className="fields walk-speed">
-        <NumberField
-          label="Walking speed"
-          name="Walking speed in metres per second, an assumption"
-          unit=" m/s"
-          digits={2}
-          step={0.1}
-          fine={0.05}
-          min={range[0]}
-          max={range[1]}
-          value={me.pace ?? usual}
-          onChange={(v) => setItems(items.map((i) => (i.id === me.id ? (({ pace: _, ...rest }) => (Math.abs(v - usual) < 1e-6 ? rest : { ...rest, pace: v }))(i) : i)))}
-        />
-      </div>
-      <p className="note-small">
-        <strong>Assumption.</strong> {humanoidCatalog[me.kind].maker} gives no walking speed on its page. So {range[1]} m/s is also the most that can be set here.
-      </p>
-    </>
   )
 }
 

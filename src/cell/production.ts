@@ -8,6 +8,8 @@
  */
 import type { ActKind, Marks } from './acts.ts'
 import type { BatterySetup } from './battery.ts'
+import { Batteries } from './power.ts'
+import type { Duty } from './power.ts'
 
 /** Every duration in the line, in seconds. */
 export interface Timing {
@@ -16,7 +18,7 @@ export interface Timing {
         kind: 'belt'
         /** From one part to the next, where they come from. */
         interval: number
-        /** From the start of the belt to the sensor, and from one place in the queue to the next. */
+        /** From the start of the belt to the sensor, and from one place in the queue to the next. Both are zero on a table with one place. */
         travel: number
         step: number
       }
@@ -30,6 +32,9 @@ export interface Timing {
   /** Parts per trip, the drive in and out, and the time outside the cell. */
   mobile: { count: number; inn: number; out: number; away: number; battery?: Battery } | null
   act: (kind: ActKind, n: number) => Marks
+  /** Only when a humanoid does the work: its batteries, and the seconds of its walk to the first box. */
+  duty?: Duty
+  lead?: number
 }
 
 /** Shares of a full battery, and what is used or won per second. */
@@ -41,11 +46,13 @@ export interface Battery extends BatterySetup {
   charge: number
 }
 
-export type State = 'working' | 'waiting' | 'blocked' | 'away'
+export type State = 'working' | 'waiting' | 'blocked' | 'away' | 'battery'
 export type Why =
   | 'act' | 'part' | 'door' | 'machine' | 'place' | 'pallet' | 'mobile' | 'crossing'
   | 'run' | 'closing' | 'opening' | 'unload'
   | 'drive' | 'served' | 'cell' | 'arm' | 'outside' | 'charging' | 'end'
+  /** Only a humanoid: on its way to the first box, to the station and back, waits there for a battery, changes it, has none left. */
+  | 'come' | 'toStation' | 'fromStation' | 'spare' | 'swap' | 'empty'
 /** What someone does for a while, and why. */
 export interface Span {
   start: number
@@ -59,6 +66,15 @@ export interface Visit {
   here: number
   go: number
   gone: number
+}
+
+/** The humanoid goes to the station, is there, the swap or the charging begins and ends, and it is back. */
+export interface Stop {
+  go: number
+  there: number
+  begin: number
+  end: number
+  back: number
 }
 
 export interface Run {
@@ -75,17 +91,21 @@ export interface Run {
   /** Which of these a part uses. */
   visits: Visit[]
   changes: { start: number; end: number }[]
+  /** Whoever does the line: the arm, or a humanoid. */
   arm: Span[]
   machine: Span[]
   mobile: Span[]
   /** Seconds that new parts had to wait because the belt was full, and the longest queue. */
   held: number
   queue: number
-  /** The battery of the mobile robot: how full it is at some moments, evenly in between, and when it charges. */
+  /** The battery of the mobile robot or of the humanoid: how full it is at some moments, evenly in between, and when it charges. */
   battery: [number, number][]
   charges: { start: number; end: number }[]
   /** The first moment the battery is empty. The run goes on as if it were not, so the app has to say it. */
   flat: number | null
+  /** The humanoid at the battery station, and when it stopped for good because there is none. */
+  stops: Stop[]
+  stopped: number | null
 }
 
 /** A list of what someone does, without gaps. Neighbours of the same kind become one. */
@@ -104,11 +124,11 @@ class Log {
 export function simulate(t: Timing, seconds: number): Run {
   const { source, sink, machine, mobile } = t
   const both = source.kind === 'mobile' && sink.kind === 'mobile'
-  const run: Run = { seconds, enter: [], arrive: [], clear: [], first: [], second: [], done: [], visits: [], changes: [], arm: [], machine: [], mobile: [], held: 0, queue: 0, battery: [], charges: [], flat: null }
+  const run: Run = { seconds, enter: [], arrive: [], clear: [], first: [], second: [], done: [], visits: [], changes: [], arm: [], machine: [], mobile: [], held: 0, queue: 0, battery: [], charges: [], flat: null, stops: [], stopped: null }
   const [arm, box, truck] = [new Log(), new Log(), new Log()]
 
   // The belt that brings parts. Parts queue up behind the one at the sensor and all move up together.
-  const places = source.kind === 'belt' ? Math.floor(source.travel / source.step + 1e-9) + 1 : 0
+  const places = source.kind !== 'belt' ? 0 : source.step > 0 ? Math.floor(source.travel / source.step + 1e-9) + 1 : 1
   const enterBelt = (n: number): number => {
     if (source.kind !== 'belt') return 0
     if (n < run.enter.length) return run.enter[n]
@@ -228,11 +248,43 @@ export function simulate(t: Timing, seconds: number): Run {
     }
   }
 
+  const batteries = t.duty && new Batteries(t.duty)
+  /**
+   * The humanoid goes to the station when its battery is low before the next box could begin. So it
+   * never has one in its hands then. False when there is no station, and it stops for good.
+   */
+  const refresh = (part: number, place: number, why: Why): boolean => {
+    while (batteries && batteries.low <= Math.max(arm.at, part, place) + 1e-9) {
+      const { trip, way } = t.duty!
+      const go = Math.max(arm.at, batteries.low)
+      if (go >= seconds) break
+      arm.until(Math.min(go, Math.max(arm.at, part)), 'waiting', source.kind === 'belt' ? 'part' : 'mobile')
+      arm.until(go, 'blocked', why)
+      if (!trip) {
+        run.stopped = go
+        batteries.finish(go, true)
+        arm.until(seconds, 'battery', 'empty')
+        return false
+      }
+      const there = go + trip.there
+      if (batteries.empty < there) run.flat ??= batteries.empty
+      const { begin, end } = batteries.serve(there)
+      arm.until(there, 'battery', 'toStation')
+      arm.until(begin, 'battery', 'spare')
+      arm.until(end, 'battery', way === 'swap' ? 'swap' : 'charging')
+      arm.until(end + trip.back, 'battery', 'fromStation')
+      run.stops.push({ go, there, begin, end, back: end + trip.back })
+    }
+    return true
+  }
+  if (t.lead) arm.until(t.lead, 'working', 'come')
+
   for (let n = 0; arm.at < seconds; n++) {
     if (!machine) {
       const act = t.act('move', n)
-      const there = Math.max(arm.at, partFor(n))
       const [place, why] = placeFor(n)
+      if (!refresh(partFor(n), place, why)) break
+      const there = Math.max(arm.at, partFor(n))
       const ready = Math.max(there, place)
       const at = past(ready, act)
       arm.until(Math.min(there, seconds), 'waiting', source.kind === 'belt' ? 'part' : 'mobile')
@@ -298,6 +350,12 @@ export function simulate(t: Timing, seconds: number): Run {
   if (machine) box.until(seconds, box.spans.at(-1)?.why === 'opening' ? 'blocked' : 'waiting', box.spans.at(-1)?.why === 'opening' ? 'unload' : 'part')
   if (mobile) truck.until(seconds, 'waiting', 'cell')
   if (cell) drain(seconds, cell.stand)
+  if (batteries) {
+    batteries.finish(seconds)
+    run.battery = batteries.curve
+    // The way of a last box can be longer than what is left. That can only be with a very low level.
+    if (run.stopped === null && batteries.empty < seconds) run.flat ??= batteries.empty
+  }
   Object.assign(run, { arm: cut(arm.spans, seconds), machine: machine ? cut(box.spans, seconds) : [], mobile: mobile ? cut(truck.spans, seconds) : [] })
   return run
 }
@@ -308,7 +366,7 @@ const cut = (spans: Span[], end: number): Span[] =>
 
 export type Shares = Record<State, number>
 export const sharesOf = (spans: readonly Span[], seconds: number): Shares => {
-  const out: Shares = { working: 0, waiting: 0, blocked: 0, away: 0 }
+  const out: Shares = { working: 0, waiting: 0, blocked: 0, away: 0, battery: 0 }
   for (const s of spans) out[s.state] += s.seconds / seconds
   return out
 }
@@ -362,6 +420,31 @@ export function batteryOf(run: Run): BatteryUse | null {
     flat: run.flat !== null && run.flat <= run.seconds ? run.flat : null,
   }
 }
+export interface DutyUse {
+  /** How often it went to the station, and how full the battery was at the end and at its lowest. */
+  stops: number
+  lowest: number
+  end: number
+  /** Seconds that the battery costs in all, and of them: walking there and back, and waiting for a battery that is charged. */
+  lost: number
+  walked: number
+  waited: number
+  flat: number | null
+  /** When it stopped for good, because there is no station. */
+  stopped: number | null
+}
+/** What the battery of a humanoid costs in a run, or null when nobody has one. */
+export function dutyUse(run: Run): DutyUse | null {
+  if (!run.battery.length || run.mobile.length) return null
+  const sum = (...whys: Why[]) => shareOf(run.arm, run.seconds, ...whys) * run.seconds
+  const end = batteryAt(run, run.seconds)
+  return {
+    stops: run.stops.filter((s) => s.go < run.seconds).length,
+    lowest: Math.min(end, ...run.battery.filter(([t]) => t <= run.seconds).map(([, v]) => v)), end,
+    lost: sum('toStation', 'fromStation', 'spare', 'swap', 'charging', 'empty'), walked: sum('toStation', 'fromStation'), waited: sum('spare'),
+    flat: run.flat !== null && run.flat <= run.seconds ? run.flat : null, stopped: run.stopped,
+  }
+}
 export function batteryAt({ battery }: Run, time: number): number {
   let [low, high] = [0, battery.length - 1]
   while (low < high) {
@@ -374,7 +457,7 @@ export function batteryAt({ battery }: Run, time: number): number {
 }
 
 /** The part of the line that sets the pace. */
-export type Culprit = 'machine' | 'belt' | 'arm' | 'mobile' | 'change'
+export type Culprit = 'machine' | 'belt' | 'arm' | 'mobile' | 'change' | 'battery'
 export interface Bottleneck {
   who: Culprit
   /** More parts per hour if this one alone were 10 % quicker, and the same for everyone else. */
@@ -394,6 +477,8 @@ const quicker: Record<Culprit, (t: Timing, k: number) => Timing | null> = {
   }),
   mobile: (t, k) => t.mobile && { ...t, mobile: { ...t.mobile, inn: t.mobile.inn * k, out: t.mobile.out * k, away: t.mobile.away * k } },
   change: (t, k) => (t.sink.kind === 'stack' ? { ...t, sink: { ...t.sink, change: t.sink.change * k } } : null),
+  // The walk, the swap and the charging are quicker. The battery lasts as long as before.
+  battery: ({ duty, ...t }, k) => duty?.trip ? { ...t, duty: { ...duty, swap: duty.swap * k, fill: duty.fill * k, trip: { there: duty.trip.there * k, back: duty.trip.back * k } } } : null,
 }
 const TRIAL = 0.9
 /** Parts per hour once the line is going, from a run long enough for the start not to matter. */

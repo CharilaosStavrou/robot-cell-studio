@@ -22,6 +22,7 @@ const words: Record<Verdict, string> = {
 /** Tries every arm, one after the other, so that the page stays responsive. */
 function useFits(part: Item | undefined, to: Item | undefined): { fits: Fit[]; busy: boolean } {
   const { items, place, task } = useCell()
+  const hand = useStudio((s) => s.hand)
   const [state, setState] = useState<{ fits: Fit[]; busy: boolean }>({ fits: [], busy: false })
   const [x, y] = [task?.x ?? 0, task?.y ?? 0]
   useEffect(() => {
@@ -30,18 +31,19 @@ function useFits(part: Item | undefined, to: Item | undefined): { fits: Fit[]; b
     const goal = placedPart(part, to, x, y)
     const done: Fit[] = []
     const next = () => {
-      done.push(assess(robotIds[done.length], part, goal, place, items))
+      done.push(assess(robotIds[done.length], part, goal, place, items, hand))
       if (done.length < robotIds.length) timer = window.setTimeout(next)
       else setState({ fits: rank(done), busy: false })
     }
     let timer = window.setTimeout(next, 120) // wait for a drag to settle
     return () => clearTimeout(timer)
-  }, [part, to, x, y, items, place])
+  }, [part, to, x, y, items, place, hand])
   return state
 }
 
 export function FitPanel() {
   const { items, task, picking, set, setPart, setDestination, add } = useCell()
+  const hand = useStudio((s) => s.hand)
   const boxes = items.filter((i) => i.kind === 'box')
   const part = boxes.find((i) => i.id === task?.part)
   const places = items.filter((i) => i.id !== part?.id && surfaces(i).length > 0)
@@ -50,7 +52,7 @@ export function FitPanel() {
   const goal = part && to && placedPart(part, to, task!.x, task!.y)
   const taken = goal && items.find((i) => i.id !== part.id && i.id !== to.id && itemsOverlap(goal, i))
   // What the gripper cannot do is the same for every arm, so it is said once.
-  const grip = part ? checkPart(part, 'ur5e').problems.filter((p) => p.what.startsWith('grip')) : []
+  const grip = part ? checkPart(part, 'ur5e', true, hand).problems.filter((p) => p.what.startsWith('grip')) : []
   const chooser = (label: string, kind: 'part' | 'spot', list: Item[], value: string, choose: (id: string) => void) => (
     <div className="fit-choice">
       <label>
@@ -116,7 +118,7 @@ export function FitPanel() {
           )}
           {to && (
             <p className="note-small">
-              Best first: enough payload to spare, then the smallest arm. All arms stand where yours does, carry the 2F-85 and
+              Best first: enough payload to spare, then the smallest arm. All arms stand where yours does, carry the {hand ? 'vacuum gripper' : '2F-85'} and
               grip from above. Only the two end poses are checked here, not the way between them.
             </p>
           )}

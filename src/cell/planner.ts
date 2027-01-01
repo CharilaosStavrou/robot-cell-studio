@@ -14,7 +14,8 @@ import { add, clamp, norm, quatConj, quatFromAxisAngle, quatMul, rotate, rotatio
 import type { Quat, Vec3 } from '../kinematics/math.ts'
 import type { RobotModel } from '../kinematics/model.ts'
 import { GRIPPER_CLOSED, armModel, fingerGap, gripAngle, models } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
+import { vacuumSpecs } from '../robots/catalog.ts'
 import { STAND_HEIGHT, isFree, itemsOverlap, loadCorners, obstacles, poseHits } from './check.ts'
 import type { ArmHits, Obstacle, Place } from './check.ts'
 import { SEEDS, gripPoses, gripSides, placedPart, reachPart } from './fit.ts'
@@ -39,6 +40,8 @@ import { armPhrases } from './words.ts'
 export interface PlanInput {
   robot: RobotId
   gripper: boolean
+  /** Which gripper, when it is not the 2F-85. */
+  hand?: Hand
   closed: boolean
   /** Where the arm starts, and where it returns to. */
   joints: number[]
@@ -53,7 +56,7 @@ export interface PlanInput {
 export interface Leg {
   seconds: number
   track: Track | null
-  /** Angle of the fingers at the start and at the end. */
+  /** Angle of the fingers at the start and at the end. With cups, 1 is suction and 0 is none. */
   grip: [number, number]
 }
 export interface Step {
@@ -92,6 +95,7 @@ export interface Trip {
 }
 export interface Plan {
   robot: RobotId
+  hand?: Hand
   place: Place
   steps: Step[]
   seconds: number
@@ -127,6 +131,8 @@ export interface Failure {
   world?: Item[]
   /** A pose of the arm that would solve it. */
   joints?: number[]
+  /** For a humanoid in production: the place on the pallet that does not work, counted from 0. The ones before it do. */
+  place?: number
 }
 export type PlanResult = { ok: true; plan: Plan } | Failure
 
@@ -182,6 +188,7 @@ export class Planner {
   readonly robot: RobotId
   readonly place: Place
   readonly pace: number
+  readonly hand: Hand | undefined
   readonly model: RobotModel
   /** A pose that is known to be free. The way round leads through it first, when there is one. */
   via: number[] | null = null
@@ -192,7 +199,8 @@ export class Planner {
   /**
    * Two ways are often equally good, such as a wrist turned half a turn to either side. Then the
    * last digit of a sine chooses, in which browsers differ. A steady planner always chooses the
-   * same one. It is on wherever a humanoid is in the cell. Cells without one keep the plans they had.
+   * same one. It is on wherever a humanoid is in the cell, and with the vacuum gripper, which is
+   * square and so looks the same after a quarter turn. All other cells keep the plans they had.
    */
   steady = false
   private readonly levers
@@ -202,12 +210,14 @@ export class Planner {
   private blocked = new Map<Stage, Map<string, { count: number; item: string | null }>>()
 
   /** `pace` is the share of the joint speed in the data sheet. The tool gets faster and slower with it. */
-  constructor(robot: RobotId, place: Place, pace = SPEED) {
+  constructor(robot: RobotId, place: Place, pace = SPEED, hand?: Hand) {
     this.robot = robot
     this.place = place
     this.pace = pace
-    this.model = armModel(robot, true)
-    this.levers = leverOf(models[robot])
+    this.hand = hand
+    this.steady = hand !== undefined
+    this.model = armModel(robot, true, hand)
+    this.levers = leverOf(models[robot], hand)
     this.near = limitsOf(robot, pace, ASSUMED.near * (pace / SPEED))
     this.far = limitsOf(robot, pace, ASSUMED.travel * (pace / SPEED))
   }
@@ -238,7 +248,7 @@ export class Planner {
       const { pos, quat, corners } = s.load
       load = solid(corners.map((c) => add(tool.pos, rotate(tool.quat, add(pos, rotate(quat, c))))))
     }
-    const hits = poseHits(this.robot, q, grip, s.world, load, margin)
+    const hits = poseHits(this.robot, q, grip, s.world, load, margin, this.hand)
     return isFree(hits) ? null : hits
   }
 
@@ -437,14 +447,14 @@ export class Planner {
   private attempt(from: number[], startGrip: number, move: Move, index: number, world: readonly Item[], ignore?: string): MovePlan | Failure {
     this.left = ignore ? BUDGET / 3 : BUDGET
     this.blocked = new Map()
-    const { robot, model, place } = this
+    const { robot, model, place, hand } = this
     const fail = (cause: Cause, why: string, more: Partial<Failure> = {}): Failure => ({ ok: false, cause, move: index, why, blocker: null, ...more })
     const part = world.find((i) => i.id === move.part)!
     const to = world.find((i) => i.id === move.to)!
     const name = itemName(part)
 
     // The same two checks as everywhere else in the app: load and gripper, then reach.
-    const check = checkPart(part, robot)
+    const check = checkPart(part, robot, true, hand)
     if (!check.ok) return fail('load', `${name}: ${check.problems[0].text}.`.replace('..', '.'))
     const [rider] = ridersOf(part.id, world)
     if (rider) return fail('covered', `${itemName(world.find((i) => i.id === rider)!)} stands on ${name}, so the arm cannot take it yet.`, { blocker: rider })
@@ -453,7 +463,7 @@ export class Planner {
     const taken = others.find((o) => o.id !== to.id && itemsOverlap(goal, o))
     if (taken) return fail('taken', `${itemName(taken)} already stands where ${name} should go.`, { blocker: taken.id })
     for (const [end, at, where] of [['part', part, name], ['spot', goal, `the spot on ${itemName(to)}`]] as const) {
-      const reach = reachPart(robot, at, place, others)
+      const reach = reachPart(robot, at, place, others, hand)
       if (reach.ok) continue
       const why = reach.short
         ? `The arm cannot reach ${where}. It is about ${reach.short} mm short.`
@@ -462,8 +472,8 @@ export class Planner {
     }
 
     const [around, all] = [others, world].map((list) => obstacles(place, list.filter((i) => i.id !== ignore)))
-    const [pickPoses, dropPoses] = [gripPoses(part, place), gripPoses(goal, place)]
-    const sides = gripSides(part)
+    const [pickPoses, dropPoses] = [gripPoses(part, place, hand), gripPoses(goal, place, hand)]
+    const sides = gripSides(part, hand)
     const width = (k: number) => part.size[sides[k >> 1]]
     const shape = loadCorners(part.size)
     const radius = Math.max(...shape.map(norm))
@@ -476,7 +486,7 @@ export class Planner {
       }
       const back = quatConj(pose.quat)
       const load = { corners: shape, pos: rotate(back, sub(inBase.pos, pose.pos)), quat: quatMul(back, inBase.quat), radius }
-      const grip = gripAngle(width(k))
+      const grip = hand ? 1 : gripAngle(width(k))
       const open: Scene = { world: around, grip: 0, load: null }
       const full: Scene = { world: around, grip, load }
       return { load, grip, open, full }
@@ -583,12 +593,12 @@ export class Planner {
             end: drop.top,
             load: { id: part.id, pos: load.pos, quat: load.quat },
             legs: {
-              approach: [...(startGrip > 0 ? [fingers(startGrip, 0)] : []), go(inn.track, 0), go(pick.down, 0)],
-              grip: [fingers(0, grip)],
+              approach: [...(startGrip > 0 ? [fingers(startGrip, 0, hand)] : []), go(inn.track, 0), go(pick.down, 0)],
+              grip: [fingers(0, grip, hand)],
               lift: [go(pick.up, grip)],
               move: [go(over.track, grip)],
               place: [go(drop.down, grip)],
-              release: [fingers(grip, 0)],
+              release: [fingers(grip, 0, hand)],
               retreat: [go(drop.up, 0)],
             },
             note,
@@ -626,8 +636,8 @@ export class Planner {
 }
 
 export const go = (track: Track, grip: number): Leg => ({ seconds: track.seconds, track, grip: [grip, grip] })
-export const fingers = (from: number, to: number): Leg => ({
-  seconds: Math.abs(fingerGap(from) - fingerGap(to)) / ASSUMED.fingers + ASSUMED.settle,
+export const fingers = (from: number, to: number, hand?: Hand): Leg => ({
+  seconds: hand ? (to > from ? vacuumSpecs.grip : vacuumSpecs.release).value : Math.abs(fingerGap(from) - fingerGap(to)) / ASSUMED.fingers + ASSUMED.settle,
   track: null,
   grip: [from, to],
 })
@@ -647,7 +657,7 @@ const KEEP = 400
 /** Plans one move, or takes it from the last time nothing about it was different. */
 export function planMove(planner: Planner, q: number[], grip: number, move: Move, index: number, world: readonly Item[]): MovePlan | Failure {
   const { part, to, x, y, turn } = move
-  const key = JSON.stringify([planner.robot, planner.place, planner.pace, planner.via, planner.choices, planner.homeward, q, grip, world, part, to, x, y, turn, index])
+  const key = JSON.stringify([planner.robot, planner.place, planner.pace, planner.via, planner.choices, planner.homeward, q, grip, world, part, to, x, y, turn, index, ...(planner.hand ? [planner.hand] : [])])
   const found = kept.get(key) ?? planner.move(q, grip, move, index, world)
   if (kept.size >= KEEP) kept.delete(kept.keys().next().value!)
   kept.set(key, found)
@@ -655,10 +665,10 @@ export function planMove(planner: Planner, q: number[], grip: number, move: Move
 }
 
 /** What is wrong with the pose the arm starts in, or null. */
-export function badStart({ robot, joints, closed, place }: PlanInput, items: readonly Item[]): Failure | null {
+export function badStart({ robot, joints, closed, place, hand }: PlanInput, items: readonly Item[]): Failure | null {
   const world = obstacles(place, items)
   for (const grip of closed ? [GRIPPER_CLOSED, 0] : [0]) {
-    const hits = poseHits(robot, joints, grip, world, null, CLEARANCE)
+    const hits = poseHits(robot, joints, grip, world, null, CLEARANCE, hand)
     if (isFree(hits)) continue
     const why = `Where the arm starts, ${armPhrases(robot, hits, items)[0]} or comes too close to it.`
     return { ok: false, cause: 'start', move: 0, why, blocker: null }
@@ -668,17 +678,17 @@ export function badStart({ robot, joints, closed, place }: PlanInput, items: rea
 
 /** Plans the whole task. `progress` hears how many moves are done. */
 export function planJob(input: PlanInput, progress?: (done: number) => void): PlanResult {
-  const { robot, gripper, closed, joints, place, items } = input
+  const { robot, gripper, closed, joints, place, items, hand } = input
   const moves = validMoves(input.moves, items)
   const fail = (cause: Cause, why: string): Failure => ({ ok: false, cause, move: 0, why, blocker: null })
   if (!moves.length) return fail('empty', 'The task has no parts yet.')
   if (!gripper) return fail('no-gripper', 'The arm has no gripper to pick parts with.')
-  const planner = new Planner(robot, place)
-  planner.steady = humanoidOf(items) !== undefined
+  const planner = new Planner(robot, place, SPEED, hand)
+  planner.steady ||= humanoidOf(items) !== undefined
   const bad = badStart(input, items)
   if (bad) return bad
 
-  const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [items], loads: [], begin: { joints, grip: closed ? GRIPPER_CLOSED : 0 } }
+  const plan: Plan = { robot, ...(hand && { hand }), place, steps: [], seconds: 0, worlds: [items], loads: [], begin: { joints, grip: closed ? GRIPPER_CLOSED : 0 } }
   const push = (move: number, kind: StepKind, legs: Leg[], note?: string) => {
     const seconds = legs.reduce((sum, l) => sum + l.seconds, 0)
     plan.steps.push({ move, kind, start: plan.seconds, seconds, legs, note, path: planner.path(legs) })
@@ -750,7 +760,7 @@ export function armFrameAt(plan: Plan, t: number): Frame {
   const items = plan.mir ? carry(world, plan.mir.id, tripAt(plan.mir, t)) : world
   if (kind !== 'lift' && kind !== 'move' && kind !== 'place') return { step, joints, grip, items, held: null }
   const load = plan.loads[move]
-  const tool = toolPose(armModel(plan.robot, true), joints)
+  const tool = toolPose(armModel(plan.robot, true, plan.hand), joints)
   const pos = add(tool.pos, rotate(tool.quat, load.pos))
   return {
     step,

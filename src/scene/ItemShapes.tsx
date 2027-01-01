@@ -322,6 +322,35 @@ function MobileRobot({ size: [w, d, h] }: Shape) {
   )
 }
 
+/** A cabinet with a slot for each spare battery and a charger in it. Drawn for this app, after no product. */
+function Station({ size: [w, d, h] }: Shape) {
+  const front = d / 2
+  const slots = 4
+  const wide = (w - 0.12) / slots
+  return (
+    <>
+      <Slab at={[0, 0.03, 0]} size={[w - 0.05, 0.06, d - 0.05]} mat={m.dark} />
+      <Slab at={[0, 0.06 + (h - 0.06) / 2, 0]} size={[w, h - 0.06, d]} mat={m.cabinet} r={0.018} />
+      <Slab at={[0, h * 0.56, front - 0.002]} size={[w - 0.08, 0.27, 0.012]} mat={m.inside} />
+      {Array.from({ length: slots }, (_, i) => {
+        const x = -w / 2 + 0.06 + wide * (i + 0.5)
+        return (
+          <group key={i}>
+            <Slab at={[x, h * 0.56, front + 0.006]} size={[wide - 0.014, 0.24, 0.022]} mat={m.cabinetDark} r={0.006} />
+            <Slab at={[x, h * 0.56 + 0.035, front + 0.024]} size={[wide * 0.5, 0.018, 0.018]} mat={m.dark} r={0.004} />
+            <Slab at={[x, h * 0.56 - 0.085, front + 0.018]} size={[wide * 0.4, 0.008, 0.002]} mat={i < 3 ? m.green : m.yellow} r={0.0005} />
+          </group>
+        )
+      })}
+      <Slab at={[0, h - 0.13, front + 0.003]} size={[w * 0.46, 0.1, 0.01]} mat={m.screen} r={0.008} />
+      <Slab at={[0, h * 0.2, front + 0.003]} size={[w - 0.14, h * 0.16, 0.006]} mat={m.cabinetDark} r={0.004} />
+      {[-1, 0, 1].map((k) => (
+        <Slab key={k} at={[0, h * 0.2 + k * 0.04, front + 0.007]} size={[w - 0.2, 0.008, 0.004]} mat={m.dark} r={0.001} />
+      ))}
+    </>
+  )
+}
+
 /** Its model and everything that moves it are loaded only when a cell has a humanoid. */
 const Figure = lazy(() => Promise.all([import('./Humanoid.tsx'), loadEngine()]).then(([m]) => m))
 export function Humanoid({ id, size: [d, w, h], pose }: Pick<Shape, 'size'> & { id: 'apollo' | 'g1'; pose?: () => BodyPose | null | undefined }) {
@@ -342,4 +371,5 @@ export const shapes: Record<Kind, (p: Shape) => React.ReactNode> = {
   mir: MobileRobot,
   apollo: (p) => <Humanoid id="apollo" size={p.size} />,
   g1: (p) => <Humanoid id="g1" size={p.size} />,
+  battery: Station,
 }

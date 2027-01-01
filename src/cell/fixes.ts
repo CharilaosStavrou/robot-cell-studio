@@ -4,7 +4,7 @@
  */
 import { catalog } from '../robots/catalog.ts'
 import { models, robotIds } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { overlaps } from './check.ts'
 import { assess, freeSpotOn, placedPart, rank, reachPart } from './fit.ts'
 import { itemsAfter, validMoves } from './job.ts'
@@ -30,6 +30,8 @@ export type Fix = { text: string; button: string } & (
   | { kind: 'route'; route: Route }
   | { kind: 'ready' }
   | { kind: 'gripper' }
+  /** The other gripper. Null is the 2F-85. */
+  | { kind: 'hand'; hand: Hand | null }
 )
 
 /** What plans a task here. With a humanoid in it, that is another one. */
@@ -46,7 +48,7 @@ function otherArm(input: PlanInput, failure: Failure): Fix | null {
   const world = worldAt(input, failure)
   const [part, to] = [move.part, move.to].map((id) => world.find((i) => i.id === id)!)
   const goal = placedPart(part, to, move.x, move.y, move.turn)
-  const fits = rank(robotIds.filter((id) => id !== input.robot).map((id) => assess(id, part, goal, place, world)))
+  const fits = rank(robotIds.filter((id) => id !== input.robot).map((id) => assess(id, part, goal, place, world, input.hand)))
   for (const { robot, verdict } of fits.filter((f) => f.verdict === 'fits' || f.verdict === 'tight').slice(0, 3)) {
     if (!works({ ...input, robot, gripper: true, closed: false, joints: models[robot].ready.slice() })) continue
     const name = catalog[robot].name
@@ -97,7 +99,7 @@ function closer(input: PlanInput, failure: Failure): Fix | null {
     const [p, to] = [move.part, move.to].map((id) => now.find((i) => i.id === id)!)
     const others = now.filter((i) => i.id !== p.id)
     const at = failure.end === 'spot' ? placedPart(p, to, move.x, move.y, move.turn) : p
-    return reachPart(robot, at, place, others).ok
+    return reachPart(robot, at, place, others, input.hand).ok
   }
   return (
     shifted(input, base.id, toward, range(0.05, 1.5, 0.05), reaches) ??
@@ -123,9 +125,9 @@ function stationCloser(input: PlanInput, failure: Failure, world: Item[], mir: I
     const now = carry(world, mir.id, { ...to, turn: mir.turn })
     const [p, on] = [move.part, move.to].map((id) => now.find((i) => i.id === id)!)
     const goal = failure.end === 'spot' ? placedPart(p, on, move.x, move.y, move.turn) : p
-    if (!reachPart(robot, goal, place, now.filter((i) => i.id !== p.id)).ok) continue
+    if (!reachPart(robot, goal, place, now.filter((i) => i.id !== p.id), input.hand).ok) continue
     const spots = also.map((m) => placedPart(now.find((i) => i.id === m.part)!, on.kind === 'mir' ? on : now.find((i) => i.id === mir.id)!, m.x, m.y, m.turn))
-    if (spots.some((o) => !reachPart(robot, o, place, now.filter((i) => i.id !== o.id)).ok)) continue
+    if (spots.some((o) => !reachPart(robot, o, place, now.filter((i) => i.id !== o.id), input.hand).ok)) continue
     const next = { ...route!, points: route!.points.map((o, i) => (i === at - 1 ? { ...o, ...to } : o)) }
     if (works({ ...input, route: next })) {
       return { kind: 'route', route: next, button: 'Move the station', text: `Moving ${pointName(at)} by ${cm(Math.abs(d))} ${d > 0 ? 'closer to the arm' : 'away from the arm'} makes the task work.` }
@@ -139,7 +141,7 @@ function stationCloser(input: PlanInput, failure: Failure, world: Item[], mir: I
 function wayRound(input: PlanInput, failure: Failure): Fix | null {
   const { place, robot, joints, gripper } = input
   // When the arm itself is in the way, its start pose counts as an obstacle.
-  const { links, gripper: hand } = armSolids(models[robot], joints, gripper ? 0 : null)
+  const { links, gripper: hand } = armSolids(models[robot], joints, gripper ? 0 : null, input.hand)
   const arm = failure.bump ? [] : [...links.flat(), ...hand].map((s) => solid(s.points.map((p) => [...toCell(place, p[0], p[1]), p[2] + STAND_HEIGHT])))
   let route = input.route!
   let now = failure
@@ -256,7 +258,7 @@ function forMobile(input: PlanInput, failure: Failure): (Fix | null)[] {
 /** For a task that needs both: another arm, and a table that comes closer to it. */
 function armAndCloser(input: PlanInput, failure: Failure): Fix | null {
   const part = input.items.find((i) => i.id === validMoves(input.moves, input.items)[failure.move].part)!
-  for (const robot of robotIds.filter((id) => id !== input.robot && checkPart(part, id).ok).slice(0, 3)) {
+  for (const robot of robotIds.filter((id) => id !== input.robot && checkPart(part, id, true, input.hand).ok).slice(0, 3)) {
     const next = { ...input, robot, gripper: true, closed: false, joints: models[robot].ready.slice() }
     const result = planned(next)
     if (result.ok || result.cause !== 'reach') continue
@@ -285,6 +287,17 @@ function aside(input: PlanInput, id: string): Fix | null {
     if (fix) return fix
   }
   return null
+}
+
+/** The other gripper, when only the one on the arm cannot hold the part. */
+function otherHand(input: PlanInput, failure: Failure): Fix | null {
+  const part = input.items.find((i) => i.id === validMoves(input.moves, input.items)[failure.move].part)!
+  const { hand, ...rest } = input
+  const next: PlanInput = { ...rest, ...(!hand && { hand: 'vacuum' }), closed: false }
+  if (checkPart(part, input.robot, true, hand).ok || !checkPart(part, input.robot, true, next.hand).ok || !works(next)) return null
+  return hand
+    ? { kind: 'hand', hand: null, button: 'Use the 2F-85', text: 'With the fingers of the 2F-85 the arm can do this whole task.' }
+    : { kind: 'hand', hand: 'vacuum', button: 'Use the vacuum gripper', text: 'With the generic vacuum gripper the arm can do this whole task. Whether suction holds the real part is not calculated.' }
 }
 
 /** Suggestions for a task that cannot be planned. Each one solves all of it. */
@@ -321,6 +334,7 @@ export function findFixes(input: PlanInput, failure: Failure, by: typeof planned
   }
   if (cause === 'reach') found.push(closer(input, failure))
   if (cause === 'way' && blocker) found.push(aside(input, blocker))
+  if (cause === 'load') found.push(otherHand(input, failure))
   if (cause === 'reach' || cause === 'way' || cause === 'load') found.push(otherArm(input, failure))
   if ((cause === 'reach' || cause === 'load') && !found.some(Boolean)) found.push(armAndCloser(input, failure))
   return found.filter((f) => f !== null)

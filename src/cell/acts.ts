@@ -7,7 +7,7 @@
 import { solvePostures } from '../kinematics/ik.ts'
 import { quatFromAxisAngle, quatMul } from '../kinematics/math.ts'
 import type { RobotModel } from '../kinematics/model.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { isFree, obstacles, poseHits } from './check.ts'
 import type { Obstacle, Place } from './check.ts'
 import { markersOf } from './dock.ts'
@@ -15,8 +15,10 @@ import { itemName, surfaces, toCell, toItem, wrapTurn } from './items.ts'
 import type { Item } from './items.ts'
 import { gridMoves, gridRoom, gridShape, itemsAfter } from './job.ts'
 import type { Move, StepKind } from './job.ts'
-import { BELT_GAP, beltLength, beltSpot, lineBase, lineProblem, stationOf } from './line.ts'
-import type { Line, Spot } from './line.ts'
+import { beltLength, handLayer, laidFor, lineBase, lineProblem, pitchOf, stationOf, stopOn } from './line.ts'
+import type { Line, LinePart, Spot } from './line.ts'
+import type { HumanoidPlan } from '../humanoid/plan.ts'
+import type { HumanoidId } from '../robots/humanoids.ts'
 import { CLEARANCE, Planner, go, planMove } from './planner.ts'
 import type { Failure, Leg, Plan } from './planner.ts'
 import { carry, checkTop, mirOf, nodesOf } from './route.ts'
@@ -28,12 +30,18 @@ import { armPhrases } from './words.ts'
 export interface LineInput {
   robot: RobotId
   gripper: boolean
+  /** Which gripper, when it is not the 2F-85. */
+  hand?: Hand
   /** The pose the arm waits in. It has to be clear of the door and of the path of the mobile robot. */
   joints: number[]
   place: Place
   items: Item[]
   line: Line
   route?: Route
+  /** Only whoever does the line stands in the cell: no arm and no stand when that is a humanoid. So it is in a comparison. */
+  alone?: true
+  /** The cell does not say where the humanoid stands. So it stands where it waits for the boxes. */
+  anywhere?: true
 }
 
 /** Seconds after the start of a movement. */
@@ -87,6 +95,23 @@ export interface Kit {
   /** Movements straight from one place to another: this many come first, then these repeat. */
   moves: { lead: number; repeat: number }
   rest: number[]
+  /** When a humanoid does the line. Then the arm stands still, and `acts` is empty. */
+  walker?: WalkerKit
+}
+/** One box of the humanoid: from where it waits to the box, to its place, and back. */
+export interface WalkAct extends Marks {
+  walk: HumanoidPlan
+}
+export interface WalkerKit {
+  id: string
+  robot: HumanoidId
+  /** From where it stands in the cell to where it waits for boxes, or null when that is the same spot. */
+  come: HumanoidPlan | null
+  acts: Record<string, WalkAct>
+  /** To the battery station and back. Null without one. */
+  trip: { there: HumanoidPlan; back: HumanoidPlan } | null
+  /** A free place for a station with a way to it, when there is none. */
+  offer: Item | null
 }
 
 /** Which movement the arm makes for a part with this number, counted from 0. */
@@ -96,9 +121,12 @@ export function keyOf({ layout, moves }: Pick<Kit, 'layout' | 'moves'>, kind: Ac
   return kind === 'load' ? `load ${p.source(n)} ${n ? p.slot(n - 1) : null}` : `unload ${p.slot(n)}`
 }
 export const actOf = (kit: Kit, kind: ActKind, n: number): Act => kit.acts[keyOf(kit, kind, n)]
+export const walkOf = (kit: Kit, n: number): WalkAct => kit.walker!.acts[keyOf(kit, 'move', n)]
+/** The durations of a movement, whoever makes it. */
+export const marksOf = (kit: Kit, kind: ActKind, n: number): Marks => (kit.walker ? walkOf(kit, n) : actOf(kit, kind, n))
 
 export const PART = 'box-9000'
-const other = (n: number) => `box-${9001 + n}`
+export const other = (n: number) => `box-${9001 + n}`
 
 /** A part as it stands on a spot. */
 export function partAt(layout: Pick<Layout, 'line'>, items: readonly Item[], spot: Spot, id: string): Item {
@@ -106,6 +134,37 @@ export function partAt(layout: Pick<Layout, 'line'>, items: readonly Item[], spo
   const [x, y] = toCell(on, spot.x, spot.y)
   const { make, size, weight } = layout.line.part
   return { id, kind: 'box', x, y, z: on.z + surfaces(on)[0].z, turn: wrapTurn(on.turn + spot.turn), size, weight, make }
+}
+
+/** A row of parts on a belt, from one spot on. `way` is minus one for upstream. */
+export function rowOn(layout: Pick<Layout, 'line' | 'base' | 'pitch'>, belt: Item, spot: Spot, way: 1 | -1, first: number, id: number): Item[] {
+  const { line, base, pitch } = layout
+  const out: Item[] = []
+  for (let k = first; ; k++) {
+    const x = spot.x + way * k * pitch
+    if (Math.abs(x) + beltLength(line.part, laidFor(line)) / 2 > belt.size[0] / 2 + 1e-6) return out
+    out.push(partAt(layout, base, { ...spot, x }, other(id + k)))
+  }
+}
+/** Parts on the pallet or the mobile robot, those with these numbers. */
+export function pileOn(layout: Pick<Layout, 'line' | 'base'>, spots: readonly Spot[], filled: readonly number[], under: readonly Item[] = layout.base): Item[] {
+  let world = under as Item[]
+  for (const i of filled) world = [...world, partAt(layout, world, spots[i], other(i))]
+  return world.slice(under.length)
+}
+/** The space over a belt that parts move through, for the time after a part was taken or put down. */
+export function spaceOver(belt: Item, spot: Spot, way: 1 | -1, part: LinePart, long: number): Item {
+  const end = (belt.size[0] / 2) * way
+  const [a, b] = [spot.x - (way * long) / 2, end]
+  const [x, y] = toCell(belt, (a + b) / 2, spot.y)
+  const across = halfWidth(part.size, spot.turn)
+  return { id: belt.id, kind: 'box', x, y, z: belt.z + belt.size[2], turn: belt.turn, size: [Math.abs(b - a), across * 2, part.size[2]] }
+}
+/** The places on a pallet or a table, layer by layer. A part of a higher layer stands on the one below. */
+export function stackOf(layer: readonly Spot[], layers: number): Spot[] {
+  const stack: Spot[] = []
+  for (let l = 0; l < layers; l++) layer.forEach((s) => stack.push(l === 0 ? s : { to: other(stack.length - layer.length), x: 0, y: 0, turn: 0 }))
+  return stack
 }
 
 const PLACES: [number, number, number][] = [[0, 0, 0], [0, 0, 90], [0, -0.15, 0], [0, -0.15, 90], [0, -0.3, 0], [0, -0.3, 90]]
@@ -139,7 +198,7 @@ export function planLine(input: LineInput, progress?: (done: number, of: number)
   }
 }
 /** The parts of a line have no numbers of their own that would mean something to the user. */
-const plain = (why: string) =>
+export const plain = (why: string) =>
   why
     .replaceAll(itemName({ id: PART, kind: 'box' }), 'the part')
     .replace(/Box 9\d{3}/g, 'another part')
@@ -147,19 +206,20 @@ const plain = (why: string) =>
     .replace(/^The part: Too heavy/, 'The part is too heavy')
 
 function build(input: LineInput, progress?: (done: number, of: number) => void): Kit {
-  const { robot, gripper, joints, place, line, route } = input
+  const { robot, gripper, joints, place, line, route, hand } = input
   const wrong = lineProblem(line, input.items, route)
   if (wrong) throw new Stuck('empty', wrong.why, { blocker: wrong.blocker })
   if (!gripper) throw new Stuck('no-gripper', 'The arm has no gripper to pick parts with.')
   const bare = lineBase(line, input.items, place)
-  const planner = new Planner(robot, place, line.pace)
+  const planner = new Planner(robot, place, line.pace, hand)
   planner.via = joints
   planner.choices = 2
   const { part } = line
   const find = (id: string) => bare.find((i) => i.id === id)!
   const [from, to] = [find(line.from), find(line.to)]
   const both = from === to
-  const pitch = beltLength(part) + BELT_GAP
+  const pitch = pitchOf(line)
+  const long = beltLength(part, laidFor(line))
 
   // The mobile robot: its places, and its way in with what it brings and out with what it takes.
   const mir = [from, to].find((i) => i.kind === 'mir')
@@ -204,46 +264,20 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const room = gridRoom(part, to)
     const columns = Math.min(room.columns, line.stack.columns)
     const rows = Math.min(room.rows, line.stack.rows)
-    const layer = spotsOn(to, columns, rows, columns * rows)
-    for (let l = 0; l < line.stack.layers; l++) {
-      layer.forEach((s) => stack.push(l === 0 ? s : { to: other(stack.length - layer.length), x: 0, y: 0, turn: 0 }))
-    }
+    stack.push(...stackOf(line.hands ? handLayer(line, from, to) : spotsOn(to, columns, rows, columns * rows), line.stack.layers))
   }
-  const pick = from.kind === 'conveyor' ? beltSpot(from, part, place) : null
-  const drop = to.kind === 'conveyor' ? beltSpot(to, part, place) : null
-  const room = pick ? Math.max(1, Math.floor((pick.x + from.size[0] / 2 - beltLength(part) / 2) / pitch + 1e-6) + 1) : 0
+  const pick = from.kind === 'conveyor' ? stopOn(line, from, place) : null
+  const drop = to.kind === 'conveyor' ? stopOn(line, to, place) : null
+  const room = pick ? Math.max(1, Math.floor((pick.x + from.size[0] / 2 - long / 2) / pitch + 1e-6) + 1) : 0
   const layout: Layout = { line, place, base, pick, fixture: null, inside: 0, drop, stack, piled: [], top, count, pitch, room, mobile }
   const p = pattern(layout, base)
 
-  /** A row of parts on a belt, from one spot on. `way` is minus one for upstream. */
-  const row = (belt: Item, spot: Spot, way: 1 | -1, first: number, id: number): Item[] => {
-    const out: Item[] = []
-    for (let k = first; ; k++) {
-      const x = spot.x + way * k * pitch
-      if (Math.abs(x) + beltLength(part) / 2 > belt.size[0] / 2 + 1e-6) return out
-      out.push(partAt(layout, base, { ...spot, x }, other(id + k)))
-    }
-  }
-  /** Parts on the pallet or the mobile robot, up to a number of them. */
-  const placed = (spots: readonly Spot[], filled: readonly number[], under: readonly Item[] = base): Item[] => {
-    let world = under as Item[]
-    for (const i of filled) world = [...world, partAt(layout, world, spots[i], other(i))]
-    return world.slice(under.length)
-  }
+  const placed = (spots: readonly Spot[], filled: readonly number[]) => pileOn(layout, spots, filled)
   const upTo = (n: number) => Array.from({ length: n }, (_, i) => i)
-  const queue = pick ? row(from, pick, -1, 1, 600) : []
-  const gone = drop ? row(to, drop, 1, 1, 700) : []
+  const queue = pick ? rowOn(layout, from, pick, -1, 1, 600) : []
+  const gone = drop ? rowOn(layout, to, drop, 1, 1, 700) : []
 
-  /** The space over a belt that parts move through, for the time after a part was taken or put down. */
-  const corridor = (belt: Item | null, spot: Spot | null, way: 1 | -1): Obstacle[] => {
-    if (!belt || !spot) return []
-    const end = (belt.size[0] / 2) * way
-    const [a, b] = [spot.x - (way * beltLength(part)) / 2, end]
-    const [x, y] = toCell(belt, (a + b) / 2, spot.y)
-    const across = halfWidth(part.size, spot.turn)
-    const item: Item = { id: belt.id, kind: 'box', x, y, z: belt.z + belt.size[2], turn: belt.turn, size: [Math.abs(b - a), across * 2, part.size[2]] }
-    return obstacles(place, [item])
-  }
+  const corridor = (belt: Item | null, spot: Spot | null, way: 1 | -1): Obstacle[] => (belt && spot ? obstacles(place, [spaceOver(belt, spot, way, part, long)]) : [])
   const [inFront, behind] = [corridor(pick && from, pick, -1), corridor(drop && to, drop, 1)]
 
   // Everywhere the mobile robot is while it drives near the arm, with a box around its load.
@@ -267,12 +301,13 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const APART = 0.06
 
   // The waiting pose has to be free of everything that can move, with the door shut.
-  const waiting = obstacles(place, [...base.map((i) => (i.door === undefined ? i : { ...i, door: 0 })), ...queue, ...(pick ? [partAt(layout, base, pick, other(599))] : []), ...gone, ...placed(stack, upTo(stack.length))])
+  const then = [...base.map((i) => (i.door === undefined ? i : { ...i, door: 0 })), ...queue, ...(pick ? [partAt(layout, base, pick, other(599))] : []), ...gone, ...placed(stack, upTo(stack.length))]
+  const waiting = obstacles(place, then)
   /** What is wrong with a pose to wait in, or null. */
   const unfit = (q: readonly number[]): { why: string; blocker: string | null } | null => {
-    const hits = poseHits(robot, q, 0, waiting, null, CLEARANCE)
-    if (!isFree(hits)) return { why: `In the pose where the arm waits, ${armPhrases(robot, hits, base)[0]} or comes too close to it.`, blocker: hits.items[0]?.id ?? null }
-    if (way.length && poseHits(robot, q, 0, way, null, APART).items.length) return { why: 'In the pose where the arm waits, it is in the way of the MiR250.', blocker: mir!.id }
+    const hits = poseHits(robot, q, 0, waiting, null, CLEARANCE, hand)
+    if (!isFree(hits)) return { why: `In the pose where the arm waits, ${armPhrases(robot, hits, then)[0]} or comes too close to it.`, blocker: hits.items[0]?.id ?? null }
+    if (way.length && poseHits(robot, q, 0, way, null, APART, hand).items.length) return { why: 'In the pose where the arm waits, it is in the way of the MiR250.', blocker: mir!.id }
     return null
   }
   const bad = unfit(joints)
@@ -280,7 +315,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
 
   /** Plans one movement of the arm: take, carry, put down, and back to the waiting pose if asked. */
   const make = (q: number[], move: Move, world: Item[], home: boolean): Act => {
-    const key = JSON.stringify([robot, place, line.pace, q, move, world, home, joints, wayKey, pick, drop, part])
+    const key = JSON.stringify([robot, place, line.pace, q, move, world, home, joints, wayKey, pick, drop, part, ...(hand ? [hand] : [])])
     let found = kept.get(key)
     if (!found) {
       found = compute(q, move, world, home)
@@ -295,7 +330,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const found = planMove(planner, q, 0, move, 0, world)
     if (!found.ok) return found
     const after = itemsAfter(world, [move])
-    const plan: Plan = { robot, place, steps: [], seconds: 0, worlds: [world, after], loads: [found.load], begin: { joints: q, grip: 0 } }
+    const plan: Plan = { robot, ...(hand && { hand }), place, steps: [], seconds: 0, worlds: [world, after], loads: [found.load], begin: { joints: q, grip: 0 } }
     const push = (index: number, kind: StepKind, legs: Leg[]) => {
       const seconds = legs.reduce((sum, l) => sum + l.seconds, 0)
       plan.steps.push({ move: index, kind, start: plan.seconds, seconds, legs, path: [] })
@@ -313,7 +348,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
       let t = plan.seconds
       while (t > since) {
         const { joints: j, grip, load } = armAt(plan, t)
-        if (!isFreeOf(poseHits(robot, j, grip, space, load, CLEARANCE))) return t >= plan.seconds ? null : Math.min(plan.seconds, t + step)
+        if (!isFreeOf(poseHits(robot, j, grip, space, load, CLEARANCE, hand))) return t >= plan.seconds ? null : Math.min(plan.seconds, t + step)
         t -= step
       }
       return since
@@ -332,7 +367,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     let crosses = false
     for (let t = 0; way.length && t < plan.seconds && !crosses; t += 0.05) {
       const { joints: j, grip, load } = armAt(plan, t)
-      crosses = !isFreeOf(poseHits(robot, j, grip, way, load, APART))
+      crosses = !isFreeOf(poseHits(robot, j, grip, way, load, APART, hand))
     }
     return { plan, seconds: plan.seconds, taken, lifted, clear, placing, put, gone: Math.max(put, away), crosses }
   }

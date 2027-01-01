@@ -4,7 +4,7 @@ import { solveTarget } from '../kinematics/ik.ts'
 import { aimDown } from '../kinematics/math.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import { armModel } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Hand, RobotId } from '../robots/models.ts'
 import { STAND_HEIGHT } from './check.ts'
 
 const known = new Map<string, number | null>()
@@ -13,10 +13,10 @@ const known = new Map<string, number | null>()
  * Walks outward from the arm until the solver finds no pose. `height` is measured from the
  * floor. Null when the tool cannot point down at that height at all.
  */
-export function downReach(id: RobotId, gripper: boolean, height: number): number | null {
-  const key = `${id} ${gripper} ${Math.round(height * 100)}`
+export function downReach(id: RobotId, gripper: boolean, height: number, hand?: Hand): number | null {
+  const key = `${id} ${hand ?? gripper} ${Math.round(height * 100)}`
   if (known.has(key)) return known.get(key)!
-  const model = armModel(id, gripper)
+  const model = armModel(id, gripper, hand)
   const start = toolPose(model, model.ready)
   const quat = aimDown(start.quat)
   let q = model.ready

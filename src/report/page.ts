@@ -10,8 +10,10 @@ import type { Plan } from '../cell/planner.ts'
 import type { Result } from '../cell/runLine.ts'
 import { ASSUMED } from '../cell/track.ts'
 import { SOLE, printsOf } from '../cell/walker.ts'
-import { catalog, mirSpecs } from '../robots/catalog.ts'
-import { HONEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { powerOf } from '../cell/line.ts'
+import { chargeSeconds } from '../cell/power.ts'
+import { SUCTION, catalog, mirSpecs } from '../robots/catalog.ts'
+import { HONEST, TURN_SPEED, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { armModel } from '../robots/models.ts'
 import { PAGE, Pdf, textWidth, wrap, writable } from './pdf.ts'
 import type { Color, Photo } from './pdf.ts'
@@ -89,18 +91,20 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
   fact('Robot arm', name)
   const me = humanoidOf(items)
   const walker = line ? undefined : plan?.walker
+  /** The humanoid, when it does the line. */
+  const doer = line?.line.by ? me : undefined
   const carried = (walker?.jobs ?? []).flatMap((j) => j.plan.box ?? [])
   if (me) fact('Humanoid', `${humanoidCatalog[me.kind].maker} ${humanoidCatalog[me.kind].name}`)
   // Each robot is held against its own limit.
   const own = plan?.walker ? new Set(plan.steps.flatMap((s) => (s.kind === 'lift' ? plan.loads[s.move].id : []))) : null
   const parts = line ? [line.line.part] : plan ? plan.loads.filter((l) => !own || own.has(l.id)).map((l) => items.find((i) => i.id === l.id)!).filter(Boolean) : items.filter((i) => i.kind === 'box')
   const heavy = [...parts].sort((a, b) => weightOf(b) - weightOf(a))[0]
-  if (heavy) {
-    const { load, payload, share } = checkPart(heavy, robot.model, robot.gripper)
+  if (heavy && !doer) {
+    const { load, payload, share } = checkPart(heavy, robot.model, robot.gripper, robot.hand)
     fact('Heaviest part, with gripper', payload === null ? `${load.toFixed(1)} kg, payload not verified` : `${load.toFixed(1)} of ${payload} kg (${percent(share!)})`)
   }
-  if (me && carried.length) {
-    const most = Math.max(...carried.map(weightOf))
+  if (me && (carried.length || doer)) {
+    const most = Math.max(...(doer ? [line!.line.part.weight] : carried.map(weightOf)))
     const { payload } = humanoidSpecs[me.kind]
     fact(`Heaviest box, ${itemName(me)}`, `${most.toFixed(1)} of ${payload.value} kg (${percent(most / payload.value)})`)
   }
@@ -113,19 +117,23 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
       const p = percents(shares)
       fact(who, (Object.keys(p) as State[]).filter((k) => p[k]).map((k) => `${stateWords[k].toLowerCase()} ${p[k]}%`).join(', '))
     }
-    row(catalog[robot.model].short ?? name, outcome.arm)
+    row(doer ? itemName(doer) : (catalog[robot.model].short ?? name), outcome.arm)
+    if (doer && line.duty) {
+      fact('Stops for the battery', line.duty.stopped !== null ? 'no station in the cell' : `${line.duty.stops}, ${(line.duty.lost / 60).toFixed(1)} min in all`)
+      fact('Walking and turning, assumed', `${doer.pace ?? WALK_SPEED.usual} m/s, ${TURN_SPEED}°/s`)
+    }
     if (outcome.machine) row('Machine', outcome.machine)
     if (outcome.mobile) row('MiR250', outcome.mobile)
     if (line.battery) fact('MiR250 battery, lowest', `${Math.round(line.battery.lowest * 100)}%`)
     r += 3
-    say(neckText(line, name)[0], INK)
+    say(neckText(line, doer ? itemName(doer) : name)[0], INK)
   } else if (plan) {
     fact(plan.mir || walker ? 'Total time' : 'Cycle time', `${plan.seconds.toFixed(1)} s`)
     fact('Parts moved', String(plan.loads.length))
     if (plan.loads.length && !walker) fact('Parts per hour, if repeated', ((plan.loads.length * 3600) / plan.seconds).toFixed(0))
     if (me && walker) {
       fact(`Carried by ${itemName(me)}`, String(carried.length))
-      fact('Walking speed, assumed', `${walker.speed} m/s`)
+      fact('Walking and turning, assumed', `${walker.speed} m/s, ${TURN_SPEED}°/s`)
       if (carried.length < plan.loads.length) fact('Waiting', `arm ${walker.waits.arm.toFixed(1)} s, ${itemName(me)} ${walker.waits.walker.toFixed(1)} s`)
     } else if (plan.mir) fact('Waiting', `arm ${plan.mir.waits.arm.toFixed(1)} s, MiR250 ${plan.mir.waits.mir.toFixed(1)} s`)
   } else {
@@ -173,9 +181,16 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     'The load check compares weights only. The centre of gravity, speed and acceleration also matter, so check the payload diagram of the maker.',
     ...(line ? ['Every shift runs without breakdowns, breaks or missing parts. The door and process times are the values set in the app.'] : []),
     ...(mobile ? [`The MiR250 drives at up to ${mirSpecs.speed.value} m/s (data sheet). Its acceleration, and the speed at which it docks, are assumed.`] : []),
+    ...(doer
+      ? [
+          `${itemName(doer)}: the battery lasts ${humanoidSpecs[doer.kind].battery.value} h (${humanoidCatalog[doer.kind].maker}). It is assumed to go down evenly with time. The walking speed, the turning speed of ${TURN_SPEED} degrees per second, the time for a swap (${powerOf(line!.line).swap} s) and for charging (${(chargeSeconds(doer.kind, powerOf(line!.line)) / 3600).toFixed(1)} h) are assumed too.`,
+          `The centre of mass is above the feet while it stands and lifts. ${HONEST.walk} ${HONEST.grip}`,
+        ]
+      : []),
+    ...(robot.hand && !doer ? [`The vacuum gripper is a generic one with the numbers of the OnRobot VG10. ${SUCTION}`] : []),
     ...(me && walker
       ? [
-          `${itemName(me)}: up to ${humanoidSpecs[me.kind].payload.value} kg (${humanoidCatalog[me.kind].maker})${me.kind === 'g1' ? ', the value for the arm, not doubled for two hands' : ''}. The walking speed of ${walker.speed} m/s${walker.speed === WALK_SPEED.usual ? '' : ', set in the app,'} and the time for bending and gripping are assumed.`,
+          `${itemName(me)}: up to ${humanoidSpecs[me.kind].payload.value} kg (${humanoidCatalog[me.kind].maker})${me.kind === 'g1' ? ', the value for the arm, not doubled for two hands' : ''}. The walking speed of ${walker.speed} m/s${walker.speed === WALK_SPEED.usual ? '' : ', set in the app'}, the turning speed of ${TURN_SPEED} degrees per second and the time for bending and gripping are assumed.`,
           `The centre of mass is above the feet while it stands and lifts. ${HONEST.walk} ${HONEST.grip}`,
         ]
       : []),
@@ -213,7 +228,7 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
   const k = Math.min(w / (x1 - x0), h / (y1 - y0))
   const [ox, oy] = [box.x + 24 + (w - (x1 - x0) * k) / 2, box.y + 4 + (h - (y1 - y0) * k) / 2]
   const at = ([x, y]: readonly number[]): [number, number] => [ox + (x - x0) * k, oy + (y1 - y) * k]
-  const paint: Record<Item['kind'], Color> = { table: [238, 240, 242], conveyor: [226, 230, 234], pallet: [240, 226, 200], box: [214, 190, 156], fence: [240, 190, 60], cnc: [222, 226, 230], mir: [110, 118, 126], apollo: [198, 206, 214], g1: [198, 206, 214] }
+  const paint: Record<Item['kind'], Color> = { table: [238, 240, 242], conveyor: [226, 230, 234], pallet: [240, 226, 200], box: [214, 190, 156], fence: [240, 190, 60], cnc: [222, 226, 230], mir: [110, 118, 126], apollo: [198, 206, 214], g1: [198, 206, 214], battery: [214, 224, 232] }
   if (route?.points.length) pdf.shape(way.map(at), { line: BLUE, width: 1, open: true, dash: '4 3' })
   for (const i of [...items].sort((a, b) => a.z - b.z)) pdf.shape(corner(i).map(at), { fill: paint[i.kind], line: INK, width: 0.6 })
   if (steps) {
@@ -229,7 +244,7 @@ function drawLayout(pdf: Pdf, { items, robot, route }: Cell, plan: Plan | null, 
   pdf.circle(rx, ry, STAND_RADIUS * k, { fill: [255, 255, 255], line: INK, width: 0.9 })
   pdf.circle(rx, ry, 1.6, { fill: BLUE })
   // The circle of the reach is cut where the drawing ends.
-  const reach = armModel(robot.model, robot.gripper).reach.radius
+  const reach = armModel(robot.model, robot.gripper, robot.hand).reach.radius
   let run: [number, number][] = []
   const flush = () => {
     if (run.length > 1) pdf.shape(run, { line: BLUE, width: 0.7, open: true, dash: '2 2' })

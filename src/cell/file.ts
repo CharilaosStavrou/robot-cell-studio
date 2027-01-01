@@ -8,9 +8,10 @@ import type { Task } from './fit.ts'
 import { MAX_MOVES, validMoves } from './job.ts'
 import type { Job, Move } from './job.ts'
 import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
-import { WEIGHT_RANGE, humanoidOf, isHumanoid, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
+import { WEIGHT_RANGE, humanoidOf, isHumanoid, isSole, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
 import { RANGE } from './line.ts'
+import { POWER_RANGE, usualPower } from './power.ts'
 import type { Line } from './line.ts'
 import { FLOOR, settleLoose } from './place.ts'
 import { MAX_POINTS, MAX_WAIT, START, nextPointId, stopWords } from './route.ts'
@@ -38,7 +39,7 @@ export const MAX_FILE = 2_000_000
 /** Lengths are metres, weights kilograms and `turn` is degrees; joint angles are radians. */
 export const writeCell = (cell: Cell) => JSON.stringify({ format: FORMAT, version: VERSION, ...cell }, null, 2)
 
-/** `lost` counts steps and path points that did not match the cell, `dropped` mobile robots and humanoids after the first. */
+/** `lost` counts steps and path points that did not match the cell, `dropped` mobile robots, humanoids and battery stations after the first. */
 export type ReadResult = { ok: true; cell: Cell; lost: number; dropped: number } | { ok: false; message: string }
 
 /** Thrown inside the reader only; its text is meant for the user. */
@@ -63,10 +64,13 @@ function readRobot(v: unknown): Cell['robot'] {
   if (!Array.isArray(v.joints) || v.joints.length !== joints.length) {
     throw new Problem(`The robot needs ${joints.length} joint angles.`)
   }
+  // Cells without a word about it have the 2F-85.
+  if (v.hand !== undefined && v.hand !== 'vacuum') throw new Problem(`It uses a gripper this app does not have: "${String(v.hand).slice(0, 40)}".`)
   return {
     model,
     gripper: v.gripper !== false,
-    closed: v.closed === true,
+    ...(v.hand === 'vacuum' && { hand: 'vacuum' as const }),
+    closed: v.closed === true && v.hand === undefined,
     joints: v.joints.map((q, i) => clamp(numberIn(q, -100, 100, `Joint ${i + 1}`), joints[i].min, joints[i].max)),
     x: numberIn(v.x, -FLOOR, FLOOR, 'The robot position X'),
     y: numberIn(v.y, -FLOOR, FLOOR, 'The robot position Y'),
@@ -163,6 +167,7 @@ function readLine(v: unknown): Line | undefined {
     return whole ? Math.round(n) : n
   }
   return {
+    ...(v.by === 'humanoid' && { by: 'humanoid' as const }),
     from: v.from,
     machine: typeof v.machine === 'string' ? v.machine : null,
     to: v.to,
@@ -174,19 +179,27 @@ function readLine(v: unknown): Line | undefined {
     change: num(v, 'change', RANGE.change, 60),
     trip: { count: num(v.trip, 'count', RANGE.count, 4, true), away: num(v.trip, 'away', RANGE.away, 60) },
     battery: readBattery(v.battery, num),
+    ...(isFields(v.power) && { power: readPower(v.power, num) }),
     hours: num(v, 'hours', RANGE.hours, 8),
   }
 }
-type Num = (from: unknown, key: string, range: readonly [number, number], usual: number) => number
+type Num = (from: unknown, key: string, range: readonly [number, number], usual: number, whole?: boolean) => number
+function readPower(v: Fields, num: Num): Line['power'] {
+  const { low, swap, charge, count } = POWER_RANGE
+  return {
+    way: v.way === 'charge' ? 'charge' : 'swap', low: num(v, 'low', low, usualPower.low), swap: num(v, 'swap', swap, usualPower.swap),
+    charge: num(v, 'charge', charge, usualPower.charge), count: num(v, 'count', count, usualPower.count, true),
+  }
+}
 function readBattery(v: unknown, num: Num): Line['battery'] {
   const low = num(v, 'low', RANGE.low, usualBattery.low)
   return { start: num(v, 'start', RANGE.battery, usualBattery.start), low, full: Math.max(low + 0.05, num(v, 'full', RANGE.battery, usualBattery.full)) }
 }
 
-/** One mobile robot and one humanoid for now. A file with more keeps the first of each. */
+/** One mobile robot, one humanoid and one battery station for now. A file with more keeps the first of each. */
 function oneOfEach(items: Item[]): Item[] {
-  const [mobile, humanoid] = [items.find((i) => i.kind === 'mir'), humanoidOf(items)]
-  return items.filter((i) => (i.kind !== 'mir' || i === mobile) && (!isHumanoid(i.kind) || i === humanoid))
+  const [mobile, humanoid, station] = [items.find((i) => i.kind === 'mir'), humanoidOf(items), items.find((i) => i.kind === 'battery')]
+  return items.filter((i) => !isSole(i.kind) || i === mobile || i === humanoid || i === station)
 }
 
 /** Reads a cell. It never throws: a bad file gives a message for the user instead. */

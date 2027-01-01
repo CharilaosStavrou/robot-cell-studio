@@ -166,7 +166,7 @@ function ArmMessage() {
   if (s.change) return <ChangeMessage change={s.change} />
   const name = catalog[s.robotId].name
   if (s.status === 'out-of-reach') {
-    const { center, radius } = armModel(s.robotId, s.gripper).reach
+    const { center, radius } = armModel(s.robotId, s.gripper, s.hand).reach
     const beyond = distance(s.target.pos, center) - radius
     return (
       <Note kind="bad" title="Out of reach" action="Bring it back" onAction={s.recall}>
@@ -202,8 +202,8 @@ function ArmMessage() {
   if (s.showReach && !flat) {
     return (
       <div className="note note-quiet">
-        The bubble shows how far {s.gripper ? 'the point between the fingers' : 'the flange'} can get:{' '}
-        {mm(armModel(s.robotId, s.gripper).reach.radius)} from the shoulder. Datasheets measure reach to another point.
+        The bubble shows how far {!s.gripper ? 'the flange' : s.hand ? 'the middle of the cups' : 'the point between the fingers'} can get:{' '}
+        {mm(armModel(s.robotId, s.gripper, s.hand).reach.radius)} from the shoulder. Datasheets measure reach to another point.
       </div>
     )
   }

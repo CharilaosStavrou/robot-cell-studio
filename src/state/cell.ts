@@ -13,7 +13,7 @@ import { MAX_MOVES, easySpot, itemsAfter, spotNear, validMoves } from '../cell/j
 import type { Job, Move } from '../cell/job.ts'
 import { guessLine } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
-import { humanoidOf, isHumanoid, itemName, newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
+import { humanoidOf, isHumanoid, isSole, itemName, newItem, nextId, surfaces, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item, Kind } from '../cell/items.ts'
 import { GRID, freeSpot, moveItem, onFloor, rectOf, removeItem, resizeItem, restHeight, ridersOf, snap } from '../cell/place.ts'
 import type { Guide } from '../cell/place.ts'
@@ -137,11 +137,13 @@ const HOME: Place = { x: 0, y: 0, turn: 0 }
 /** Everything undo has to bring back. */
 function capture(): Cell {
   const { name, items, place, task, job, route, line } = useCell.getState()
-  const { robotId, gripper, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
+  const { robotId, gripper, hand, closed, goal } = useStudio.getState()
+  return { name, items, robot: { model: robotId, gripper, ...(hand && { hand }), closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
 }
 // The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
-const key = ({ items, robot, job, route, line }: Cell) => JSON.stringify([items, robot, job?.moves ?? [], route ?? null, line ?? null])
+// The values of the robot count, not the order that somebody wrote them in.
+const key = ({ items, robot: { model, gripper, hand, closed, joints, x, y, turn }, job, route, line }: Cell) =>
+  JSON.stringify([items, [model, gripper, hand ?? null, closed, joints, x, y, turn], job?.moves ?? [], route ?? null, line ?? null])
 
 function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
   const { selected, task, point } = useCell.getState()
@@ -162,7 +164,7 @@ function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
     doer: humanoidOf(items) ? (job?.moves.at(-1) ? (job.moves.at(-1)!.by ?? 'arm') : useCell.getState().doer) : 'arm',
   })
   const studio = useStudio.getState()
-  studio.setArm(studio.robotId === robot.model ? robot.joints : studio.goal, robot.gripper, robot.closed)
+  studio.setArm(studio.robotId === robot.model ? robot.joints : studio.goal, robot.gripper, robot.closed, robot.hand)
   if (studio.robotId !== robot.model) void studio.selectRobot(robot.model, robot.joints)
 }
 
@@ -200,10 +202,10 @@ export const useCell = create<CellState>((set, get) => {
   }
 
   /** The one there is already, of a kind that a cell can have only one of. */
-  const sole = (kind: Kind) => (kind === 'mir' ? mirOf(get().items) : isHumanoid(kind) ? humanoidOf(get().items) : undefined)
+  const sole = (kind: Kind) => (isHumanoid(kind) ? humanoidOf(get().items) : isSole(kind) ? get().items.find((i) => i.kind === kind) : undefined)
   const onlyOne = (known: Item) => {
     set({ selected: known.id })
-    get().say(known.kind === 'mir' ? 'One MiR250 per cell for now. This is the one you have.' : `One humanoid per cell for now. You have the ${itemName(known)}. Its panel lets you change it for the other one.`)
+    get().say(!isHumanoid(known.kind) ? `One ${itemName(known)} per cell for now. This is the one you have.` : `One humanoid per cell for now. You have the ${itemName(known)}. Its panel lets you change it for the other one.`)
   }
   /** A path without its robot, or a move to a station that is gone, would mean nothing. */
   const linked = (moves: Move[], route: Route | undefined) => {
@@ -373,7 +375,7 @@ export const useCell = create<CellState>((set, get) => {
       }
       get().open(result.cell)
       const { lost, dropped } = result
-      const more = dropped ? '. It has more than one MiR250 or more than one humanoid. Only the first was kept' : ''
+      const more = dropped ? '. It has more than one MiR250, humanoid or battery station. Only the first was kept' : ''
       get().say(`Opened "${result.cell.name}"${lost ? `. ${lost} ${lost === 1 ? 'step' : 'steps'} of its task did not match the cell and ${lost === 1 ? 'was' : 'were'} left out` : ''}${more}`)
       return true
     },
@@ -494,7 +496,8 @@ export const useCell = create<CellState>((set, get) => {
     setLine: (line) => finish({ line }),
     startLine() {
       const { items, place, route, setLine } = get()
-      const line = guessLine(items, place, route)
+      // A humanoid does the line when it was the one that was taught last.
+      const line = guessLine(items, place, route, get().doer === 'humanoid' && humanoidOf(items) ? 'humanoid' : undefined) ?? guessLine(items, place, route)
       if (line) setLine(line)
       return line !== null
     },
@@ -573,7 +576,7 @@ function restoreFirst(cell: Cell) {
     doer: humanoidOf(cell.items) ? (cell.job?.moves.at(-1)?.by ?? 'humanoid') : 'arm',
   })
   useStudio.setState({ robotId: robot.model })
-  useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed)
+  useStudio.getState().setArm(robot.joints, robot.gripper, robot.closed, robot.hand)
 }
 /** Starts the history from what is on screen now. */
 /** Shows another cell for a while. The function it returns brings back what was open, as if nothing had happened. */
@@ -643,11 +646,11 @@ let last: { from: unknown[]; found: Problems } | null = null
 /** What is wrong right now. Computed once per change, however many places ask. */
 export function problems(): Problems {
   const { items, place } = useCell.getState()
-  const { robotId, gripper, closed, goal } = useStudio.getState()
-  const from = [items, place, robotId, gripper, closed, goal]
+  const { robotId, gripper, hand, closed, goal } = useStudio.getState()
+  const from = [items, place, robotId, gripper, closed, goal, hand]
   if (last && from.every((v, i) => v === last!.from[i])) return last.found
   const pairs = overlaps(items, place)
-  const arm = armHits({ model: robotId, gripper, closed, joints: goal }, place, items)
+  const arm = armHits({ model: robotId, gripper, hand, closed, joints: goal }, place, items)
   const found = {
     overlaps: pairs,
     arm,
@@ -664,6 +667,7 @@ export function useProblems(): Problems {
   useStudio((s) => s.goal)
   useStudio((s) => s.closed)
   useStudio((s) => s.gripper)
+  useStudio((s) => s.hand)
   return problems()
 }
 export const nameOf = (id: string) => nameIn(useCell.getState().items, id)

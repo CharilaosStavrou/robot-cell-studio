@@ -39,7 +39,7 @@ export function auditLine(input: LineInput, kit: Kit, run: Run, from: number, to
       const { pos, quat } = f.held!
       return solid(loadCorners(held!.size).map((c) => local(add(pos, rotate(quat, c)))))
     })()
-    const hits = poseHits(robot, f.joints, f.grip, obstacles(place, [...fixed, ...near]), load)
+    const hits = poseHits(robot, f.joints, f.grip, obstacles(place, [...fixed, ...near]), load, 0, input.hand)
     expect(isFree(hits), `arm at ${t.toFixed(2)} s: ${JSON.stringify(hits)}`).toBe(true)
     // With the door anywhere but fully open, the arm is even clear of a shut door.
     const machine = fixed.find((i) => i.id === line.machine)
