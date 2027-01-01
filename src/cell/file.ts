@@ -10,6 +10,8 @@ import type { Job, Move } from './job.ts'
 import { WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import { WEIGHT_RANGE, humanoidOf, isHumanoid, isSole, kindIds, kinds, makes, nextId, presets, surfaces, wrapTurn } from './items.ts'
 import type { Item, Kind, Make } from './items.ts'
+import { readCost } from './costFields.ts'
+import type { Cost } from './costFields.ts'
 import { RANGE } from './line.ts'
 import { FAULT_RANGE, units, usualFault } from './faults.ts'
 import { POWER_RANGE, usualPower } from './power.ts'
@@ -30,6 +32,8 @@ export interface Cell {
   route?: Route
   /** How the cell produces parts. Files from before that have none. */
   line?: Line
+  /** What the work costs, as far as somebody typed it in. Files from before that have none. */
+  cost?: Cost
 }
 
 const FORMAT = 'robot-cell-studio'
@@ -236,6 +240,7 @@ export function readCell(text: string): ReadResult {
     // A move whose station is gone finds another one by itself.
     const known = new Set([...(route?.start ? [START] : []), ...(route?.points.flatMap((p) => (p.stop ? p.id : [])) ?? [])])
     const line = readLine(data.line)
+    const cost = readCost(data.cost)
     const moves = job.moves.map(({ at, ...m }): Move => (at && known.has(at) ? { ...m, at } : m))
     return {
       ok: true,
@@ -249,6 +254,7 @@ export function readCell(text: string): ReadResult {
         job: { moves },
         ...(route && { route }),
         ...(line && { line }),
+        ...(cost && { cost }),
       },
     }
   } catch (e) {

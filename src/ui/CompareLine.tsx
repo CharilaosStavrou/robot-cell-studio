@@ -15,18 +15,18 @@ import { perBox, useWords, uses } from '../cell/split.ts'
 import type { Split, Use } from '../cell/split.ts'
 import { the as named, naming, oeeText, verdict } from '../cell/verdict.ts'
 import type { Told } from '../cell/verdict.ts'
-import { catalog } from '../robots/catalog.ts'
-import { TURN_SPEED, WALK_SPEED, humanoidCatalog } from '../robots/humanoidCatalog.ts'
+import { TURN_SPEED, WALK_SPEED } from '../robots/humanoidCatalog.ts'
 import { humanoidOf } from '../cell/items.ts'
 import { mixedOf, useCompare } from '../state/compare.ts'
 import { worked } from '../state/worked.ts'
 import type { Worked } from '../state/worked.ts'
+import type { Many } from '../cell/many.ts'
 import { useMany } from '../state/shifts.ts'
 import { FaultFields, repairsOf, withFault } from './Breakdowns.tsx'
 import { LossBar, OWN_BEST, lossText, pct1 } from './Oee.tsx'
+import { nameOf } from './names.ts'
 import { span } from './WalkerLine.tsx'
 
-export const nameOf = (who: Doer) => (isWalker(who) ? humanoidCatalog[who].short : (catalog[who].short ?? catalog[who].name))
 /** With its article, inside a sentence. */
 const the = (who: Doer) => named({ who, name: nameOf(who) })
 type Pair<T> = readonly [T, T]
@@ -37,6 +37,8 @@ const useSay = () => naming(useCompare((s) => s.cell?.line?.part.make !== 'metal
 export interface View {
   side: Side
   w: Worked | null
+  /** All the shifts, when something can break down. */
+  many: Many | null
   /** Something can break down, so the numbers are averages. They come a moment later. */
   broken: boolean
   split: Split | null
@@ -50,7 +52,7 @@ export function useView(side: Side | null): View | null {
   const many = useMany(w?.kit ?? null)
   const broken = breaks(faults)
   return useMemo(
-    () => side && { side, w, broken, split: broken ? (many?.split ?? null) : (w?.split ?? null), times: broken ? (many?.times ?? null) : (w?.result.times ?? null), stops: broken ? (many?.stops ?? null) : (w?.result.duty?.stops ?? null) },
+    () => side && { side, w, many, broken, split: broken ? (many?.split ?? null) : (w?.split ?? null), times: broken ? (many?.times ?? null) : (w?.result.times ?? null), stops: broken ? (many?.stops ?? null) : (w?.result.duty?.stops ?? null) },
     [side, w, many, broken],
   )
 }
@@ -328,7 +330,7 @@ export function Rise({ views }: { views: Pair<View | null> }) {
 }
 
 /** What nobody should read into the numbers. */
-export function NotIn({ pair }: { pair: Pair<Doer> }) {
+export function NotIn({ pair, cost }: { pair: Pair<Doer>; /** The cost is filled in, so it is in the result. */ cost: boolean }) {
   const cell = useCompare((s) => s.cell)
   const walks = mixedOf(pair)
   const line = cell!.line!
@@ -338,7 +340,7 @@ export function NotIn({ pair }: { pair: Pair<Doer> }) {
     <section className="not-in">
       <h3>Not in this result</h3>
       <ul>
-        <li><strong>Cost.</strong> Neither the price nor the running cost.</li>
+        {!cost && <li><strong>Cost.</strong> Neither the price nor the running cost.</li>}
         <li><strong>Safety.</strong> No fence, scanner or risk assessment is compared. This is not a safety assessment.</li>
         <li><strong>Grip.</strong> Whether {walks ? 'suction or two palms hold' : 'the gripper holds'} the real carton is not calculated.</li>
         {!breaks(faults) && <li><strong>Breakdowns.</strong> None are set. You can set them above.</li>}

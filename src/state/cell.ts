@@ -5,6 +5,8 @@
 import { create } from 'zustand'
 import { ROBOT, armHits, itemsOverlap, overlaps, overlapsRobot } from '../cell/check.ts'
 import type { ArmHits, Place } from '../cell/check.ts'
+import { tidy } from '../cell/costFields.ts'
+import type { Cost } from '../cell/costFields.ts'
 import { readCell, writeCell } from '../cell/file.ts'
 import type { Cell } from '../cell/file.ts'
 import { freeSpotOn, onSurface } from '../cell/fit.ts'
@@ -67,6 +69,8 @@ interface CellState {
   point: string | null
   /** How the cell produces parts, once that has been set up. */
   line: Line | undefined
+  /** The prices and needs that were typed in for the comparison. */
+  cost: Cost | undefined
   /** What the task panel shows: one of the robots, or the whole line. */
   teachTab: 'arm' | 'mobile' | 'line'
   /** Is the task panel with its timeline open? */
@@ -114,6 +118,8 @@ interface CellState {
   openPath: () => void
   /** Changes the production setup as one undo step. */
   setLine: (line: Line | undefined) => void
+  /** Changes the numbers of the cost as one undo step. */
+  setCost: (cost: Cost) => void
   /** Sets production up for what stands in the cell. False when something is missing. */
   startLine: () => boolean
   /** Puts other items in the cell as one undo step. */
@@ -136,16 +142,16 @@ const HOME: Place = { x: 0, y: 0, turn: 0 }
 
 /** Everything undo has to bring back. */
 function capture(): Cell {
-  const { name, items, place, task, job, route, line } = useCell.getState()
+  const { name, items, place, task, job, route, line, cost } = useCell.getState()
   const { robotId, gripper, hand, closed, goal } = useStudio.getState()
-  return { name, items, robot: { model: robotId, gripper, ...(hand && { hand }), closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
+  return { name, items, robot: { model: robotId, gripper, ...(hand && { hand }), closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }), ...(cost && { cost }) }
 }
 // The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
 // The values of the robot count, not the order that somebody wrote them in.
-const key = ({ items, robot: { model, gripper, hand, closed, joints, x, y, turn }, job, route, line }: Cell) =>
-  JSON.stringify([items, [model, gripper, hand ?? null, closed, joints, x, y, turn], job?.moves ?? [], route ?? null, line ?? null])
+const key = ({ items, robot: { model, gripper, hand, closed, joints, x, y, turn }, job, route, line, cost }: Cell) =>
+  JSON.stringify([items, [model, gripper, hand ?? null, closed, joints, x, y, turn], job?.moves ?? [], route ?? null, line ?? null, cost ?? null])
 
-function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
+function restore({ name, items, robot, task: kept, job, route, line, cost }: Cell) {
   const { selected, task, point } = useCell.getState()
   const keep = selected === ROBOT || items.some((i) => i.id === selected)
   useCell.setState({
@@ -157,6 +163,7 @@ function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
     job: job ?? { moves: [] },
     route,
     line,
+    cost,
     point: point === START || route?.points.some((p) => p.id === point) ? point : null,
     draft: null,
     guides: [],
@@ -233,6 +240,7 @@ export const useCell = create<CellState>((set, get) => {
     doer: 'arm',
     route: undefined,
     line: undefined,
+    cost: undefined,
     point: null,
     row: null,
     teachTab: 'arm',
@@ -494,6 +502,7 @@ export const useCell = create<CellState>((set, get) => {
     },
 
     setLine: (line) => finish({ line }),
+    setCost: (cost) => finish({ cost: tidy(cost) }),
     startLine() {
       const { items, place, route, setLine } = get()
       // A humanoid does the line when it was the one that was taught last.
@@ -571,6 +580,7 @@ function restoreFirst(cell: Cell) {
     job: cell.job ?? { moves: [] },
     route: cell.route,
     line: cell.line,
+    cost: cell.cost,
     teachTab: firstTab(cell),
     teachOpen: hasTask(cell),
     doer: humanoidOf(cell.items) ? (cell.job?.moves.at(-1)?.by ?? 'humanoid') : 'arm',

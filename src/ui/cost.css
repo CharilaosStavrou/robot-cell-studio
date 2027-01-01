@@ -1,0 +1,49 @@
+/* Cost and payback, in the comparison */
+.cost { display: grid; gap: 6px; }
+.cost > h3 { font-size: 15px; font-weight: 620; }
+.cost h4, .cost-table caption { font-size: 14px; font-weight: 620; text-align: left; }
+.cost-head { max-width: 110ch; font-size: 16px; }
+.example-tag { display: inline-block; padding: 1px 8px; border-radius: 7px; background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--ink); font-style: normal; font-weight: 560; font-size: 12.5px; white-space: nowrap; }
+.cost > details > summary { cursor: pointer; font-weight: 580; padding: 4px 0; width: fit-content; }
+.cost > details[open] { display: grid; }
+.cost > details[open] > * + * { margin-top: 14px; }
+.cost-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 28px; align-items: start; }
+.cost-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.cost-bar .note-small { flex: 1 1 320px; margin: 0; }
+.cost-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.cost-form legend { font-weight: 620; font-size: 14px; padding: 0 0 4px; }
+.cost-field { display: grid; grid-template-columns: minmax(0, 1fr) 104px; align-items: center; gap: 2px 10px; font-size: 14px; }
+.cost-field > span { color: var(--ink-2); }
+.cost-field input { height: 34px; width: 100%; padding: 0 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); text-align: right; font-variant-numeric: tabular-nums; }
+.cost-field input::placeholder { color: var(--ink-3, var(--ink-2)); opacity: 0.75; }
+.cost-field input[aria-invalid='true'] { border-color: var(--bad); }
+.cost-field[data-example] input { background: var(--warn-soft); border-color: var(--warn-line); }
+.cost-field small { margin-left: 7px; font-size: 12px; color: var(--ink-2); }
+.cost-field small[role='alert'] { grid-column: 1 / -1; margin: 0; text-align: right; color: var(--bad); }
+.cost-missing, .cost-kept { padding: 9px 12px; border-radius: 11px; background: var(--soft); font-size: 14px; max-width: 110ch; }
+.compare-screen .cost-table caption { padding-bottom: 6px; }
+.compare-screen .cost-table th[scope='col'] { font-size: 14px; padding-bottom: 4px; }
+.cost-even p { margin: 3px 0 0; }
+.cost-chart svg { display: block; width: 100%; max-width: 900px; height: auto; margin-top: 6px; touch-action: pan-y; }
+.cost-chart text { font-size: 12px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.cost-chart .rise-name { fill: var(--ink); font-weight: 600; }
+.cost-chart .cost-step { font-size: 11px; }
+.cost-chart path { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.cost-chart [data-side='0'] { stroke: var(--ink); }
+.cost-chart [data-side='1'] { stroke: var(--path); }
+.cost-chart [data-side='hand'] { stroke: var(--mute); }
+.cost-chart path[data-side='hand'] { stroke-dasharray: 6 4; }
+.cost-chart circle { fill: var(--panel); stroke-width: 2; }
+.cost-chart .rise-now { stroke: var(--ink); stroke-dasharray: 2 3; }
+.cost-chart ul { list-style: none; display: grid; gap: 4px; margin-top: 6px; max-width: 110ch; }
+.cost-chart .note-small { margin: 2px 0 0; }
+.cost-method { display: grid; gap: 4px; padding-left: 18px; max-width: 110ch; }
+@media (max-width: 1100px) { .cost-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) {
+  .cost-form { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .cost-field { grid-template-columns: minmax(0, 1fr) 124px; }
+  .cost-field input { height: 42px; font-size: 16px; }
+  .cost > details > summary { min-height: 40px; align-content: center; }
+  .cost-bar .button { height: 42px; }
+  .cost-bar .link { min-height: 40px; }
+}

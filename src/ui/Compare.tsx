@@ -15,8 +15,10 @@ import { useCell } from '../state/cell.ts'
 import { isSide, keyFor, mixedOf, useCompare } from '../state/compare.ts'
 import { useStudio } from '../state/store.ts'
 import { ComparePair, lengthOf } from '../scene/ComparePair.tsx'
-import { NotIn, OeeSides, Rise, Splits, VerdictText, nameOf, useView } from './CompareLine.tsx'
+import { NotIn, OeeSides, Rise, Splits, VerdictText, useView } from './CompareLine.tsx'
 import type { View } from './CompareLine.tsx'
+import { CostPart, useCost } from './Cost.tsx'
+import { nameOf } from './names.ts'
 import { SHIFTS, breaks } from '../cell/faults.ts'
 import { span } from './WalkerLine.tsx'
 
@@ -89,6 +91,7 @@ export default function Compare() {
   const both = pair.map((r) => sides[keyFor(r, mixed)]).map((s) => (isSide(s) ? s : null)) as [Side | null, Side | null]
   // Two sides, always in this order.
   const views: [View | null, View | null] = [useView(both[0]), useView(both[1])]
+  const cost = useCost(views)
   const list = mixed ? lineRows(breaks(faults)) : rows
   const best = (row: Row) => {
     // An arm that cannot do the job is not better at anything.
@@ -199,10 +202,11 @@ export default function Compare() {
             </tbody>
           </table>
           {line && <OeeSides views={views} />}
+          {line && mixed && <CostPart views={views} pair={pair} all={cost} />}
           {line && (
             <div className="compare-more">
               <Rise views={views} />
-              <NotIn pair={pair} />
+              <NotIn pair={pair} cost={mixed && cost.full} />
             </div>
           )}
           {mixed ? (
