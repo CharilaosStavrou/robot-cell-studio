@@ -10,7 +10,7 @@ Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before 
 | 2. Vacuum gripper for the arms | done |
 | 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | done, OK on 1 January 2027 |
 | 4. "Humanoid or arm?" | done |
-| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | in work |
+| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | done, waits for the OK to merge |
 
 Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 
@@ -150,6 +150,20 @@ Pictures 6 to 10 in [`docs/review/5b`](review/5b).
 - **First page:** 4477.3 kB, `main` has 4487.3 kB. The styles of the comparison are loaded with it now.
 
 **Planning a comparison** from nothing, in the built app on this computer with 4 cores and no graphics card: UR10e against Apollo 29 s, against the G1 39 s. The arm takes about 2 s of that. With "Stop planning" and a bar. More boxes for both sides, another interval or other batteries take no time.
+
+**Tests, in the final form:** 37 files, 652 passed, 8 skipped. Once alone (219 s) and once with eight processes that burn the processor on four cores (653 s). The numbers that the tests print are the same both times, except for measured milliseconds. The eighth one skipped is a check of `tests/fit.test.ts` that only counts for an example with a question in "Which robot fits?".
+
+**Shift of the three robots by hand**, in seconds. Each comes to the boxes shown above.
+
+| | UR10e | Apollo | G1 |
+| --- | --- | --- | --- |
+| Shift | 28,800 | 28,800 | 28,800 |
+| Until the first box is there | 12.2 | 12.2 | 12.2 |
+| Changes of the pallet | 203 x 60 = 12,180 | 64 x 60 = 3,840, of which 96.3 pass while it is at the station: 3,743.7 | 68 x 60 = 4,080, of which 240 pass at the station: 3,840 |
+| Battery | 0 | 2 x (9.91 + 120 + 9.91) = 279.6 | 4 x (10.53 + 120 + 10.53) = 564.2 |
+| Left for boxes | 16,607.8 | 24,764.5 | 24,383.6 |
+| Eight boxes | 81.53 | 384.5 | 358.1 |
+| Full pallets, and boxes of the next one | 203 and 5 | 64 and 3 | 68 and 1 |
 
 **Found in the built app:** a value that was a new one at every look stopped the whole comparison from being drawn. No test saw it, because none drew the screen. `tests/compare-screen.test.ts` draws it now and fails for such a value.
 
