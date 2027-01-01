@@ -111,10 +111,16 @@ export function Credits() {
         Assumed, because no maker gives a value: both humanoids walk at {WALK_SPEED.usual} m/s and turn on the spot at {TURN_SPEED} degrees per second. The time for
         bending and gripping, for a battery swap and for charging is assumed too. The battery goes down evenly from the one number that each maker gives.
       </p>
+      <h3>How breakdowns and OEE are worked out</h3>
+      <p className="lead">
+        Nobody publishes how often a robot in a cell like this one breaks down, so both times are assumptions that you set. 200 shifts are drawn by chance, the same
+        ones on every computer, and you see their average. OEE is availability × performance × quality. It compares a robot with its own best, not with another robot.
+      </p>
       <h3>How a humanoid is compared with an arm</h3>
       <p className="lead">
         Each side has only the robot that does the job in its cell. The boxes, their places and the shift are the same. The sentence at the top is made from
-        the calculated times only. Cost, safety, grip and balance while walking are not in it. A difference between Apollo and the G1 comes from our assumptions
+        the calculated times only. Safety, grip and balance while walking are not in it. Cost is only in it when you type in prices: the app knows none, and its example
+        numbers are invented and marked. A difference between Apollo and the G1 comes from our assumptions
         and from their size, not from measured speeds.
       </p>
       <h3>How collisions are found</h3>

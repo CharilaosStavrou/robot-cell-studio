@@ -1,5 +1,5 @@
 /**
- * A PDF with one A4 page: text, lines, shapes and photos. It is this small because the report
+ * A PDF with A4 pages: text, lines, shapes and photos. It is this small because the report
  * needs no more, and a library for it would be larger than the rest of the app's own code.
  * Places are in points from the upper left corner.
  */
@@ -48,8 +48,15 @@ export interface Photo { jpeg: Uint8Array; w: number; h: number }
 
 export class Pdf {
   private ops: string[] = []
+  /** The pages before the one that is drawn now. */
+  private done: string[][] = []
   private photos: Photo[] = []
 
+  /** Begins another page. */
+  page() {
+    this.done.push(this.ops)
+    this.ops = []
+  }
   private paint(color: Color, stroke = false) {
     this.ops.push(`${color.map((c) => n2(c / 255)).join(' ')} ${stroke ? 'RG' : 'rg'}`)
   }
@@ -85,13 +92,18 @@ export class Pdf {
     const enc = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff)
     // UTF-16, so that any title is kept.
     const name = 'FEFF' + Array.from({ length: title.length }, (_, i) => title.charCodeAt(i).toString(16).padStart(4, '0')).join('')
-    const content = this.ops.join('\n')
+    const [content, ...more] = [...this.done, this.ops].map((ops) => ops.join('\n'))
+    const draw = (text: string) => [enc(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`)]
+    const pictures = this.photos.map((_, i) => `/P${i + 1} ${8 + i} 0 R`).join(' ')
+    const sheet = (at: number) => [enc(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Contents ${at} 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> /XObject << ${pictures} >> >> >>`)]
+    // The first page is object 3. Any other one comes after the pictures, each with what is drawn on it.
+    const first = 8 + this.photos.length
     const font = (base: string) => [enc(`<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding /WinAnsiEncoding >>`)]
     const objects: Uint8Array[][] = [
       [enc('<< /Type /Catalog /Pages 2 0 R >>')],
-      [enc('<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
-      [enc(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.w} ${PAGE.h}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> /XObject << ${this.photos.map((_, i) => `/P${i + 1} ${8 + i} 0 R`).join(' ')} >> >> >>`)],
-      [enc(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)],
+      [enc(`<< /Type /Pages /Kids [${['3 0 R', ...more.map((_, i) => `${first + 2 * i} 0 R`)].join(' ')}] /Count ${1 + more.length} >>`)],
+      sheet(4),
+      draw(content),
       font('Helvetica'),
       font('Helvetica-Bold'),
       [enc(`<< /Title <${name}> /Producer (Robot Cell Studio) >>`)],
@@ -100,6 +112,7 @@ export class Pdf {
         jpeg,
         enc('\nendstream'),
       ]),
+      ...more.flatMap((text, i) => [sheet(first + 2 * i + 1), draw(text)]),
     ]
     const parts: Uint8Array[] = [enc('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')]
     let size = parts[0].length

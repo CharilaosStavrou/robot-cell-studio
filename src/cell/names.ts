@@ -1,6 +1,6 @@
 /** The short name of a robot. */
-import { isWalker } from '../cell/sides.ts'
-import type { Doer } from '../cell/sides.ts'
+import { isWalker } from './sides.ts'
+import type { Doer } from './sides.ts'
 import { catalog } from '../robots/catalog.ts'
 import { humanoidCatalog } from '../robots/humanoidCatalog.ts'
 

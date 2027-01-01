@@ -29,6 +29,7 @@
 .shift-pick p, .shift-pick ul { flex: 1 0 100%; color: var(--ink-2); font-size: 13px; }
 .shift-pick ul { list-style: none; display: grid; gap: 2px; }
 .shift-pick li { display: grid; grid-template-columns: 42px 1fr auto; gap: 8px; align-items: baseline; }
+.shift-pick .more { display: block; }
 .shift-pick .link { font-size: 13px; text-align: left; font-variant-numeric: tabular-nums; }
 @media (max-width: 860px) {
   .faults > summary { min-height: 40px; align-content: center; }

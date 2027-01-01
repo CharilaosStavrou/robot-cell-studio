@@ -12,7 +12,7 @@ Before a company buys a robot, someone has to answer simple questions. Which arm
 
 Robot Cell Studio gives a first answer in minutes, to someone who has never touched a robot. You drag real robot models into a cell, click a part and then its destination, and watch the arm do it. Every movement is planned with the real joint limits and checked for collisions before it plays. When something does not work, the app says why and offers a fix.
 
-It is a tool for learning and for a first plan. It is not a safety assessment, all times are estimates, and breakdowns and people are not simulated. Not affiliated with the robot manufacturers.
+It is a tool for learning and for a first plan. It is not a safety assessment, all times are estimates, people are not simulated, and breakdowns only when you set them. Not affiliated with the robot manufacturers.
 
 ## What you can do
 
@@ -46,10 +46,13 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
 - "Production": parts arrive on a conveyor or on the MiR250, the arm moves them, a CNC machine with an automatic door works on them, and they leave on a conveyor, a pallet or the MiR250. The app runs a whole shift in a moment and shows parts per hour, cycle time, how long each one works, waits and is blocked, and the bottleneck in one sentence.
 - A humanoid can do the line instead of the arm: from a conveyor or a table onto a pallet, a conveyor or a table. It walks to a battery station when its battery is low. The app shows the battery over the shift and the time that it costs.
 - "What if?": change the machine time, the conveyor interval or the arm speed, and for a humanoid the walking speed, the swap time, the number of batteries, or charging instead of swapping. See before and after side by side.
+- Breakdowns, off by default: set how long a robot, a machine, a conveyor or the MiR250 works until it breaks down and how long a repair takes. The app runs 200 shifts and shows the average, the range that 8 of 10 of them fall into, and any one of them in 3D and on the timeline.
+- OEE of the robot, with a bar from the planned time down to good boxes, the minutes of each loss, and the biggest loss in one sentence.
 - "Compare robots": the same task with two arms, side by side and in step, with cycle time, parts per hour, payload margin and reach margin.
 - "Humanoid or arm?": the same boxes, from the same place to the same places, with an arm on one side and Apollo or the G1 on the other. One sentence gives the boxes of a whole shift and the main reason, and one bar for each side shows what the time for a box is made of.
+- Cost and payback in "Humanoid or arm?": type in your own prices and see how many robots each side needs, the cost per year and per box, the payback against work by hand, what the humanoid may cost to be as cheap as the arm, and from how many boxes each way is cheaper. The app knows no prices.
 - A guided tour of 30 seconds and nine examples that open at once, because their movements are planned in advance.
-- Share a cell as a link that holds the whole cell, as a JSON file, or as a one-page PDF with picture, layout, results and assumptions.
+- Share a cell as a link that holds the whole cell, as a JSON file, or as a PDF with picture, layout, results and assumptions, and a second page about the cost when you filled it in.
 - A light and a dark studio, ready-made views, and a slow orbit without controls for a screen recording.
 - One button flies between 3D and a 2D plan with dimensions, reach circles, the way of the humanoid and its footsteps for one box.
 - Clear warnings when objects overlap, and when the arm passes through itself, its stand, the floor or an object.
@@ -263,6 +266,24 @@ When the battery is down to the level that you set, it finishes the box in its h
 
 Who or what changes the battery is not simulated.
 
+### Breakdowns
+
+Nobody publishes how often a robot in a cell like yours breaks down, so there are none until you set them. Both times are averages. Single ones are drawn by chance (exponential), from a generator of our own with a seed in the cell (`src/cell/faults.ts`). So the same cell gives the same shifts on every computer.
+
+- **Only work counts.** A robot that waits does not wear. A conveyor works all the time, the CNC machine while it cuts or moves its door, the MiR250 while it drives.
+- **Nothing is lost.** What was going on stops, with the box in the hands, and goes on after the repair.
+- **One shift says little.** In the ninth example, with a breakdown every 8 h of work, more than half of the shifts of the UR10e have none at all. So 200 shifts are run, in the background, in about a second.
+
+### OEE
+
+OEE is availability × performance × quality: the share of the planned time in which a robot makes good boxes at its own best pace. Repairs, pallet changes and battery stops are losses of availability. Waiting, and the start and the end of the shift, are losses of performance. Scrap is a loss of quality, in percent that you set. Every second goes into good boxes or into one loss, so the bar adds up (`src/cell/losses.ts`).
+
+**Why Apollo has the higher OEE and still moves a third of the boxes.** In the ninth example, without breakdowns, Apollo has an OEE of 85.9 % and the UR10e 57.6 %. In the same shift Apollo puts down 515 boxes and the UR10e 1,629.
+
+OEE asks how close a robot comes to its own best. It does not ask how good that best is. The best of the UR10e is 10 s for a box. The best of Apollo is 48 s, because it walks there and back.
+
+Now the pallet: it takes 8 boxes, and changing it takes 60 s. The UR10e fills it in 82 s and then waits 60 s, again and again. That costs it 203 minutes of the shift. Apollo needs 385 s for the same 8 boxes, so the same 60 s come less often and cost it 62 minutes. A slow robot that is nearly always busy has a high OEE. So use OEE to see where one robot loses time, and the number of boxes to compare two robots.
+
 ## How two arms are compared
 
 Both arms get the same cell and the same task, and each is planned from the start with its own joints, limits and speeds. If the usual starting pose of an arm is in the way of something, a free one is tried. Payload margin is the rated payload minus gripper and heaviest part. For the reach margin, the tool moves straight away from the base at every place of the task until the joints no longer allow it, and the smallest value counts. Prices are not compared.
@@ -278,9 +299,23 @@ Both arms get the same cell and the same task, and each is planned from the star
 - **The conveyor.** When one side waits for boxes, the app says so at that side and offers to compare with enough boxes for both.
 - **The floor** is divided into squares of 50 mm. A square counts when body or box was above it at some moment, with the stand of the arm and the ways to the battery station.
 
-A difference between Apollo and the G1 comes from our assumptions and from their size, not from measured speeds: both walk at 0.7 m/s and turn at 45 degrees per second here. **Cost, safety, grip and balance while walking are not in the result.**
+A difference between Apollo and the G1 comes from our assumptions and from their size, not from measured speeds: both walk at 0.7 m/s and turn at 45 degrees per second here. **Safety, grip and balance while walking are not in the result, and cost only when you fill it in.**
 
 `tests/humanoid-or-arm.test.ts` counts the boxes of both sides again by hand, compares the places, and goes through both sides in small steps.
+
+### Cost and payback
+
+A first calculation, and not an offer. **The app knows no prices.** Every field is empty until you type something in, and an empty field is not zero: the app names what is missing. "Fill in example numbers" puts in invented ones, the same for every arm and for every humanoid. As long as one of them is used, "Example, not real prices" stands next to every result, also in the PDF and for whoever opens your link.
+
+- **Robots needed** = boxes needed per shift / average boxes per shift, with breakdowns, rounded up. Each robot works in its own copy of the cell, so robots do not get in each other's way in this calculation. What they could make beyond the boxes needed is worth nothing.
+- **An average hides bad shifts.** So the app also says in how many of the 200 shifts the boxes are reached. Several robots go through the same 200 shifts, each in an order of its own.
+- **Cost per year** = (price + tool + installation) / years of use + maintenance + energy + batteries, times the number of robots. **Energy** = average power × hours of the planned shifts × price per kWh.
+- **Work by hand** = boxes needed / boxes per hour × cost per hour. Only the hours that are needed count, not whole people.
+- **Payback** = what is paid once / (cost by hand – cost of running the robots). No interest and no taxes. When it takes longer than the years of use, or never comes, the app says so.
+- **Break-even price:** what the humanoid may cost so that a box costs the same as with the arm, or as by hand. Sometimes there is no such price, because it would cost more even if the robot itself were free.
+- **The chart** shows the cost per box against the boxes that are needed. A line jumps up where one more robot is needed, so a way can be cheaper at 480 boxes and not at 500.
+
+`tests/cost.test.ts` holds two cases that are worked out by hand, with prices that are invented.
 
 ## Links from strangers
 
@@ -301,7 +336,11 @@ For the humanoids, the simplified shapes found 56 of 57 real self-collisions of 
 - "Which robot fits?" checks the two end poses, not the way between them. "Teach a task" checks the way as well.
 - "No way found" means that none of the routes above works. It does not prove that there is none.
 - The cycle time leaves out delays in the controller, cameras, and the effect of the load on speed.
-- Production leaves out breakdowns, breaks, tool changes, quality checks, rejected parts and people. Every part takes exactly the same time. A real line makes fewer parts.
+- Production leaves out breaks, tool changes, quality checks and people, and breakdowns until you set them. Every part takes exactly the same time. A real line makes fewer parts.
+- How often something breaks down and how long a repair takes are your assumptions. A unit breaks down by chance and does not get older here. Who repairs it is not simulated, and the repair of one unit does not stop another one, except that it has to wait.
+- Scrap is only a share of the boxes. It does not come back, and nobody sorts it out.
+- The cost is simple arithmetic with your numbers: no interest, no taxes, no resale, no cost of space, training or downtime elsewhere. Work by hand counts hours and not whole people. Several robots stand in copies of the cell and share nothing.
+- Breakdowns that you change in the comparison belong to the comparison. A link, a file and the PDF take those of the cell, and one button keeps them there.
 - Production has one arm or one humanoid, at most one machine and one MiR250. Whoever does it holds one part at a time.
 - The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres, or some millimetres at a marker. Its scanners, people, traffic, tipping and sliding parts are not simulated.
 - One humanoid per cell for now. Balance while walking, motors and control are not simulated. Grip force and friction are not calculated, so a box that slips or gives way is not noticed.

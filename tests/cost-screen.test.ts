@@ -20,6 +20,8 @@ import { keyFor, useCompare } from '../src/state/compare.ts'
 import { prepare } from '../src/state/shifts.ts'
 import { useStudio } from '../src/state/store.ts'
 import { worked } from '../src/state/worked.ts'
+import { costFor } from '../src/state/costed.ts'
+import { keepSide, storedSide } from '../src/state/stored.ts'
 
 vi.mock('../src/robots/load.ts', () => ({ loadRobot: async () => ({}), loadedRobot: () => ({}) }))
 vi.mock('../src/scene/ComparePair.tsx', () => ({ ComparePair: () => null, lengthOf: () => 28800 }))
@@ -89,9 +91,16 @@ describe('the cost in the comparison', () => {
   })
   it('names the empty field, and keeps "Cost" in the other list as long as one is empty', () => {
     const text = show(withField(full, 'apollo', 'care', undefined))
-    expect(text).toContain('Missing: the maintenance per year of Apollo.')
+    expect(text).toContain('Missing: the maintenance of Apollo.')
     expect(text).toContain('one box costs €0.0207 with 1 UR10e and €0.1200 by hand.')
     expect(text).toContain('Neither the price nor the running cost')
+  })
+  it('gives no half of a result while a robot is still being worked out', () => {
+    useCell.setState({ cost: full, line: cell.line })
+    useCompare.setState({ cell, job: 'line', pair: ['ur10e', 'apollo'], sides: { [keyFor('ur10e', true)]: sides[0], apollo: { share: 0.4 } }, every: null, faults: daily, time: 0 })
+    const text = textOf(renderToStaticMarkup(createElement(Compare)))
+    expect(text).toContain('The result comes when both robots are worked out.')
+    expect(text).not.toContain('one box costs')
   })
   it('has no mark when every number that counts is typed in', () => {
     const { example: _, ...own } = full
@@ -215,5 +224,28 @@ describe('undo', () => {
     // Everything empty again is the same as never touched.
     s().setCost(noCost)
     expect('cost' in currentCell()).toBe(false)
+  })
+})
+
+describe('the cost in the report', () => {
+  // Another place of the pallet, so nothing of it comes with the app.
+  const own = { ...cell, cost: full, items: cell.items.map((i) => (i.kind === 'pallet' ? { ...i, x: i.x + 0.05 } : i)) }
+  it('needs both robots: null without a cost, unknown before they were compared', async () => {
+    expect(await costFor({ ...own, cost: undefined })).toBeNull()
+    expect(await costFor(own)).toBe('unknown')
+  })
+  it('takes what was compared in this visit, with the numbers that the line has now', async () => {
+    for (const s of sides) keepSide(own, s.robot, s)
+    const line = { ...own.line!, faults: daily, scrap: 0.1 }
+    const got = await costFor({ ...own, line })
+    if (!got || got === 'unknown') throw new Error('no cost')
+    expect(got.pair).toEqual(['ur10e', 'apollo'])
+    // Nine of ten boxes are good.
+    expect(got.plants.map((p) => Math.round(p!.boxes))).toEqual([Math.round(1569.6 * 0.9), Math.round(488.9 * 0.9)])
+    expect(got.plants[0]!.each).toHaveLength(200)
+    const back = await storedSide({ ...own, line: { ...own.line!, belt: { ...own.line!.belt, interval: 33 } } }, 'apollo')
+    expect([back!.kit!.layout.line.belt.interval, back!.cell.line!.belt.interval]).toEqual([33, 33])
+    // Another place of anything is another cell.
+    expect(storedSide({ ...own, items: own.items.map((i) => (i.kind === 'conveyor' ? { ...i, y: i.y + 0.1 } : i)) }, 'apollo')).toBeNull()
   })
 })

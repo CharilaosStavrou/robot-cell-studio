@@ -6,6 +6,7 @@
 import { SHIFTS, numbers } from './faults.ts'
 import { COMMON, ownOf } from './costFields.ts'
 import type { Common, Cost, Own } from './costFields.ts'
+import type { Many } from './many.ts'
 import type { Doer } from './sides.ts'
 
 /** What is known of a robot: good boxes in a shift on average, and in each of the shifts when something can break down. */
@@ -14,6 +15,8 @@ export interface Plant {
   boxes: number
   each: readonly number[] | null
 }
+/** Only good boxes count. `many` are the shifts that the average is made of, or null when every shift is the same. */
+export const plantOf = (who: Doer, boxes: number, many: Pick<Many, 'shifts'> | null, scrap = 0): Plant => ({ who, boxes: boxes * (1 - scrap), each: many && many.shifts.map((s) => s.boxes * (1 - scrap)) })
 export interface Missing {
   who: Doer | null
   field: Common | Own

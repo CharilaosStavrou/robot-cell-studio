@@ -18,7 +18,7 @@ import { ComparePair, lengthOf } from '../scene/ComparePair.tsx'
 import { NotIn, OeeSides, Rise, Splits, VerdictText, useView } from './CompareLine.tsx'
 import type { View } from './CompareLine.tsx'
 import { CostPart, useCost } from './Cost.tsx'
-import { nameOf } from './names.ts'
+import { nameOf } from '../cell/names.ts'
 import { SHIFTS, breaks } from '../cell/faults.ts'
 import { span } from './WalkerLine.tsx'
 

@@ -26,7 +26,7 @@ export default function Share() {
     setBusy(true)
     try {
       const { saveReport } = await import('../report/report.ts')
-      await saveReport(cell)
+      if ((await saveReport(cell)) === false) say('The report has no page about the cost yet. Open "Compare robots" once, so that both robots are planned, and make it again.')
     } catch {
       say('The report could not be made. Please try again.', true)
     }
@@ -54,7 +54,7 @@ export default function Share() {
           Save the cell (JSON)
         </button>
         <button className="button" disabled={busy} onClick={() => void report()}>
-          {busy ? 'Making the report…' : 'One-page report (PDF)'}
+          {busy ? 'Making the report…' : cell.cost ? 'Report with the cost (PDF)' : 'One-page report (PDF)'}
         </button>
       </div>
       <p className="note-small">The file opens in the app again with "Cells". The report has the 3D picture as you see it now, the layout with dimensions, the results and what was assumed.</p>

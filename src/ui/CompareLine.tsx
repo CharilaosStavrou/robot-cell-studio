@@ -24,7 +24,7 @@ import type { Many } from '../cell/many.ts'
 import { useMany } from '../state/shifts.ts'
 import { FaultFields, repairsOf, withFault } from './Breakdowns.tsx'
 import { LossBar, OWN_BEST, lossText, pct1 } from './Oee.tsx'
-import { nameOf } from './names.ts'
+import { nameOf } from '../cell/names.ts'
 import { span } from './WalkerLine.tsx'
 
 /** With its article, inside a sentence. */

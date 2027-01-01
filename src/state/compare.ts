@@ -14,7 +14,7 @@ import type { RobotId } from '../robots/models.ts'
 import { currentCell, useCell } from './cell.ts'
 import { useLine } from './line.ts'
 import { usePlay } from './play.ts'
-import { storedSide } from './stored.ts'
+import { keepSide, storedSide } from './stored.ts'
 
 /** What is known about one side: the result, or how far the planning is, or why there is none. */
 export type Work = Side | { share: number } | 'failed' | 'stopped'
@@ -93,6 +93,7 @@ function work(who: Doer) {
     }
     worker.onmessage = (e: MessageEvent<SideMessage>) => {
       if (e.data.kind === 'progress') return put({ share: e.data.share })
+      if (mixed && job === 'line') keepSide(cell, who, e.data.side)
       show(e.data.side)
       done()
     }

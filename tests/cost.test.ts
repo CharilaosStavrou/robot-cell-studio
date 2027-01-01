@@ -149,7 +149,8 @@ describe('an empty field', () => {
   })
   it('is said in words', () => {
     const cost = drop(drop(need(450), 'apollo', 'price'), 'ur10e', 'years')
-    expect(missingText([...missingFor(cost, 'ur10e'), ...missingFor(cost, 'apollo')])).toBe('Missing: the years of use of the UR10e, the price of Apollo.')
+    expect(missingText([...missingFor(cost, 'ur10e'), ...missingFor(cost, 'apollo')])).toBe('Missing: the years of use of the UR10e; the price of Apollo.')
+    expect(missingText(missingFor({ ...cost, robots: {} }, 'apollo'))).toBe('Missing: the price, the tool, the installation, the years of use, the maintenance, the average power and the batteries of Apollo.')
     expect(missingText(missingFor({ currency: 'EUR', common: {}, robots: need(1).robots }, null))).toBe('Missing: the boxes needed per shift, the shifts per day, the days per year, the boxes per hour by hand, the cost per hour by hand.')
   })
 })

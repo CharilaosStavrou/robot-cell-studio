@@ -1,6 +1,6 @@
 # Phase 5C: breakdowns, OEE, cost and payback
 
-Branch `phase-5c-oee-cost`. It begins at the end of `phase-5b-humanoid-or-arm`, which is `main` and phase 5B, because 5C needs the ninth example and 5B is not in `main` yet. No pull request, no merge before the OK. The notes of phase 5B follow below.
+Branch `phase-5c-oee-cost`. It begins at the end of `phase-5b-humanoid-or-arm`, which is `main` and phase 5B, because 5C needs the ninth example. 5B is in `main` now, and `main` is merged into this branch. No pull request, no merge before the OK. The notes of phase 5B follow below.
 
 ## Status
 
@@ -8,9 +8,9 @@ Branch `phase-5c-oee-cost`. It begins at the end of `phase-5b-humanoid-or-arm`, 
 | --- | --- |
 | 1. Breakdowns, calculation and tests | done |
 | 2. OEE | done |
-| 3. Both in "Production", "What if?" and the comparison, in 3D and on the timeline. **Then stop for the OK** | done, waits for the OK |
-| 4. Cost and payback | after the OK |
-| 5. Saving, links, PDF, README, both test runs. **Then stop and report** | after the OK |
+| 3. Both in "Production", "What if?" and the comparison, in 3D and on the timeline. **Then stop for the OK** | done, OK on 1 January 2027 |
+| 4. Cost and payback | done |
+| 5. Saving, links, PDF, README, both test runs. **Then stop and report** | in work |
 
 Not in this phase: URScript (5D).
 
@@ -68,6 +68,40 @@ The runs come out a little above the sum by hand, because a repair that goes on 
 - **Tests:** 40 files, 693 passed, 8 skipped, none failed, run alone. The run under heavy load belongs to step 5. Without breakdowns the runs and pictures are still the same as with the code of 5B: 13,704 comparisons, 0 differ. The stored plans did not change.
 - **Pictures:** `docs/review/5c`.
 - **The first page** loads 4,473.1 kB. It is 4,487.3 kB in `main` and 4,477.3 kB at the end of 5B. For that, the run of a line, the sides of the comparison and the red sign are loaded only when they are needed.
+
+## Step 4, cost and payback
+
+- **Where:** in "Humanoid or arm?", under the OEE, closed at first. The sentence at the top is made from results only. Without numbers it says that the app knows no prices.
+- **Files:** `costFields.ts` has the fields, their ranges, the example numbers and the strict reading. `cost.ts` has the sums, `costWords.ts` the sentences and the table, `costChart.ts` the chart. The screen and the PDF use the same ones.
+- **Fields of each robot:** price, tool, installation, years of use, maintenance, average power, and batteries for a humanoid. An arm runs on a cable and is not asked for batteries. **For all:** boxes needed, shifts per day, days per year, price per kWh, and boxes and cost per hour by hand.
+- **Good boxes count.** With scrap, a robot has to put down more.
+- **Numbers as they are typed:** 45000, 45,000 and 45.000 are the same. In a field for small numbers 0.125 and 0,125 stay small. What is no number, or is out of range, is not taken, and the field says why.
+- **Several robots:** the 200 shifts of one robot are gone through in another order for each of them, and added up. Against four robots that were really run with a seed each, 2,000 shifts, the share is less than 10 points off.
+
+**Check cases**, all prices invented. Common: 2 shifts of 8 h, 230 days, 0.20 per kWh, by hand 250 boxes per hour at 30 per hour, 8 years, batteries 0. UR10e: 1,570 boxes, 45,000 + 5,000 + 30,000, maintenance 4,000, 0.4 kW. Apollo: 489 boxes, 100,000 + 0 + 20,000, maintenance 10,000, 0.5 kW.
+
+| | UR10e | Apollo | By hand |
+| --- | --- | --- | --- |
+| Energy of one robot per year | 0.4 x 3,680 h x 0.20 = 294.40 | 0.5 x 3,680 h x 0.20 = 368 | |
+| One robot per year | 80,000 / 8 + 4,294.40 = 14,294.40 | 120,000 / 8 + 10,368 = 25,368 | |
+| **1,500 boxes:** robots | 1,500 / 1,570, so 1 | 1,500 / 489 = 3.07, so 4 | 2,760 h |
+| Per year, per box | 14,294.40, **0.0207** | 101,472, **0.1471** | 82,800, **0.1200** |
+| Payback | 80,000 / 78,505.60 = **1.02 years** | 480,000 / 41,328 = **11.6 years**, not in its 8 | |
+| Break-even price | | against the arm (14,294.40 / 4 - 10,368) x 8 - 20,000 is below zero: **none**. By hand (82,800 / 4 - 10,368) x 8 - 20,000 = **62,656** | |
+| **450 boxes:** robots | 1 | 1 | 828 h |
+| Per year, per box | 14,294.40, **0.0691** | 25,368, **0.1226** | 24,840, **0.1200** |
+| Payback | 80,000 / 20,545.60 = **3.89 years** | 120,000 / 14,472 = **8.29 years**, not in its 8 | |
+| Break-even price | | against the arm (14,294.40 - 10,368) x 8 - 20,000 = **11,411.20**. By hand (24,840 - 10,368) x 8 - 20,000 = **95,776** | |
+
+One UR10e reaches 1,500 boxes in 84.4 % of 20,000 shifts. In the 200 shifts with seed 1 it is 165, or 82.5 %. Seeds 1 to 12 give 79.5 to 88 %.
+
+## Step 5, the rest
+
+- **Saving, JSON, link:** `cost` in the cell, only when something is typed in. A number that is none or out of range is left out, and never becomes a zero. An unknown robot, field or mark is left out. Without a currency that the app knows, the whole cost is left out. The marks of the example numbers travel with the link. The link of the ninth example has 713 letters, and 973 with the cost.
+- **Breakdowns of the comparison** are not in the cell. When they differ, the cost says so and one button keeps them in the cell, because a link and the PDF take those of the cell.
+- **PDF:** with breakdowns the first page has averages of 200 shifts and the OEE, and no longer one shift. With a cost there is a second page: what was typed in, the results, the break-even price, the chart and the rules. When the two robots were not compared yet, the first page says that the cost is missing and what to do.
+- **The comparison remembers** what it has planned in this visit. Opening it again, or making the PDF, plans nothing twice.
+- **Undo:** each number is one step, and "Fill in example numbers" is one step.
 
 # Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
 

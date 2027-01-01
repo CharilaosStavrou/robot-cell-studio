@@ -16,8 +16,14 @@ import { chargeSeconds } from '../cell/power.ts'
 import { SUCTION, catalog, mirSpecs } from '../robots/catalog.ts'
 import { HONEST, TURN_SPEED, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { armModel } from '../robots/models.ts'
-import { PAGE, Pdf, textWidth, wrap, writable } from './pdf.ts'
+import { GREY, HAIR, INK, LEFT, RIGHT, faultsText, foot } from './parts.ts'
+import { Pdf, textWidth, wrap, writable } from './pdf.ts'
 import type { Color, Photo } from './pdf.ts'
+import { costPage } from './costPage.ts'
+import type { CostInput } from './costPage.ts'
+import type { Many } from '../cell/many.ts'
+import { oeeOf } from '../cell/oee.ts'
+import { workOf } from '../cell/split.ts'
 
 export interface ReportInput {
   cell: Cell
@@ -25,20 +31,19 @@ export interface ReportInput {
   picture: Photo | null
   date: string
   line: Result | null
+  /** The average of many shifts, when something in the line can break down. */
+  many?: Many | null
+  /** A page about the cost, or 'unknown' when prices are typed in but the two robots were not compared yet. */
+  cost?: CostInput | 'unknown' | null
   plan: Plan | null
   /** Draws a text that the fonts of the page do not have. */
   drawText: (text: string, bold: boolean) => Photo | null
 }
 
-const INK: Color = [21, 24, 28]
-const GREY: Color = [90, 98, 106]
-const HAIR: Color = [200, 205, 210]
 const BLUE: Color = [47, 98, 240]
-const LEFT = 40
-const RIGHT = PAGE.w - 40
 const mm = (m: number) => `${Math.round(m * 1000)}`
 
-export function reportPage({ cell, picture, date, line, plan, drawText }: ReportInput): Pdf {
+export function reportPage({ cell, picture, date, line, plan, drawText, many = null, cost = null }: ReportInput): Pdf {
   const pdf = new Pdf()
   const { robot, items } = cell
   const name = catalog[robot.model].name
@@ -111,23 +116,34 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
   }
   if (line) {
     const { outcome } = line
-    fact('Parts per hour', outcome.perHour.toFixed(1))
-    fact(`Parts in ${Number(line.line.hours.toFixed(1))} h`, String(outcome.parts))
-    fact('Cycle time', outcome.cycle ? `${outcome.cycle.toFixed(1)} s` : 'no part finished')
+    const { hours } = line.line
+    const boxes = many ? many.boxes : outcome.parts
+    const cycle = many ? (many.boxes ? (hours * 3600) / many.boxes : null) : outcome.cycle
+    fact('Parts per hour', (boxes / hours).toFixed(1))
+    fact(`Parts in ${Number(hours.toFixed(1))} h`, String(Math.round(boxes)))
+    if (many) fact(`8 of 10 of the ${SHIFTS} shifts`, `${many.low} to ${many.high} parts`)
+    fact('Cycle time', cycle ? `${cycle.toFixed(1)} s` : 'no part finished')
+    const times = many?.times ?? line.times
+    const p1 = (v: number) => `${(v * 100).toFixed(1)}%`
+    const { oee } = oeeOf(times)
+    fact(`OEE of ${doer ? itemName(doer) : (catalog[robot.model].short ?? name)}`, p1(oee))
+    if (many) fact('Lost to breakdowns', `${(times.lost.down / 60).toFixed(1)} min in a shift`)
     const row = (who: string, shares: Shares) => {
       const p = percents(shares)
       fact(who, (Object.keys(p) as State[]).filter((k) => p[k]).map((k) => `${stateWords[k].toLowerCase()} ${p[k]}%`).join(', '))
     }
-    row(doer ? itemName(doer) : (catalog[robot.model].short ?? name), outcome.arm)
+    // How long each one works and waits is known for one shift only, and not for the average.
+    if (!many) row(doer ? itemName(doer) : (catalog[robot.model].short ?? name), outcome.arm)
     if (doer && line.duty) {
-      fact('Stops for the battery', line.duty.stopped !== null ? 'no station in the cell' : `${line.duty.stops}, ${(line.duty.lost / 60).toFixed(1)} min in all`)
+      fact('Stops for the battery', line.duty.stopped !== null ? 'no station in the cell' : many ? `${Number(many.stops.toFixed(1))}, ${(times.lost.battery / 60).toFixed(1)} min in all` : `${line.duty.stops}, ${(line.duty.lost / 60).toFixed(1)} min in all`)
       fact('Walking and turning, assumed', `${doer.pace ?? WALK_SPEED.usual} m/s, ${TURN_SPEED}°/s`)
     }
-    if (outcome.machine) row('Machine', outcome.machine)
-    if (outcome.mobile) row('MiR250', outcome.mobile)
-    if (line.battery) fact('MiR250 battery, lowest', `${Math.round(line.battery.lowest * 100)}%`)
+    if (!many && outcome.machine) row('Machine', outcome.machine)
+    if (!many && outcome.mobile) row('MiR250', outcome.mobile)
+    if (!many && line.battery) fact('MiR250 battery, lowest', `${Math.round(line.battery.lowest * 100)}%`)
     r += 3
-    say(neckText(line, doer ? itemName(doer) : name)[0], INK)
+    const mean = many ? { ...line, outcome: { ...outcome, cycle, arm: { ...outcome.arm, working: workOf(many.split) } } } : line
+    say(neckText(mean, doer ? itemName(doer) : name)[0], INK)
   } else if (plan) {
     fact(plan.mir || walker ? 'Total time' : 'Cycle time', `${plan.seconds.toFixed(1)} s`)
     fact('Parts moved', String(plan.loads.length))
@@ -183,7 +199,7 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     ...(line
       ? [
           breaks(line.line.faults)
-            ? `This is shift ${line.line.faults.shift} of ${SHIFTS} that were drawn by chance. How often something breaks down and how long a repair takes are assumptions that were set in the app. Breaks and missing parts are left out. The door and process times are the values set in the app.`
+            ? `The numbers are averages of ${SHIFTS} shifts with breakdowns that were drawn by chance (series ${line.line.faults.seed}). ${faultsText(line.line.faults)} These are assumptions that were set in the app. Breaks and missing parts are left out, and the door and process times are the values set in the app.`
             : 'Every shift runs without breakdowns, breaks or missing parts. The door and process times are the values set in the app.',
         ]
       : []),
@@ -202,6 +218,8 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
         ]
       : []),
     'Collisions are checked with simplified shapes. People are not simulated.',
+    ...(line ? ['OEE is availability × performance × quality. It compares a robot with its own best, not with another robot.'] : []),
+    ...(cost === 'unknown' ? ['Prices are typed in for this cell, but the cost is not in this report: both robots have to be planned first. Open "Compare robots" in the app once, and make the report again.'] : []),
   ]
   for (const n of notes) {
     wrap(n, 8, wide - 10).forEach((l, i) => {
@@ -212,10 +230,8 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     y += 2
   }
 
-  // Foot
-  pdf.shape([[LEFT, 806], [RIGHT, 806]], { line: HAIR, width: 0.5, open: true })
-  pdf.text(LEFT, 818, 'All times are estimates. This is not a safety assessment.', { size: 8, bold: true })
-  pdf.text(RIGHT, 818, 'Not affiliated with the robot manufacturers.', { size: 8, color: GREY, align: 'right' })
+  foot(pdf, 'All times are estimates. This is not a safety assessment.')
+  if (cost && cost !== 'unknown') costPage(pdf, cost, date)
   return pdf
 }
 

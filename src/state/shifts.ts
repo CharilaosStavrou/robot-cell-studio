@@ -88,8 +88,12 @@ export function useMany(from: Kit | Lean | null): Many | null {
   }, [key])
   return key ? (kept.get(key) ?? (got?.key === key ? got.many : null)) : null
 }
-/** For tests: works the shifts out at once, so that the first look finds them. */
-export const prepare = (kit: Kit) => {
+/** The same at once, for the report. In tests it makes the first look find them. */
+export function prepare(kit: Kit): Many | null {
+  if (!breaks(kit.layout.line.faults)) return null
   const own = lean(kit)
-  if (breaks(kit.layout.line.faults)) keep(keyOf(own), manyShifts(own))
+  const key = keyOf(own)
+  const many = kept.get(key) ?? manyShifts(own)
+  keep(key, many)
+  return many
 }

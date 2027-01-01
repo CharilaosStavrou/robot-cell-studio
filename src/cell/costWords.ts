@@ -1,16 +1,13 @@
 /** The words around the cost. Every sentence is made from calculated numbers, and none of them claims a price. */
-import { catalog } from '../robots/catalog.ts'
-import { humanoidCatalog } from '../robots/humanoidCatalog.ts'
 import { breakEven } from './cost.ts'
 import type { HandCost, Missing, Payback, Plant, SideCost } from './cost.ts'
 import { SHIFTS } from './faults.ts'
 import type { Common, Cost, Currency, Own } from './costFields.ts'
-import { isWalker } from './sides.ts'
+import { nameOf } from './names.ts'
 import type { Doer } from './sides.ts'
 import { the } from './verdict.ts'
 
 export const EXAMPLE = 'Example, not real prices'
-const nameOf = (who: Doer) => (isWalker(who) ? humanoidCatalog[who].short : (catalog[who].short ?? catalog[who].name))
 const named = (who: Doer) => the({ who, name: nameOf(who) })
 const whole = (n: number) => Math.round(n).toLocaleString('en-US')
 
@@ -22,13 +19,19 @@ export const perBoxMoney = (v: number, currency: Currency) => signed(v >= 1 ? v.
 const years = (v: number) => (v >= 100 ? whole(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2))
 const usual = (v: number) => String(Number(v.toFixed(1)))
 
+/** At the fields. */
+export const labels: Record<Common | Own, string> = {
+  need: 'Boxes needed per shift', shifts: 'Shifts per day', days: 'Days per year', kwh: 'Price per kWh', pace: 'Boxes per hour by hand', rate: 'Cost per hour by hand',
+  price: 'Price of the robot', tool: 'Tool', install: 'Installation', years: 'Years of use', care: 'Maintenance per year', power: 'Average power, kW', battery: 'Batteries per year',
+}
 const common: Record<Common, string> = { need: 'the boxes needed per shift', shifts: 'the shifts per day', days: 'the days per year', kwh: 'the price per kWh', pace: 'the boxes per hour by hand', rate: 'the cost per hour by hand' }
-const own: Record<Own, string> = { price: 'the price of', tool: 'the tool of', install: 'the installation of', years: 'the years of use of', care: 'the maintenance per year of', power: 'the average power of', battery: 'the batteries per year of' }
+const own: Record<Own, string> = { price: 'the price', tool: 'the tool', install: 'the installation', years: 'the years of use', care: 'the maintenance', power: 'the average power', battery: 'the batteries' }
 export const listed = (parts: readonly string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? ''))
 /** Names every empty field once. */
 export function missingText(missing: readonly Missing[]): string {
-  const all = missing.map(({ who, field }) => (who ? `${own[field as Own]} ${named(who)}` : common[field as Common]))
-  return `Missing: ${[...new Set(all)].join(', ')}.`
+  const all = [...new Set(missing.flatMap(({ who, field }) => (who ? [] : [common[field as Common]])))]
+  const robots = [...new Set(missing.flatMap(({ who }) => (who ? [who] : [])))].map((r) => `${listed(missing.flatMap(({ who, field }) => (who === r ? [own[field as Own]] : [])))} of ${named(r)}`)
+  return `Missing: ${[all.join(', '), ...robots].filter(Boolean).join('; ')}.`
 }
 
 /** So many robots, in words. */
@@ -94,5 +97,5 @@ export const costMethod = (broken: boolean): string[] => [
   broken ? `An average hides bad shifts, so the table says in how many of the ${SHIFTS} shifts the boxes are reached. Several robots go through the same shifts, each in an order of its own.` : 'No breakdowns are set, so every shift makes the same number of boxes. With breakdowns, set above, you see in how many shifts the boxes are reached.',
   'Cost per year = (price + tool + installation) / years of use + maintenance + energy + batteries, times the number of robots. Energy = average power × hours of the planned shifts × price per kWh.',
   'Work by hand = boxes needed / boxes per hour × cost per hour. Only the hours that are needed count, not whole people.',
-  'Payback = what is paid once / (cost by hand − cost of running the robots). There is no interest in it, and no taxes.',
+  'Payback = what is paid once / (cost by hand – cost of running the robots). There is no interest in it, and no taxes.',
 ]

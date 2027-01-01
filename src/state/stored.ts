@@ -55,9 +55,20 @@ export function storedKit(input: LineInput): Promise<Kit | null> | null {
   const found = exampleOf(movesKeyOf(input))
   return (found && load(found.id)?.then((s) => (s.line?.key === found.key ? relined(s.line.kit, input.line) : null), () => null)) || null
 }
+/** Sides that were planned in this visit, by what their movements depend on. They are there again for the report, and when the comparison is opened once more. */
+const planned = new Map<string, Side>()
+export function keepSide(cell: Cell, who: Doer, side: Side) {
+  const input = sideInput(cell, who, true)
+  if (!input) return
+  if (planned.size > 5) planned.delete(planned.keys().next().value!)
+  planned.set(movesKeyOf(input), side)
+}
 /** One side of a comparison with a humanoid. */
 export function storedSide(cell: Cell, who: Doer): Promise<Side | null> | null {
   const input = sideInput(cell, who, true)
+  const own = input && planned.get(movesKeyOf(input))
+  // Its cell has what the comparison put into it, such as a battery station.
+  if (own) return Promise.resolve({ ...own, kit: own.kit && relined(own.kit, input.line), cell: { ...own.cell, line: input.line } })
   const found = input && exampleOf(movesKeyOf(input))
   if (!found) return null
   const find = (s: Stored): Side | null => {

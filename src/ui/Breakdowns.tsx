@@ -127,7 +127,7 @@ export function ShiftPick({ line, run, many, robot, what }: { line: Line; run: R
               <span>{span(r.seconds)}</span>
             </li>
           ))}
-          {repairs.length > 6 && <li>And {repairs.length - 6} more</li>}
+          {repairs.length > 6 && <li className="more">And {repairs.length - 6} more</li>}
         </ul>
       )}
     </div>

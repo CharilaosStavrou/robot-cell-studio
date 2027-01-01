@@ -1,13 +1,12 @@
 /** Cost and payback in the comparison with a humanoid: the numbers to fill in, what they come to, and a chart. */
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { byHand, missingFor, problemOf, sideCost } from '../cell/cost.ts'
-import type { Plant } from '../cell/cost.ts'
+import { byHand, missingFor, plantOf, problemOf, sideCost } from '../cell/cost.ts'
 import { cheaperTexts, lineOf, scaleOf, stepsOf, waysOf } from '../cell/costChart.ts'
 import type { Way } from '../cell/costChart.ts'
 import { COMMON, OWN, currencies, noCost, ownOf, parseNumber, usesExample, withExamples, withField } from '../cell/costFields.ts'
 import type { Common, Own } from '../cell/costFields.ts'
-import { EXAMPLE, costMethod, costRows, costSentence, evenTexts, missingText, perBoxMoney, robotsText, signed } from '../cell/costWords.ts'
+import { EXAMPLE, costMethod, costRows, costSentence, evenTexts, labels, missingText, perBoxMoney, robotsText, signed } from '../cell/costWords.ts'
 import { breaks } from '../cell/faults.ts'
 import { isWalker } from '../cell/sides.ts'
 import type { Doer } from '../cell/sides.ts'
@@ -15,18 +14,13 @@ import { the as named, naming } from '../cell/verdict.ts'
 import { useCell } from '../state/cell.ts'
 import { useCompare } from '../state/compare.ts'
 import type { View } from './CompareLine.tsx'
-import { nameOf } from './names.ts'
+import { nameOf } from '../cell/names.ts'
 import './cost.css'
 
 type Pair<T> = readonly [T, T]
 const the = (who: Doer) => named({ who, name: nameOf(who) })
 const whole = (n: number) => Math.round(n).toLocaleString('en-US')
 
-/** Good boxes of a robot in a shift, as the cost needs them. Null until the average is there, or when it cannot do the job. */
-export function plantOf(v: View | null, scrap = 0): Plant | null {
-  if (!v?.split) return null
-  return { who: v.side.robot, boxes: v.split.boxes * (1 - scrap), each: v.broken && v.many ? v.many.shifts.map((s) => s.boxes * (1 - scrap)) : null }
-}
 /** Everything that can be worked out now. */
 export function useCost(views: Pair<View | null>) {
   const cost = useCell((s) => s.cost) ?? noCost
@@ -34,7 +28,8 @@ export function useCost(views: Pair<View | null>) {
   const [hours, scrap] = [line?.hours ?? 8, line?.scrap ?? 0]
   const [a, b] = views
   return useMemo(() => {
-    const plants = [plantOf(a, scrap), plantOf(b, scrap)] as const
+    // Null until the average is there, or when it cannot do the job.
+    const plants = [a, b].map((v) => (v?.split ? plantOf(v.side.robot, v.split.boxes, v.broken ? v.many : null, scrap) : null))
     const sides = plants.map((p) => p && sideCost(cost, p, hours))
     const hand = byHand(cost)
     /** Filled in for everyone who can do the job. */
@@ -47,18 +42,15 @@ type All = ReturnType<typeof useCost>
 
 const Tag = () => <em className="example-tag">{EXAMPLE}</em>
 
-const labels: Record<Common | Own, [label: string, unit: string, step: number]> = {
-  need: ['Boxes needed per shift', '', 50], shifts: ['Shifts per day', '', 1], days: ['Days per year', '', 5], kwh: ['Price per kWh', '', 0.01], pace: ['Boxes per hour by hand', '', 10], rate: ['Cost per hour', '', 1],
-  price: ['Price of the robot', '', 1000], tool: ['Tool', '', 500], install: ['Installation', '', 1000], years: ['Years of use', '', 1], care: ['Maintenance per year', '', 500], power: ['Average power', 'kW', 0.05], battery: ['Batteries per year', '', 500],
-}
+/** What an arrow key adds. */
+const steps: Record<Common | Own, number> = { need: 50, shifts: 1, days: 5, kwh: 0.01, pace: 10, rate: 1, price: 1000, tool: 500, install: 1000, years: 1, care: 500, power: 0.05, battery: 500 }
 const SMALL: readonly string[] = ['kwh', 'power', 'years', 'shifts']
 const shown = (v: number | undefined) => (v === undefined ? '' : v.toLocaleString('en-US', { maximumFractionDigits: 4 }))
 
 /** One number that may be empty. What is no number, or is out of its range, is not taken, and it says why. */
-export function CostField({ label, name, unit, step, range, small, value, example, onChange }: {
+export function CostField({ label, name, step, range, small, value, example, onChange }: {
   label: string
   name: string
-  unit: string
   step: number
   range: readonly [number, number, true?]
   small: boolean
@@ -89,7 +81,6 @@ export function CostField({ label, name, unit, step, range, small, value, exampl
     <label className="cost-field" data-example={example || undefined}>
       <span>
         {label}
-        {unit && `, ${unit}`}
         {example && !wrong && <small id={id}>example</small>}
       </span>
       <input
@@ -127,10 +118,10 @@ function Form({ all: { cost }, pair }: { all: All; pair: Pair<Doer> }) {
   const setCost = useCell((s) => s.setCost)
   const say = naming(useCompare((s) => s.cell?.line?.part.make !== 'metal'))
   const field = (who: Doer | null, f: Common | Own) => {
-    const [label, unit, step] = labels[f]
+    const label = labels[f]
     return (
       <CostField
-        key={f} label={say(label)} name={who ? `${nameOf(who)}: ${label}` : say(label)} unit={unit} step={step} range={who ? OWN[f as Own] : COMMON[f as Common]} small={SMALL.includes(f)}
+        key={f} label={say(label)} name={who ? `${nameOf(who)}: ${label}` : say(label)} step={steps[f]} range={who ? OWN[f as Own] : COMMON[f as Common]} small={SMALL.includes(f)}
         value={who ? cost.robots[who]?.[f as Own] : cost.common[f as Common]} example={Boolean(cost.example?.includes(who ? `${who}.${f}` : f))} onChange={(v) => setCost(withField(cost, who, f, v))}
       />
     )
@@ -315,7 +306,9 @@ export function CostPart({ views, pair, all }: { views: Pair<View | null>; pair:
   const faults = useCompare((s) => s.faults)
   const { cost, sides, hand, hours } = all
   const there = sides.filter((s) => s !== null)
-  const sentence = costSentence(cost, there, hand)
+  // A robot that is not worked out yet is no robot that costs nothing.
+  const ready = views.every((v) => v && (v.split || v.side.why))
+  const sentence = ready ? costSentence(cost, there, hand) : null
   const problem = problemOf(cost, hours)
   const able = pair.filter((_, i) => !views[i]?.side.why)
   const missing = [...missingFor(cost, null), ...able.flatMap((r) => missingFor(cost, r))]
@@ -324,14 +317,14 @@ export function CostPart({ views, pair, all }: { views: Pair<View | null>; pair:
     <section className="cost" aria-label="Cost and payback">
       <h3>Cost and payback</h3>
       <p className="cost-head">
-        {sentence ? say(sentence) : any ? 'Some numbers are missing, so there is no result yet.' : 'Nothing is filled in. This app knows no prices: you type in your own.'} {sentence && usesExample(cost, pair) && <Tag />}
+        {sentence ? say(sentence) : any && !ready ? 'The result comes when both robots are worked out.' : any ? 'Some numbers are missing, so there is no result yet.' : 'Nothing is filled in. This app knows no prices: you type in your own.'} {sentence && usesExample(cost, pair) && <Tag />}
       </p>
       <details>
         <summary>Numbers and results</summary>
         <Form all={all} pair={pair} />
         {problem && <p className="cost-missing" role="status">{problem}</p>}
         {any && missing.length > 0 && <p className="cost-missing" role="status">{say(missingText(missing))}</p>}
-        {any && (
+        {any && ready && (
           <>
             <Results all={all} views={views} />
             <Kept />
