@@ -58,7 +58,7 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
 
 ![The same task with a UR5e and an IRB 1200, side by side and in step](docs/compare-robots.gif)
 
-![Humanoid or arm: a UR10e and Apollo put the same cartons onto a pallet, with the boxes of an 8-hour shift and the time for one box](docs/review/5b/6-comparison.jpg)
+![Humanoid or arm: a UR10e and Apollo put the same cartons onto a pallet, with the boxes of an 8-hour shift and the time for one box](docs/humanoid-or-arm.jpg)
 
 Everything on the page works with the keyboard. "Credits and method" in the settings lists the keys: N goes from object to object, the arrow keys move it, Space plays, 1 to 4 change the view and O starts the orbit.
 
