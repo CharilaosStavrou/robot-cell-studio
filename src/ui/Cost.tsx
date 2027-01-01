@@ -7,7 +7,8 @@ import type { Way } from '../cell/costChart.ts'
 import { COMMON, OWN, currencies, noCost, ownOf, parseNumber, usesExample, withExamples, withField } from '../cell/costFields.ts'
 import type { Common, Own } from '../cell/costFields.ts'
 import { EXAMPLE, costMethod, costRows, costSentence, evenTexts, labels, missingText, perBoxMoney, robotsText, signed } from '../cell/costWords.ts'
-import { breaks } from '../cell/faults.ts'
+import { breaks, units } from '../cell/faults.ts'
+import type { Faults } from '../cell/faults.ts'
 import { isWalker } from '../cell/sides.ts'
 import type { Doer } from '../cell/sides.ts'
 import { the as named, naming } from '../cell/verdict.ts'
@@ -75,7 +76,8 @@ export function CostField({ label, name, step, range, small, value, example, onC
     setWrong(no)
     if (no) return
     setDraft(null)
-    if (v !== value) onChange(v!)
+    // Typing in what the example says makes it a number of your own.
+    if (v !== value || example) onChange(v!)
   }
   return (
     <label className="cost-field" data-example={example || undefined}>
@@ -289,7 +291,9 @@ function Kept(): ReactNode {
   const [faults, every] = [useCompare((s) => s.faults), useCompare((s) => s.every)]
   const line = useCell((s) => s.line)
   const setLine = useCell((s) => s.setLine)
-  const same = JSON.stringify({ ...faults, shift: 0 }) === JSON.stringify({ ...line?.faults, shift: 0 }) && (every === null || every === line?.belt.interval)
+  // Whatever order they were set in, and whichever shift is shown.
+  const text = (f: Faults | undefined) => JSON.stringify([f?.seed, ...units.map((u) => f?.[u] && [f[u].between, f[u].repair])])
+  const same = text(faults) === text(line?.faults) && (every === null || every === line?.belt.interval)
   if (!line || same) return null
   return (
     <p className="cost-kept">

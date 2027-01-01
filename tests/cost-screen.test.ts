@@ -114,6 +114,11 @@ describe('the cost in the comparison', () => {
     expect(textOf(calm)).toContain('All no breakdowns are set, so every shift is the same')
     expect(calm).not.toContain('Keep them in the cell')
     expect(draw(full)).toContain('Keep them in the cell')
+    // The same ones in another order, with another shift in the pictures, are the same.
+    const [robot, belt] = [{ between: 8, repair: 30 }, { between: 50, repair: 5 }]
+    useCell.setState({ line: { ...cell.line!, faults: { seed: 1, shift: 9, robot, belt } } })
+    useCompare.setState({ faults: { belt, seed: 1, shift: 2, robot } as Faults })
+    expect(renderToStaticMarkup(createElement(Compare))).not.toContain('Keep them in the cell')
   })
   it('is not there for two arms', () => {
     useCompare.setState({ cell, job: 'line', pair: ['ur10e', 'crx5ia'], sides: {}, every: null, faults: undefined, time: 0 })
