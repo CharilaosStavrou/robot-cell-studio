@@ -7,6 +7,7 @@ import { usualBattery } from './battery.ts'
 import type { BatterySetup } from './battery.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import type { Place } from './check.ts'
+import type { Faults } from './faults.ts'
 import { gripSides } from './fit.ts'
 import { HOOD, halfExtent, humanoidOf, itemName, presets, surfaces, toItem } from './items.ts'
 import type { Item, Make } from './items.ts'
@@ -54,11 +55,15 @@ export interface Line {
   power?: Power
   /** How long to run. */
   hours: number
+  /** What may break down, and how often. Without it nothing does. */
+  faults?: Faults
+  /** Share of the parts that are no good. Without it, none. */
+  scrap?: number
 }
 
 export const RANGE = {
   speed: [0.05, 1], interval: [1, 3600], machining: [1, 7200], pace: [0.1, 1], change: [0, 3600],
-  count: [1, 40], away: [0, 7200], hours: [0.1, 24], grid: [1, 20], layers: [1, 8], battery: [0.1, 1], low: [0.05, 0.8],
+  count: [1, 40], away: [0, 7200], hours: [0.1, 24], grid: [1, 20], layers: [1, 8], battery: [0.1, 1], low: [0.05, 0.8], scrap: [0, 0.95],
 } as const satisfies Record<string, readonly [number, number]>
 
 /** Nobody publishes how fast the door of a machine that does not exist is. This is our choice. */

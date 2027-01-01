@@ -4,12 +4,14 @@ import { actOf, marksOf, pattern, walkOf } from './acts.ts'
 import type { Act, ActKind, Kit } from './acts.ts'
 import { toCell, wrapTurn } from './items.ts'
 import type { Item } from './items.ts'
+import { ROBOT } from './check.ts'
+import { downAt, late, worked } from './faults.ts'
 import { DOOR_SECONDS, beltLength, laidFor, powerOf } from './line.ts'
 import type { Line } from './line.ts'
 import { frameAt } from './planner.ts'
 import type { Frame } from './planner.ts'
 import { batteryAt } from './production.ts'
-import type { Battery, Run, Span, Timing } from './production.ts'
+import type { Battery, Broken, Run, Span, Timing } from './production.ts'
 import type { Pose2 } from './route.ts'
 import { dutyOf } from './power.ts'
 import { runAt } from './shift.ts'
@@ -45,6 +47,7 @@ export function timingOf(kit: Kit, line: Line = kit.layout.line): Timing {
       duty: dutyOf(walker.robot, powerOf(line), walker.trip && { there: walker.trip.there.seconds, back: walker.trip.back.seconds }),
       lead: walker.come?.seconds ?? 0,
     }),
+    ...(line.faults && { faults: line.faults }),
   }
 }
 /** Metres that the last box has to be away on the belt before a humanoid sets out with the next one. */
@@ -75,6 +78,8 @@ export interface LineFrame extends Frame {
   back: number | null
   /** How full the battery of the mobile robot or of the humanoid is. */
   battery: number | null
+  /** What is being repaired: the unit, the item that it is in the cell (the arm is no item), and the seconds that are left. */
+  repairs: { who: Broken; id: string; left: number }[]
 }
 
 /** The last entry that has begun by a moment. */
@@ -103,27 +108,30 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
   const [f, s] = [lastBefore(run.first, t, (v) => v), lastBefore(run.second, t, (v) => v)]
   const [f0, s0] = [run.first[f] ?? -1, run.second[s] ?? -1]
   const [kind, n, at]: [ActKind, number, number] = s0 > f0 ? ['unload', s, s0] : [machine ? 'load' : 'move', f, f0]
+  const { downs } = run
   const act: Act | null = n >= 0 && !kit.walker ? actOf(kit, kind, n) : null
-  const shown = act ? frameAt(act.plan, t - at) : null
+  // While it is being repaired it stands where it was.
+  const since = worked(downs.arm, at, t)
+  const shown = act ? frameAt(act.plan, since) : null
+  /** When a movement that began at `start` has come to one of its marks. */
+  const reach = (start: number, mark: number) => late(downs.arm, start, start + mark)
   const arm = { joints: shown?.joints ?? rest, grip: shown?.grip ?? 0 }
-  const walker = walkerAt(kit, run, t, n, at)
+  const walker = walkerAt(kit, run, t, n, at, since)
 
   // The mobile robot, or null while it is outside.
   const v = lastBefore(run.visits, t, (o) => o.come)
   const trip = run.visits[v]
   let pose: Pose2 | null = null
   if (mobile && trip) {
-    if (t < trip.here) pose = runAt(mobile.inn, t - trip.come)
+    if (t < trip.here) pose = runAt(mobile.inn, worked(downs.mobile, trip.come, t))
     else if (t < trip.go) pose = mobile.inn.end
-    else if (t < trip.gone) pose = runAt(mobile.out, t - trip.go)
+    else if (t < trip.gone) pose = runAt(mobile.out, worked(downs.mobile, trip.go, t))
   }
   const changing = run.changes[lastBefore(run.changes, t, (c) => c.start)]
   const change = changing && t < changing.end ? changing.end - t : null
 
   const boxSpan = run.machine.length ? spanAt(run.machine, t) : null
-  const share = boxSpan ? Math.min(1, (t - boxSpan.start) / boxSpan.seconds) : 0
-  const door = !boxSpan ? 1 : boxSpan.why === 'closing' ? 1 - share : boxSpan.why === 'opening' ? share : boxSpan.why === 'run' ? 0 : 1
-  const cutting = boxSpan?.why === 'run' ? Math.min(1, (t - boxSpan.start) / line.machining) : null
+  const { door, cutting } = machineAt(run, line, t)
 
   const items: Item[] = base.flatMap((i): Item[] => {
     if (walker && i.id === walker.id) return [{ ...i, ...standsAt(walker) }]
@@ -140,7 +148,10 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
   const left = (k: number): number => {
     const from = lastAct(k)
     if (from === undefined) return Infinity
-    if (drop) return from + marksOf(kit, lastKind, k).gone + way.out / speed
+    if (drop) {
+      const gone = reach(from, marksOf(kit, lastKind, k).gone)
+      return late(downs.to, gone, gone + way.out / speed)
+    }
     if (p.toMobile) return run.visits[tripOut(k)]?.gone ?? Infinity
     return run.changes[Math.floor(k / p.spots)]?.start ?? Infinity
   }
@@ -158,10 +169,10 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
   }
   const [from, to] = [line.from, line.to].map((id) => base.find((i) => i.id === id)!)
   const onBelt = (m: number): number => {
-    let x = speed * (t - run.enter[m])
+    let x = speed * worked(downs.from, run.enter[m], t)
     for (let b = 1; b <= m; b++) {
       const gone = run.clear[m - b] ?? Infinity
-      const cap = way.inn - b * pitch + (gone <= t ? speed * (t - gone) : 0)
+      const cap = way.inn - b * pitch + (gone <= t ? speed * worked(downs.from, gone, t) : 0)
       if (cap >= way.inn) break
       x = Math.min(x, cap)
     }
@@ -184,7 +195,7 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
     const start = run.first[m]
     const one = start !== undefined ? marksOf(kit, machine ? 'load' : 'move', m) : null
     const raw = machine ? { stage: 'raw' as const } : {}
-    if (!one || t < start + one.taken) {
+    if (!one || t < reach(start, one.taken)) {
       if (pick) {
         const x = onBelt(m)
         const still = x >= way.inn - 1e-6 || (m > 0 && x <= way.inn - pitch * countAhead(m) + 1e-6 && x >= way.inn - pitch * countAhead(m) - 1e-6)
@@ -197,16 +208,18 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
     if (kit.walker) {
       if (at === start && carriedBox) return inHands(m)
       // Between the lift and the first moment with it in its hands, it still stands where it was.
-      if (at === start && t < start + one.placing) return { ...here(from, pick!.x, pick!.y, pick!.turn) }
+      if (at === start && t < reach(start, one.placing)) return { ...here(from, pick!.x, pick!.y, pick!.turn) }
     }
     const letGo = (a: Act) => a.plan.steps.find((o) => o.kind === 'release')!.start
-    const inHand = (a: Act, since: number) => at === since && act === a && t < since + letGo(a)
+    const inHand = (a: Act, from: number) => at === from && act === a && t < reach(from, letGo(a))
     if (!kit.walker && inHand(one as Act, start)) return carried(m, raw)
     if (machine) {
       const again = run.second[m]
       const two = again !== undefined ? actOf(kit, 'unload', m) : null
-      if (!two || t < again + two.taken) {
-        const done = t >= start + one.seconds + DOOR_SECONDS + line.machining
+      if (!two || t < reach(again, two.taken)) {
+        const closed = reach(start, one.seconds)
+        const cut = late(downs.machine, closed, closed + DOOR_SECONDS)
+        const done = t >= late(downs.machine, cut, cut + line.machining)
         const on = base.find((i) => i.id === fixture!.to)!
         const [x, y] = toCell(on, fixture!.x, fixture!.y)
         return { x, y, z: on.z + layout.inside, turn: on.turn + fixture!.turn, stage: done ? 'finished' : 'raw', inside: true }
@@ -215,7 +228,9 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
     }
     const finished = machine ? { stage: 'finished' as const } : {}
     if (drop) {
-      const moving = Math.max(0, t - lastAct(m) - marksOf(kit, lastKind, m).gone)
+      const away = marksOf(kit, lastKind, m).gone
+      const gone = reach(lastAct(m), away)
+      const moving = Math.max(0, downs.arm.length || downs.to.length ? worked(downs.to, Math.min(gone, t), t) : t - lastAct(m) - away)
       return { ...here(to, drop.x + speed * moving, 0, drop.turn), ...finished }
     }
     if (p.toMobile) {
@@ -248,17 +263,36 @@ export function lineFrame(kit: Kit, run: Run, line: Line, time: number): LineFra
     ...(walker && { walker, carried: carriedBox && { id: `part-${n}`, ...carriedBox } }),
     now: { arm: spanAt(run.arm, t), machine: boxSpan, mobile: run.mobile.length ? spanAt(run.mobile, t) : null },
     cutting, inside, sensor, queue,
-    touching: act && t < at + act.seconds && !['move', 'return'].includes(act.plan.steps[shown!.step].kind) ? `part-${n}` : null,
+    touching: act && t < reach(at, act.seconds) && !['move', 'return'].includes(act.plan.steps[shown!.step].kind) ? `part-${n}` : null,
     parts: Math.max(0, lastBefore(run.done, t, (d) => d) + 1),
     change,
     back: mobile && !pose && next ? next.come - t : null,
     battery: run.battery.length ? batteryAt(run, t) : null,
+    repairs: (Object.keys(downs) as Broken[]).flatMap((who) => {
+      const down = downAt(downs[who], t)
+      if (!down) return []
+      return [{ who, id: who === 'arm' ? (kit.walker?.id ?? ROBOT) : who === 'mobile' ? mobile!.id : who === 'machine' ? line.machine! : line[who], left: down[1] - t }]
+    }),
   }
+}
+/** How far the door is open, and how far the cut is. During a repair both stay as they are. */
+function machineAt(run: Run, line: Line, t: number): { door: number; cutting: number | null } {
+  if (!run.machine.length) return { door: 1, cutting: null }
+  let i = Math.max(0, lastBefore(run.machine, t + 1e-9, (s) => s.start))
+  // The pieces of work on both sides of a repair belong together.
+  if (run.machine[i].why === 'broken') i--
+  const { why } = run.machine[i]
+  if (why !== 'closing' && why !== 'run' && why !== 'opening') return { door: 1, cutting: null }
+  let first = i
+  while (first > 1 && run.machine[first - 1].why === 'broken' && run.machine[first - 2].why === why) first -= 2
+  const long = why === 'run' ? line.machining : run.downs.machine.length ? DOOR_SECONDS : run.machine[i].seconds
+  const share = Math.min(1, worked(run.downs.machine, run.machine[first].start, t) / long)
+  return { door: why === 'closing' ? 1 - share : why === 'opening' ? share : 0, cutting: why === 'run' ? share : null }
 }
 const turnOf = (quat: readonly number[]) => (2 * Math.atan2(quat[2], quat[3]) * 180) / Math.PI
 
 /** The humanoid of a line at a moment: on its way to the boxes, with one of them, at the station, or waiting. */
-function walkerAt({ walker, ...kit }: Kit, run: Run, t: number, n: number, began: number): Walking | null {
+function walkerAt({ walker, ...kit }: Kit, run: Run, t: number, n: number, began: number, since: number): Walking | null {
   const engine = theEngine()
   if (!walker || !engine) return null
   const stop = run.stops[lastBefore(run.stops, t, (s) => s.go)]
@@ -266,8 +300,8 @@ function walkerAt({ walker, ...kit }: Kit, run: Run, t: number, n: number, began
   const waiting: [HumanoidPlan, number] = [walker.acts['move 0'].walk, 0]
   const [plan, time] =
     stop && stop.go >= began ? (t < stop.end ? [trip!.there, t - stop.go] : [trip!.back, t - stop.end])
-    : n >= 0 ? [walkOf({ walker, ...kit }, n).walk, t - began]
-    : come ? [come, t] : waiting
+    : n >= 0 ? [walkOf({ walker, ...kit }, n).walk, since]
+    : come ? [come, worked(run.downs.arm, 0, t)] : waiting
   const busy = time < plan.seconds
   return {
     id: walker.id, job: -1, moment: engine.poseAt(plan, Math.min(plan.seconds, time)),

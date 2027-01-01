@@ -8,6 +8,8 @@
  */
 import type { ActKind, Marks } from './acts.ts'
 import type { BatterySetup } from './battery.ts'
+import { Wear, breaks, downAt, late, runsOn, shared, units } from './faults.ts'
+import type { Down, Faults, Pause, Unit } from './faults.ts'
 import { Batteries } from './power.ts'
 import type { Duty } from './power.ts'
 
@@ -35,6 +37,8 @@ export interface Timing {
   /** Only when a humanoid does the work: its batteries, and the seconds of its walk to the first box. */
   duty?: Duty
   lead?: number
+  /** What may break down. Without it nothing does. */
+  faults?: Faults
 }
 
 /** Shares of a full battery, and what is used or won per second. */
@@ -46,13 +50,15 @@ export interface Battery extends BatterySetup {
   charge: number
 }
 
-export type State = 'working' | 'waiting' | 'blocked' | 'away' | 'battery'
+export type State = 'working' | 'waiting' | 'blocked' | 'away' | 'battery' | 'down'
 export type Why =
   | 'act' | 'part' | 'door' | 'machine' | 'place' | 'pallet' | 'mobile' | 'crossing'
   | 'run' | 'closing' | 'opening' | 'unload'
   | 'drive' | 'served' | 'cell' | 'arm' | 'outside' | 'charging' | 'end'
   /** Only a humanoid: on its way to the first box, to the station and back, waits there for a battery, changes it, has none left. */
   | 'come' | 'toStation' | 'fromStation' | 'spare' | 'swap' | 'empty'
+  /** It has broken down and is being repaired. */
+  | 'broken'
 /** What someone does for a while, and why. */
 export interface Span {
   start: number
@@ -106,7 +112,11 @@ export interface Run {
   /** The humanoid at the battery station, and when it stopped for good because there is none. */
   stops: Stop[]
   stopped: number | null
+  /** The repairs of whoever does the line, the machine, the conveyor that brings parts and the one that takes them away, and the mobile robot. */
+  downs: Record<Broken, Down[]>
 }
+export type Broken = 'arm' | 'machine' | 'from' | 'to' | 'mobile'
+export const noDowns = (): Run['downs'] => ({ arm: [], machine: [], from: [], to: [], mobile: [] })
 
 /** A list of what someone does, without gaps. Neighbours of the same kind become one. */
 class Log {
@@ -124,8 +134,55 @@ class Log {
 export function simulate(t: Timing, seconds: number): Run {
   const { source, sink, machine, mobile } = t
   const both = source.kind === 'mobile' && sink.kind === 'mobile'
-  const run: Run = { seconds, enter: [], arrive: [], clear: [], first: [], second: [], done: [], visits: [], changes: [], arm: [], machine: [], mobile: [], held: 0, queue: 0, battery: [], charges: [], flat: null, stops: [], stopped: null }
+  const run: Run = { seconds, enter: [], arrive: [], clear: [], first: [], second: [], done: [], visits: [], changes: [], arm: [], machine: [], mobile: [], held: 0, queue: 0, battery: [], charges: [], flat: null, stops: [], stopped: null, downs: noDowns() }
   const [arm, box, truck] = [new Log(), new Log(), new Log()]
+  const { faults } = t
+  const wearOf = (unit: Unit, number = units.indexOf(unit)) => (faults?.[unit] ? new Wear(faults[unit], faults.seed, faults.shift, number) : null)
+  const [armWear, boxWear, truckWear] = [wearOf('robot'), wearOf('machine'), wearOf('mobile')]
+  const { downs } = run
+  // Each conveyor has numbers of its own. On a table nothing runs.
+  if (breaks(faults)) {
+    const [inn, out] = [source.kind === 'belt' && source.travel > 0 ? wearOf('belt') : null, sink.kind === 'belt' ? wearOf('belt', units.length) : null]
+    if (inn) downs.from = runsOn(inn, seconds)
+    if (out) downs.to = runsOn(out, seconds)
+  }
+  /** Writes down a piece of work with the repairs in it. Returns when it is done. */
+  const does = (log: Log, who: Broken, from: number, length: number, pauses: readonly Pause[], state: State, why: Why): number => {
+    let over = 0
+    for (const p of pauses) {
+      const start = from + p.at + over
+      log.until(start, state, why)
+      log.until(start + p.seconds, 'down', 'broken')
+      downs[who].push([start, start + p.seconds])
+      over += p.seconds
+    }
+    const end = from + length + over
+    log.until(end, state, why)
+    return end
+  }
+  const acts = new Map<string, Marks & { pauses?: Pause[] }>()
+  /** A movement of the arm with the repairs that fall into it: everything after one comes that much later. */
+  const actFor = (kind: ActKind, n: number): Marks & { pauses?: Pause[] } => {
+    if (!armWear) return t.act(kind, n)
+    const key = `${kind} ${n}`
+    let found = acts.get(key)
+    if (!found) {
+      const own = t.act(kind, n)
+      const pauses = armWear.work(own.seconds)
+      const at = (v: number) => pauses.reduce((sum, p) => sum + (p.at < v ? p.seconds : 0), v)
+      found = pauses.length
+        ? { seconds: at(own.seconds), taken: at(own.taken), lifted: at(own.lifted), clear: at(own.clear), placing: at(own.placing), put: at(own.put), gone: at(own.gone), crosses: own.crosses, pauses }
+        : own
+      acts.set(key, found)
+    }
+    return found
+  }
+  const moves = (at: number, act: Marks & { pauses?: Pause[] }) => {
+    if (!act.pauses) return arm.until(at + act.seconds, 'working', 'act')
+    does(arm, 'arm', at, act.seconds - act.pauses.reduce((sum, p) => sum + p.seconds, 0), act.pauses, 'working', 'act')
+    // It is switched off while somebody repairs it, so its battery stays as it is.
+    for (const [a, b] of downs.arm.slice(-act.pauses.length)) batteries?.off(a, b)
+  }
 
   // The belt that brings parts. Parts queue up behind the one at the sensor and all move up together.
   const places = source.kind !== 'belt' ? 0 : source.step > 0 ? Math.floor(source.travel / source.step + 1e-9) + 1 : 1
@@ -133,15 +190,18 @@ export function simulate(t: Timing, seconds: number): Run {
     if (source.kind !== 'belt') return 0
     if (n < run.enter.length) return run.enter[n]
     const wish = n === 0 ? 0 : run.enter[n - 1] + source.interval
-    const space = n === 0 ? 0 : run.enter[n - 1] + source.step
-    const full = n >= places ? (run.clear[n - places] ?? Infinity) + places * source.step - source.travel : 0
+    const space = n === 0 ? 0 : late(downs.from, run.enter[n - 1], run.enter[n - 1] + source.step)
+    const cleared = n >= places ? (run.clear[n - places] ?? Infinity) : 0
+    const full = n >= places ? late(downs.from, cleared, cleared + places * source.step - source.travel) : 0
     const at = Math.max(wish, space, full)
-    run.enter[n] = at
-    return at
+    // Nothing gets onto a belt that stands still.
+    run.enter[n] = downAt(downs.from, at)?.[1] ?? at
+    return run.enter[n]
   }
   const atSensor = (n: number): number => {
     if (source.kind !== 'belt') return 0
-    const at = Math.max(enterBelt(n) + source.travel, n ? run.clear[n - 1] + source.step : 0)
+    const from = enterBelt(n)
+    const at = Math.max(late(downs.from, from, from + source.travel), n ? late(downs.from, run.clear[n - 1], run.clear[n - 1] + source.step) : 0)
     run.arrive[n] = at
     return at
   }
@@ -159,15 +219,22 @@ export function simulate(t: Timing, seconds: number): Run {
     run.battery.push([to, level])
     if (level === 0) run.flat ??= to
   }
+  /** The mobile robot drives, in the cell or outside. Returns when it is there. Its battery stays as it is during a repair. */
+  const drives = (from: number, length: number, state: State, why: Why, rate = 0): number => {
+    const pauses = truckWear?.work(length) ?? []
+    const end = does(truck, 'mobile', from, length, pauses, state, why)
+    for (const [a, b] of downs.mobile.slice(downs.mobile.length - pauses.length)) {
+      drain(a, rate)
+      drain(b, 0)
+    }
+    drain(end, rate)
+    return end
+  }
   const visit = (v: number): Visit => {
     if (!run.visits[v]) {
       truck.until(back, 'blocked', 'arm')
-      truck.until(back + mobile!.inn, 'working', 'drive')
-      if (cell) {
-        drain(back, cell.stand)
-        drain(back + mobile!.inn, cell.inn)
-      }
-      run.visits[v] = { come: back, here: back + mobile!.inn, go: Infinity, gone: Infinity }
+      if (cell) drain(back, cell.stand)
+      run.visits[v] = { come: back, here: drives(back, mobile!.inn, 'working', 'drive', cell?.inn), go: Infinity, gone: Infinity }
     }
     return run.visits[v]
   }
@@ -176,16 +243,12 @@ export function simulate(t: Timing, seconds: number): Run {
     const { inn: _, out, away } = mobile!
     truck.until(ready, 'waiting', 'cell')
     truck.until(free, 'blocked', 'arm')
-    truck.until(free + out, 'working', 'drive')
-    truck.until(free + out + away, 'away', 'outside')
-    Object.assign(run.visits[v], { go: free, gone: free + out })
-    leaving = [free, free + out]
-    back = free + out + away
-    if (!cell) return
-    drain(free, cell.stand)
-    drain(free + out, cell.out)
-    drain(back, cell.away)
-    if (level >= cell.low) return
+    if (cell) drain(free, cell.stand)
+    const gone = drives(free, out, 'working', 'drive', cell?.out)
+    back = drives(gone, away, 'away', 'outside', cell?.away)
+    Object.assign(run.visits[v], { go: free, gone })
+    leaving = [free, gone]
+    if (!cell || level >= cell.low) return
     // It charges before it comes back, and brings the next parts that much later.
     const end = back + (cell.full - level) / cell.charge
     truck.until(end, 'away', 'charging')
@@ -218,11 +281,11 @@ export function simulate(t: Timing, seconds: number): Run {
 
   /** When there is a place for finished part `n`. */
   const placeFor = (n: number): [number, Why] => {
-    if (sink.kind === 'belt') return [n ? goneAt(n - 1) + sink.step : 0, 'place']
+    if (sink.kind === 'belt') return [n ? late(downs.to, goneAt(n - 1), goneAt(n - 1) + sink.step) : 0, 'place']
     if (sink.kind === 'stack') return n && n % spots === 0 ? [run.changes[n / spots - 1].end, 'pallet'] : [0, 'pallet']
     return [visit(tripOut(n)).here, 'mobile']
   }
-  const last = (n: number): [number, Marks] => (machine ? [run.second[n], t.act('unload', n)] : [run.first[n], t.act('move', n)])
+  const last = (n: number): [number, Marks] => (machine ? [run.second[n], actFor('unload', n)] : [run.first[n], actFor('move', n)])
   const goneAt = (n: number) => {
     const [at, act] = last(n)
     return at + act.gone
@@ -277,11 +340,15 @@ export function simulate(t: Timing, seconds: number): Run {
     }
     return true
   }
-  if (t.lead) arm.until(t.lead, 'working', 'come')
+  if (t.lead) {
+    const pauses = armWear?.work(t.lead) ?? []
+    does(arm, 'arm', 0, t.lead, pauses, 'working', 'come')
+    for (const [a, b] of downs.arm) batteries?.off(a, b)
+  }
 
   for (let n = 0; arm.at < seconds; n++) {
     if (!machine) {
-      const act = t.act('move', n)
+      const act = actFor('move', n)
       const [place, why] = placeFor(n)
       if (!refresh(partFor(n), place, why)) break
       const there = Math.max(arm.at, partFor(n))
@@ -293,11 +360,11 @@ export function simulate(t: Timing, seconds: number): Run {
       if (at >= seconds) break
       taken(n, at, act)
       finish(n, at, act)
-      arm.until(at + act.seconds, 'working', 'act')
+      moves(at, act)
       continue
     }
     if (n > 0) {
-      const act = t.act('unload', n - 1)
+      const act = actFor('unload', n - 1)
       const open = box.at
       const there = Math.max(arm.at, open)
       const [place, why] = placeFor(n - 1)
@@ -310,21 +377,19 @@ export function simulate(t: Timing, seconds: number): Run {
       run.second[n - 1] = at
       box.until(at + act.lifted, 'blocked', 'unload')
       finish(n - 1, at, act)
-      arm.until(at + act.seconds, 'working', 'act')
+      moves(at, act)
     }
-    const act = t.act('load', n)
+    const act = actFor('load', n)
     const there = Math.max(arm.at, partFor(n))
     const at = past(there, act)
     arm.until(Math.min(there, seconds), 'waiting', source.kind === 'belt' ? 'part' : 'mobile')
     arm.until(Math.min(at, seconds), 'waiting', 'crossing')
     if (at >= seconds) break
     taken(n, at, act)
-    arm.until(at + act.seconds, 'working', 'act')
+    moves(at, act)
     // The arm is out, so the door may close. It opens again as soon as the machine is done.
     box.until(at + act.seconds, 'waiting', 'part')
-    box.until(box.at + machine.door, 'working', 'closing')
-    box.until(box.at + machine.run, 'working', 'run')
-    box.until(box.at + machine.door, 'working', 'opening')
+    for (const [length, why] of [[machine.door, 'closing'], [machine.run, 'run'], [machine.door, 'opening']] as const) does(box, 'machine', box.at, length, boxWear?.work(length) ?? [], 'working', why)
   }
 
   // Parts that come after the last one the arm took.
@@ -335,13 +400,13 @@ export function simulate(t: Timing, seconds: number): Run {
       enterBelt(n)
     }
     const { interval, step, travel } = source
-    run.enter.forEach((e, n) => n && e < seconds && (run.held += e - Math.max(run.enter[n - 1] + interval, run.enter[n - 1] + step)))
+    run.enter.forEach((e, n) => n && e < seconds && (run.held += e - Math.max(run.enter[n - 1] + interval, late(downs.from, run.enter[n - 1], run.enter[n - 1] + step))))
     const stuck = run.enter.length ? run.enter.at(-1)! + interval : 0
     if (run.enter.length >= places && run.enter.at(-1)! < seconds && stuck < seconds) run.held += seconds - stuck
     // The queue is longest just before the arm takes a part away.
     const waiting = (at: number, n: number) => {
       let k = 0
-      while (run.enter[n + k] !== undefined && run.enter[n + k] + travel - k * step <= at + 1e-9 && k < places) k++
+      while (run.enter[n + k] !== undefined && late(downs.from, run.enter[n + k], run.enter[n + k] + travel - k * step) <= at + 1e-9 && k < places) k++
       return k
     }
     run.clear.forEach((at, n) => (run.queue = Math.max(run.queue, waiting(Math.min(at, seconds), n))))
@@ -356,6 +421,7 @@ export function simulate(t: Timing, seconds: number): Run {
     // The way of a last box can be longer than what is left. That can only be with a very low level.
     if (run.stopped === null && batteries.empty < seconds) run.flat ??= batteries.empty
   }
+  for (const who of Object.keys(downs) as Broken[]) downs[who] = downs[who].filter(([a]) => a < seconds)
   Object.assign(run, { arm: cut(arm.spans, seconds), machine: machine ? cut(box.spans, seconds) : [], mobile: mobile ? cut(truck.spans, seconds) : [] })
   return run
 }
@@ -366,13 +432,21 @@ const cut = (spans: Span[], end: number): Span[] =>
 
 export type Shares = Record<State, number>
 export const sharesOf = (spans: readonly Span[], seconds: number): Shares => {
-  const out: Shares = { working: 0, waiting: 0, blocked: 0, away: 0, battery: 0 }
+  const out: Shares = { working: 0, waiting: 0, blocked: 0, away: 0, battery: 0, down: 0 }
   for (const s of spans) out[s.state] += s.seconds / seconds
   return out
 }
 /** Share of the time that someone spends for one reason. */
 export const shareOf = (spans: readonly Span[], seconds: number, ...whys: Why[]) =>
   spans.reduce((sum, s) => sum + (whys.includes(s.why) ? s.seconds : 0), 0) / seconds
+
+/** What somebody waits for when it waits for this reason. */
+const waitsOn: Partial<Record<Why, Broken>> = { part: 'from', place: 'to', machine: 'machine', door: 'machine', mobile: 'mobile', crossing: 'mobile' }
+/** Seconds of a wait in which the unit that it waits for is being repaired. */
+export function brokenWait({ downs }: Run, { start, seconds, why }: Span): number {
+  const on = waitsOn[why]
+  return on ? shared(downs[on], start, start + seconds) : 0
+}
 
 export interface Outcome {
   /** Parts put down for good in the whole run, and how many that is in an hour. */
@@ -483,8 +557,8 @@ const quicker: Record<Culprit, (t: Timing, k: number) => Timing | null> = {
 const TRIAL = 0.9
 /** Parts per hour once the line is going, from a run long enough for the start not to matter. */
 const pace = ({ mobile, ...rest }: Timing) => {
-  // Charging comes a few times a day only, so it would blur the comparison.
-  const t: Timing = { ...rest, mobile: mobile && { ...mobile, battery: undefined } }
+  // Charging comes a few times a day only, and a breakdown by chance, so both would blur the comparison.
+  const t: Timing = { ...rest, faults: undefined, mobile: mobile && { ...mobile, battery: undefined } }
   const { cycle } = outcomeOf(simulate(t, 100 * 3600))
   return cycle ? 3600 / cycle : 0
 }

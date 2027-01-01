@@ -1,3 +1,61 @@
+# Phase 5C: breakdowns, OEE, cost and payback
+
+Branch `phase-5c-oee-cost`. It begins at the end of `phase-5b-humanoid-or-arm`, which is `main` and phase 5B, because 5C needs the ninth example and 5B is not in `main` yet. No pull request, no merge before the OK. The notes of phase 5B follow below.
+
+## Status
+
+| Step | State |
+| --- | --- |
+| 1. Breakdowns, calculation and tests | done |
+| 2. OEE | done |
+| 3. Both in "Production", "What if?" and the comparison, in 3D and on the timeline. **Then stop for the OK** | in work |
+| 4. Cost and payback | after the OK |
+| 5. Saving, links, PDF, README, both test runs. **Then stop and report** | after the OK |
+
+Not in this phase: URScript (5D).
+
+## Plan
+
+**Breakdowns.** `faults` in the line: for the robot, the CNC, the conveyor and the MiR250 the hours of work between two breakdowns and the minutes of a repair, a seed, and which shift is played. Without that word nothing changes: no key in files, and the run goes through the same sums as before, to the last digit. A unit has a clock that goes only while it works. When it reaches a drawn time the unit stands still, and then goes on where it was.
+
+**Chance.** A generator of our own in `src/cell/faults.ts`, with whole numbers of 32 bits only. Each unit in each shift has numbers of its own, so a change at the CNC does not change what happens to the robot. Drawn times are rounded to 1 ms.
+
+**200 shifts** run in a worker that gets only the seconds of each movement, not the movements. The page shows the average and the range without the 20 lowest and the 20 highest.
+
+**OEE.** `src/cell/oee.ts` sorts every second of the robot into good boxes or one loss, so that the bar adds up to the planned time.
+
+**No planning for it.** Breakdowns, scrap and cost change no movement. So the movements are found again by what they depend on, and an example keeps its stored plans when such a number changes.
+
+## Step 1, breakdowns
+
+- **What counts as work.** Robot: its movements and walks with a box, and the first walk. The ways to the battery station do not count, because they are time of the battery. CNC: the cut and both movements of the door. Conveyor: all the time, because it runs on under boxes that stand still. Two conveyors have the same setting and numbers of their own. MiR250: driving, in the cell and outside. Waiting, standing at the station and charging do not count.
+- **Nothing is lost:** a movement goes on where it stopped, with the box in the hands. Everything after the repair comes that much later. A humanoid is switched off meanwhile, so its battery stays as it is.
+- **A conveyor that stands** keeps its boxes where they are, and no new one gets onto it. A box in front of the sensor can still be taken, and a free place on the way out can still be used.
+- **Without breakdowns** the run is the same to the last digit: 3,000 random lines and the stored plans of four examples, with the pictures of every 37 s, gave the same numbers with the code of 5B (13,704 comparisons).
+- **The generator:** 240,000 shifts had no breakdown in 56.20 % of the cases, and the sum by hand says 56.18 %. The first numbers are written down in a test, and a logarithm with another last digit changes nothing.
+- The bottleneck is still found without breakdowns, because chance would blur what 10 % brings.
+
+## Step 2, OEE
+
+- **Every second of the robot** is good boxes or one loss: breakdowns, pallet changes and battery stops (availability), waiting, and start and end of the shift (performance), scrap (quality). Start and end is the first walk, the box that is not down at the end, and that the last pallet is not full.
+- **Waiting for something that is broken** counts as a breakdown for as long as the repair lasts, and as waiting after that.
+- **The ideal time** is the average of the movements for all places: 81.53 / 8 = 10.19 s for the UR10e and 384.5 / 8 = 48.06 s for Apollo.
+
+**Check values**, ninth example, 8 h:
+
+| | UR10e | Apollo |
+| --- | --- | --- |
+| Without breakdowns | 1,629 x 10.19 s = 16,601 s of 28,800: **57.6 %** | 515 x 48.06 s = 24,752 s: **85.9 %** |
+| Availability x performance | 57.7 % x 99.9 % | 86.0 % x 99.9 % |
+| Eight boxes with a breakdown every 8 h and 30 min of repair | 81.53 x 17/16 + 60 = 146.6 s | 384.5 x 17/16 + about 62.8 s for pallet and battery = 471.3 s |
+| By hand | 28,788 / 146.6 x 8 = 1,571 boxes | 28,788 / 471.3 x 8 = 489 boxes |
+| 20,000 shifts | 1,575 boxes, **55.7 %** | 490 boxes, **81.8 %** |
+| 200 shifts with seed 1 | 1,570 boxes, 55.5 % | 489 boxes, 81.6 % |
+| No breakdown at all, by hand: e to the minus of work over 8 h | 56.2 % | 42.3 % |
+| The same in 20,000 shifts, in 200 with seed 1 | 55.4 %, 51 % | 41.6 %, 39 % |
+
+The runs come out a little above the sum by hand, because a repair that goes on after the end of the shift costs less than all of its time. 200 shifts are off by chance: give or take 8 boxes for the UR10e, and 3.5 points for the share without a breakdown.
+
 # Phase 5B: battery, production with a humanoid, "Humanoid or arm?"
 
 Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before the OK. This file says what is done and what comes next. The notes of phase 5A follow below.

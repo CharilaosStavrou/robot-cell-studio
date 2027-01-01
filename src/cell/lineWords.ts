@@ -12,14 +12,14 @@ const more = (v: number) => (v >= 10 ? String(Math.round(v)) : v.toFixed(1))
 export const pct = (share: number) => `${Math.round(share * 100)}%`
 /** Whole percentages that add up to 100. */
 export function percents(shares: Record<State, number>): Record<State, number> {
-  const keys: State[] = ['working', 'waiting', 'blocked', 'away', 'battery']
+  const keys: State[] = ['working', 'waiting', 'blocked', 'away', 'battery', 'down']
   const out = Object.fromEntries(keys.map((k) => [k, Math.floor(shares[k] * 100)])) as Record<State, number>
   const rest = Math.round(keys.reduce((sum, k) => sum + shares[k], 0) * 100) - keys.reduce((sum, k) => sum + out[k], 0)
   const late = [...keys].sort((a, b) => ((shares[b] * 100) % 1) - ((shares[a] * 100) % 1))
   for (let i = 0; i < rest; i++) out[late[i % keys.length]]++
   return out
 }
-export const stateWords: Record<State, string> = { working: 'Working', waiting: 'Waiting', blocked: 'Blocked', away: 'Outside', battery: 'Battery' }
+export const stateWords: Record<State, string> = { working: 'Working', waiting: 'Waiting', blocked: 'Blocked', away: 'Outside', battery: 'Battery', down: 'Broken down' }
 export const whatWords: Record<WhatKey, { label: string; unit: string }> = {
   machining: { label: 'Machine time', unit: ' s' },
   interval: { label: 'Conveyor interval', unit: ' s' },

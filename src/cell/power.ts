@@ -89,6 +89,13 @@ export class Batteries {
     this.since = end
     return { begin, end }
   }
+  /** Switched off for a while: it stays as full as it is. */
+  off(from: number, to: number) {
+    const level = this.at(from)
+    this.note(from)
+    this.since += to - from
+    this.curve.push([to, level])
+  }
   /** Switched off from now on, or the run is over. */
   finish(now: number, off = false) {
     if (now > this.curve.at(-1)![0]) this.note(now)
