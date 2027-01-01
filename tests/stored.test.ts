@@ -6,7 +6,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { planLine } from '../src/cell/acts.ts'
+import { compareSide, isWalker, sideInput } from '../src/cell/compare.ts'
 import { examples } from '../src/cell/examples.ts'
+import type { Example } from '../src/cell/examples.ts'
+import { compareWalker } from '../src/humanoid/compare.ts'
 import { light, resultOf } from '../src/cell/runLine.ts'
 import { planAll } from '../src/humanoid/crew.ts'
 import { keyOf, lineInputOf, planInputOf, writeStored } from '../src/cell/stored.ts'
@@ -16,7 +19,7 @@ const write = import.meta.env.MODE === 'write-plans'
 const fileOf = (id: string) => new URL(`../src/cell/plans/${id}.json`, import.meta.url)
 
 /** What the planner makes of a cell today. */
-function make(cell: (typeof examples)[number]['cell']): Stored {
+function make({ cell, against }: Example): Stored {
   const [task, line] = [planInputOf(cell), lineInputOf(cell)]
   const out: Stored = {}
   if (task) {
@@ -28,6 +31,14 @@ function make(cell: (typeof examples)[number]['cell']): Stored {
     const r = planLine(line)
     if (!r.ok) throw new Error(r.why)
     out.line = { key: keyOf(line), kit: light(r.kit) }
+  }
+  if (against && isWalker(against)) {
+    out.sides = [cell.robot.model, against].map((who) => {
+      const job = { cell, robot: who, job: 'line' as const, mixed: true }
+      const { cell: _, ...side } = isWalker(who) ? compareWalker({ ...job, robot: who }) : compareSide(job)
+      if (side.why) throw new Error(side.why)
+      return { key: keyOf(sideInput(cell, who, true)!), side }
+    })
   }
   return JSON.parse(writeStored(out)) as Stored
 }
@@ -44,18 +55,22 @@ function difference(a: unknown, b: unknown, at = ''): string | null {
 }
 
 describe('the stored plan of', () => {
-  for (const { id, cell } of examples) {
+  for (const example of examples) {
+    const { id, cell } = example
     if (!planInputOf(cell) && !lineInputOf(cell)) continue
     it(id, () => {
-      const now = make(cell)
+      const now = make(example)
       if (write) return writeFileSync(fileOf(id), writeStored(now))
       expect(existsSync(fileOf(id)), 'Run "npm run examples:plan"').toBe(true)
       const stored = JSON.parse(readFileSync(fileOf(id), 'utf8')) as Stored
       const hint = 'The cell or the planner has changed. Run "npm run examples:plan"'
-      expect([stored.task?.key, stored.line?.key], hint).toEqual([now.task?.key, now.line?.key])
+      const keys = (s: Stored) => [s.task?.key, s.line?.key, ...(s.sides ?? []).map((o) => o.key)]
+      expect(keys(stored), hint).toEqual(keys(now))
       expect(difference(stored, now), hint).toBe(null)
       // And it gives the same shift, to the part.
-      if (stored.line) expect(resultOf(stored.line.kit).result.outcome.parts).toBe(resultOf(now.line!.kit).result.outcome.parts)
+      const kits = (s: Stored) => [s.line?.kit, ...(s.sides ?? []).map((o) => o.side.kit)].flatMap((k) => k ?? [])
+      const parts = (s: Stored) => kits(s).map((k) => resultOf(k).result.outcome.parts)
+      expect(parts(stored)).toEqual(parts(now))
     })
   }
 })

@@ -81,6 +81,11 @@ export const humanoidCatalog: Record<HumanoidId, HumanoidEntry> = {
  * It can be changed, but only to slower: there is no official maximum to check a faster one against.
  */
 export const WALK_SPEED = { usual: 0.7, range: [0.3, 0.7] as const }
+/**
+ * Degrees per second for a turn on the spot. No maker gives one either. It is the same for both
+ * robots and for every walking speed, so that it cannot decide between them unseen.
+ */
+export const TURN_SPEED = 45
 export const HONEST = {
   walk: 'Balance while walking, motors and control are not simulated.',
   grip: 'Grip force and friction are not calculated.',

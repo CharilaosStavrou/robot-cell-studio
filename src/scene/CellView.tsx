@@ -25,9 +25,11 @@ interface Props {
   frame: () => Frame | LineFrame | null
   time: () => number
   kit?: Kit | null
+  /** False when only a humanoid does the job: then there is no arm and no stand. */
+  arm?: boolean
 }
 
-export function CellView({ cell, frame, time, kit = null }: Props) {
+export function CellView({ cell, frame, time, kit = null, arm = true }: Props) {
   const { robot, line } = cell
   const place = useMemo(() => ({ x: robot.x, y: robot.y, turn: robot.turn }), [robot])
   const items = useMemo(() => (line ? lineBase(line, cell.items, place) : cell.items), [line, cell.items, place])
@@ -61,12 +63,14 @@ export function CellView({ cell, frame, time, kit = null }: Props) {
         <Thing key={item.id} item={item} groups={groups.current} frame={frame} />
       ))}
       {line && <LineParts line={line} base={items} place={place} kit={kit} source={{ now, time }} />}
-      <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
-        <Stand bad={false} />
-        <group position={[0, STAND_HEIGHT, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <Arm robot={robot} frame={frame} />
+      {arm && (
+        <group position={[place.x, 0, -place.y]} rotation={[0, toRad(place.turn), 0]}>
+          <Stand bad={false} />
+          <group position={[0, STAND_HEIGHT, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <Arm robot={robot} frame={frame} />
+          </group>
         </group>
-      </group>
+      )}
     </>
   )
 }

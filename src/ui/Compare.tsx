@@ -1,17 +1,47 @@
 import { useEffect, useRef } from 'react'
-import type { Side } from '../cell/compare.ts'
+import './compare.css'
+import { isWalker } from '../cell/compare.ts'
+import type { Doer, Side } from '../cell/compare.ts'
+import { STAND_RADIUS } from '../cell/check.ts'
+import { HUMANOIDS, humanoidOf } from '../cell/items.ts'
 import { kg } from '../cell/load.ts'
 import { clock } from '../cell/lineWords.ts'
 import { catalog } from '../robots/catalog.ts'
 import { robotIds } from '../robots/models.ts'
-import type { RobotId } from '../robots/models.ts'
+import { humanoidCatalog } from '../robots/humanoidCatalog.ts'
 import { useCell } from '../state/cell.ts'
-import { useCompare } from '../state/compare.ts'
+import { isSide, keyFor, mixedOf, useCompare } from '../state/compare.ts'
 import { useStudio } from '../state/store.ts'
 import { ComparePair, lengthOf } from '../scene/ComparePair.tsx'
+import { NotIn, Rise, Splits, VerdictText, nameOf, workedOf } from './CompareLine.tsx'
+import { span } from './WalkerLine.tsx'
 
-const nameOf = (r: RobotId) => catalog[r].short ?? catalog[r].name
 type Row = { label: string; value: (s: Side) => string; note?: (s: Side) => string; score: (s: Side) => number | null }
+const margin: Row = {
+  label: 'Load margin',
+  value: (s) => (s.load === null || s.payload === null ? 'not verified' : s.payload >= s.load ? kg(s.payload - s.load) : `${kg(s.load - s.payload)} too much`),
+  note: (s) => (s.load === null || s.payload === null ? '' : `${kg(s.load)} of ${kg(s.payload)} used${isWalker(s.robot) ? '' : ', with the gripper'}`),
+  score: () => null,
+}
+const size = (v: number) => `${Math.round(v * 1000)} mm`
+/** Next to a humanoid. Nothing is marked as better here: what the numbers mean for a cell is for its owner to say. */
+const lineRows = (every: number | null): Row[] => {
+  const of = (s: Side) => workedOf(s, every)
+  const none = () => null
+  return [
+    { label: 'Boxes per hour', value: (s) => of(s)?.result.outcome.perHour.toFixed(1) ?? '–', note: (s) => (of(s) ? `over the whole shift${isWalker(s.robot) ? ', with its battery stops' : ''}` : ''), score: none },
+    { label: 'Seconds per box', value: (s) => { const w = of(s); return w?.split.boxes ? `${(w.split.seconds / w.split.boxes).toFixed(1)} s` : '–' }, note: (s) => (of(s) ? 'with all waiting' : ''), score: none },
+    { label: 'Lost to the battery', value: (s) => { const d = of(s)?.result.duty; return !of(s) ? '–' : d ? span(d.lost) : 'nothing' }, note: (s) => { const d = of(s)?.result.duty; return !of(s) ? '' : !d ? 'it runs on a cable' : d.stopped !== null ? `it stops for good after ${span(d.stopped)}` : `${d.stops} ${d.stops === 1 ? 'stop' : 'stops'}` }, score: none },
+    margin,
+    { label: 'Floor it covers', value: (s) => (s.area === null ? '–' : `${s.area.toFixed(1)} m²`), note: (s) => (s.area === null ? '' : 'body and box, seen from above, over the whole job'), score: none },
+    {
+      label: 'Fixed on the floor',
+      value: (s) => (isWalker(s.robot) ? 'No stand' : 'Its stand'),
+      note: (s) => { const b = s.cell.items.find((i) => i.kind === 'battery'); return isWalker(s.robot) ? (b ? `but a battery station, ${size(b.size[0])} × ${size(b.size[1])}` : 'and no battery station') : `${size(STAND_RADIUS * 2)} across, at one fixed place` },
+      score: none,
+    },
+  ]
+}
 /** A higher score is better, and gets the mark. */
 const rows: Row[] = [
   { label: 'Cycle time', value: (s) => (s.cycle ? `${s.cycle.toFixed(1)} s` : '–'), note: (s) => (s.cycle ? 'per part' : ''), score: (s) => (s.cycle ? -s.cycle : null) },
@@ -26,7 +56,7 @@ const rows: Row[] = [
 ]
 
 export default function Compare() {
-  const { cell, job, pair, sides, choose, open, close } = useCompare()
+  const { cell, job, pair, sides, every, choose, open, close } = useCompare()
   const ref = useRef<HTMLDialogElement>(null)
   const setStudio = useStudio((s) => s.set)
   useEffect(() => {
@@ -38,8 +68,10 @@ export default function Compare() {
       close()
     }
   }, [open, close])
-  const [a, b] = pair.map((r) => sides[r])
-  const both = [a, b].map((s) => (s && s !== 'failed' ? s : null))
+  const mixed = mixedOf(pair)
+  const line = job === 'line'
+  const both = pair.map((r) => sides[keyFor(r, mixed)]).map((s) => (isSide(s) ? s : null)) as [Side | null, Side | null]
+  const list = mixed ? lineRows(every) : rows
   const best = (row: Row) => {
     // An arm that cannot do the job is not better at anything.
     const [x, y] = both.map((s) => s && !s.why && row.score(s))
@@ -47,11 +79,12 @@ export default function Compare() {
     return x > y ? 0 : 1
   }
   const leave = () => setStudio({ dialog: null })
+  const one = pair.filter(isWalker).length === 1
   return (
     <dialog ref={ref} className="compare-screen" aria-label="Compare robots" onCancel={leave}>
       <header>
-        <h2>Compare robots</h2>
-        <p>{job === 'line' ? 'The same production line, with two arms.' : 'The same task, with two arms.'}</p>
+        <h2>{one ? 'Humanoid or arm?' : 'Compare robots'}</h2>
+        <p>{mixed ? 'The same boxes, from the same place to the same places.' : line ? 'The same production line, with two arms.' : 'The same task, with two arms.'}</p>
         <button className="button" onClick={leave}>
           Close
         </button>
@@ -59,7 +92,7 @@ export default function Compare() {
       {!cell || !job ? (
         <div className="compare-none">
           <h3>There is no task to compare yet</h3>
-          <p>Teach the arm a task or set up production first, or open an example. Then the same work is planned for two arms.</p>
+          <p>Teach the arm a task or set up production first, or open an example. Then the same work is planned for two robots.</p>
           <span>
             <button
               className="button button-main"
@@ -77,18 +110,26 @@ export default function Compare() {
         </div>
       ) : (
         <>
+          {line && <VerdictText sides={both} pair={pair} />}
           <ComparePair />
           <Clock sides={both} />
+          {line && <Splits sides={both} />}
           <table>
             <thead>
               <tr>
                 <td />
                 {pair.map((r, i) => (
                   <th key={i} scope="col">
-                    <select aria-label={i ? 'Second arm' : 'First arm'} value={r} onChange={(e) => choose(i as 0 | 1, e.target.value as RobotId)}>
+                    <select aria-label={i ? 'Second robot' : 'First robot'} value={r} onChange={(e) => choose(i as 0 | 1, e.target.value as Doer)}>
                       {robotIds.map((id) => (
                         <option key={id} value={id}>
                           {catalog[id].name}
+                        </option>
+                      ))}
+                      {HUMANOIDS.map((id) => (
+                        <option key={id} value={id} disabled={!line}>
+                          {humanoidCatalog[id].name}
+                          {line ? '' : ' (only in production)'}
                         </option>
                       ))}
                     </select>
@@ -97,7 +138,7 @@ export default function Compare() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {list.map((row) => (
                 <tr key={row.label}>
                   <th scope="row">{row.label}</th>
                   {both.map((s, i) => (
@@ -119,8 +160,10 @@ export default function Compare() {
                 <td />
                 {pair.map((r, i) => (
                   <td key={i}>
-                    {r === cell.robot.model ? (
+                    {r === cell.robot.model || humanoidOf(cell.items)?.kind === r ? (
                       <span>In your cell now</span>
+                    ) : isWalker(r) ? (
+                      <span>Only in this comparison</span>
                     ) : (
                       <button
                         className="button"
@@ -137,19 +180,32 @@ export default function Compare() {
               </tr>
             </tbody>
           </table>
-          <p className="note-small">
-            Times are estimates from planned movements at the rated joint speeds. Payload margin is what the maker allows minus gripper and heaviest part. Reach margin is how much farther from
-            the arm the farthest place of the task could be, tried with the real joint limits. Prices are not compared, and this is not a safety assessment.
-          </p>
+          {line && (
+            <div className="compare-more">
+              <Rise sides={both} />
+              <NotIn pair={pair} />
+            </div>
+          )}
+          {mixed ? (
+            <p className="note-small">
+              Floor: the floor is divided into squares of 50 mm, and a square counts when a part of the robot or its box was above it at some moment. That is the same measure for both. The stand of an arm and the ways of a humanoid to its battery station count, the station itself does not. Load margin is what the maker allows minus the box, and for an arm minus the gripper. Here both put the boxes on places with room for hands between them. An arm alone may put them closer together, so its number under "Production" can be another one.
+            </p>
+          ) : (
+            <p className="note-small">
+              Times are estimates from planned movements at the rated joint speeds. Payload margin is what the maker allows minus gripper and heaviest part. Reach margin is how much farther from
+              the arm the farthest place of the task could be, tried with the real joint limits. Prices are not compared, and this is not a safety assessment.
+              {!line && ' Apollo and the G1 can be compared with an arm in production: set it up under "Teach a task".'}
+            </p>
+          )}
         </>
       )}
     </dialog>
   )
 }
 
-const SPEEDS = { task: [0.5, 1, 2, 4], line: [1, 4, 16] }
+const SPEEDS = { task: [0.5, 1, 2, 4], line: [1, 4, 16], shift: [1, 4, 16, 60] }
 function Clock({ sides }: { sides: (Side | null)[] }) {
-  const { time, playing, speed, job } = useCompare()
+  const { time, playing, speed, job, pair } = useCompare()
   const length = lengthOf(sides)
   const ready = length > 0
   const shown = Math.min(time, length)
@@ -172,7 +228,7 @@ function Clock({ sides }: { sides: (Side | null)[] }) {
       />
       <span className="compare-time">{job === 'line' ? clock(shown) : `${shown.toFixed(1)} s`}</span>
       <div className="segmented" role="group" aria-label="Speed">
-        {SPEEDS[job ?? 'task'].map((s) => (
+        {SPEEDS[mixedOf(pair) ? 'shift' : (job ?? 'task')].map((s) => (
           <button key={s} aria-pressed={speed === s} onClick={() => useCompare.setState({ speed: s })}>
             {s}×
           </button>

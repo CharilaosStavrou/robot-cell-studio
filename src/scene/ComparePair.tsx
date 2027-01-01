@@ -1,19 +1,21 @@
 /** Two views of the same cell, each with its own arm. They share the clock and the camera. */
 import { CameraControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { NeutralToneMapping, Vector3 } from 'three'
 import type { DirectionalLight } from 'three'
-import { withArm } from '../cell/compare.ts'
+import { isWalker, sideCell } from '../cell/compare.ts'
 import type { Side } from '../cell/compare.ts'
+import { humanoidOf, isHumanoid } from '../cell/items.ts'
 import type { Cell } from '../cell/file.ts'
 import { lineFrame } from '../cell/lineFrame.ts'
+import { The, the } from '../cell/verdict.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
 import { frameAt } from '../cell/planner.ts'
 import type { Frame } from '../cell/planner.ts'
-import { resultOf } from '../cell/runLine.ts'
 import { catalog } from '../robots/catalog.ts'
-import { useCompare } from '../state/compare.ts'
+import { humanoidCatalog } from '../robots/humanoidCatalog.ts'
+import { isSide, keyFor, mixedOf, useCompare, worked } from '../state/compare.ts'
 import { useStudio } from '../state/store.ts'
 import { CellView } from './CellView.tsx'
 import { Floor } from './Floor.tsx'
@@ -24,13 +26,15 @@ import { studios } from './theme.ts'
 
 /** Ten minutes of a line show the rhythm, and the slider stays fine enough to use. */
 const LINE_SECONDS = 600
-/** The shared time runs until the slower arm has finished. */
+/** The shared time runs until the slower one has finished. Next to a humanoid it is the whole shift, because its battery stops come after hours. */
 export const lengthOf = (sides: (Side | null | undefined)[]) =>
-  Math.max(0, ...sides.map((s) => (s?.plan ? s.plan.seconds : s?.kit ? LINE_SECONDS : 0)))
+  Math.max(0, ...sides.map((s) => (s?.plan ? s.plan.seconds : s?.kit ? (sides.some((o) => o && isWalker(o.robot)) ? s.kit.layout.line.hours * 3600 : LINE_SECONDS) : 0)))
 
 export function ComparePair() {
   const { cell, pair, sides, playing } = useCompare()
-  const length = lengthOf(pair.map((r) => (sides[r] === 'failed' ? null : sides[r])))
+  const mixed = mixedOf(pair)
+  const works = pair.map((r) => sides[keyFor(r, mixed)])
+  const length = lengthOf(works.map((w) => (isSide(w) ? w : null)))
   // One clock for both, so they can never drift apart.
   useEffect(() => {
     if (!playing || !length) return
@@ -55,48 +59,80 @@ export function ComparePair() {
   return (
     <div className="compare-pair">
       {pair.map((robot, i) => {
-        const side = sides[robot]
-        const name = catalog[robot].short ?? catalog[robot].name
+        const work = works[i]
+        const side = isSide(work) ? work : undefined
+        const walker = isWalker(robot)
+        const name = walker ? humanoidCatalog[robot].short : (catalog[robot].short ?? catalog[robot].name)
+        const { again, stop } = useCompare.getState()
         return (
           <figure key={i}>
-            <Half key={robot} cell={side && side !== 'failed' ? side.cell : withArm(cell, robot)} side={side === 'failed' ? undefined : side} bind={(c) => (controls.current[i] = c)} onLook={() => follow(i as 0 | 1)} name={name} />
+            <Half key={`${robot} ${mixed}`} cell={side ? side.cell : waiting(cell, robot, mixed)} whole={cell} arm={!walker} side={side} bind={(c) => (controls.current[i] = c)} onLook={() => follow(i as 0 | 1)} name={name} />
             <figcaption>{name}</figcaption>
-            {side === undefined && (
-              <p className="compare-note" role="status">
-                Planning every movement for this arm…
-              </p>
+            {(work === undefined || (typeof work === 'object' && !isSide(work))) && (
+              <div className="compare-note" role="status">
+                Planning every movement for {walker ? the({ who: robot, name }) : 'this arm'}…
+                {typeof work === 'object' && !isSide(work) && (
+                  <>
+                    <div className="progress">
+                      <span style={{ transform: `scaleX(${work.share})` }} />
+                    </div>
+                    <button className="button" onClick={() => stop(robot)}>
+                      Stop planning
+                    </button>
+                  </>
+                )}
+              </div>
             )}
-            {side === 'failed' && <p className="compare-note">Planning stopped because of an error in the app. Choose another arm and come back to try again.</p>}
-            {side && side !== 'failed' && side.why && (
+            {work === 'stopped' && (
+              <div className="compare-note" role="status">
+                Planning was stopped.{' '}
+                <button className="button" onClick={() => again(robot)}>
+                  Plan it now
+                </button>
+              </div>
+            )}
+            {work === 'failed' && <p className="compare-note">Planning stopped because of an error in the app. Choose another robot and come back to try again.</p>}
+            {side?.why && (
               <p className="compare-note compare-bad" role="alert">
-                <strong>The {name} cannot do this.</strong> {side.why}
+                <strong>
+                  {The({ who: robot, name })} cannot do this.
+                </strong>{' '}
+                {side.why}
               </p>
             )}
-            {side && side !== 'failed' && !side.why && <Done side={side} />}
+            {side && !side.why && <Done side={side} />}
           </figure>
         )
       })}
     </div>
   )
 }
+/** The cell until its side is worked out. A humanoid that the cell does not have is not there yet. */
+function waiting(cell: Cell, who: Side['robot'], mixed: boolean): Cell {
+  const own = sideCell(cell, who, mixed)
+  return isWalker(who) && !humanoidOf(cell.items) ? { ...own, items: cell.items } : own
+}
 
 /** Counts along: finished parts of a line, or when the arm is through with its task. */
 function Done({ side }: { side: Side }) {
-  const run = useMemo(() => side.kit && resultOf(side.kit).run, [side.kit])
+  const every = useCompare((s) => s.every)
+  const run = side.kit && worked(side.kit, every).run
   const text = useCompare(({ time }) => (run ? `${run.done.filter((t) => t <= time).length} finished` : side.plan && time >= side.plan.seconds ? `Done after ${side.plan.seconds.toFixed(1)} s` : ''))
   return text ? <p className="compare-done">{text}</p> : null
 }
 
-function Half({ cell, side, bind, onLook, name }: { cell: Cell; side: Side | undefined; bind: (c: CameraControls | null) => void; onLook: () => void; name: string }) {
+function Half({ cell, whole, arm, side, bind, onLook, name }: { cell: Cell; whole: Cell; arm: boolean; side: Side | undefined; bind: (c: CameraControls | null) => void; onLook: () => void; name: string }) {
   const room = studios[useStudio((s) => s.theme)]
-  const run = useMemo(() => (side?.kit ? resultOf(side.kit).run : null), [side])
-  const shown = useRef<{ time: number; side?: Side; frame: Frame | LineFrame | null }>({ time: -1, frame: null })
+  const every = useCompare((s) => s.every)
+  const own = side?.kit ? worked(side.kit, every) : null
+  const shown = useRef<{ time: number; of?: unknown; frame: Frame | LineFrame | null }>({ time: -1, frame: null })
   const frame = () => {
     const { time } = useCompare.getState()
     const s = shown.current
-    if (s.time !== time || s.side !== side) {
-      const f = side?.kit && run ? lineFrame(side.kit, run, cell.line!, time) : side?.plan ? frameAt(side.plan, Math.min(time, side.plan.seconds)) : null
-      shown.current = { time, side, frame: f }
+    const of = own ?? side
+    if (s.time !== time || s.of !== of) {
+      const f = own ? lineFrame(own.kit, own.run, own.kit.layout.line, time) : side?.plan ? frameAt(side.plan, Math.min(time, side.plan.seconds)) : null
+      shown.current = { time, of, frame: f }
     }
     return shown.current.frame
   }
@@ -113,13 +149,13 @@ function Half({ cell, side, bind, onLook, name }: { cell: Cell; side: Side | und
       <color attach="background" args={[room.backdrop]} />
       <fog attach="fog" args={[room.backdrop, 12, 26]} />
       <Watch />
-      <Camera cell={cell} bind={bind} onLook={onLook} />
-      <Sun cell={cell} bright={room.sun} fill={room.fill} />
+      <Camera cell={whole} bind={bind} onLook={onLook} />
+      <Sun cell={whole} bright={room.sun} fill={room.fill} />
       <Suspense fallback={null}>
         <StudioLight intensity={room.room} />
       </Suspense>
       <Floor reflection={0} color={room.floor} polished={room.polished} />
-      <CellView cell={side ? cell : { ...cell, line: undefined }} kit={side?.kit} frame={frame} time={() => useCompare.getState().time} />
+      <CellView arm={arm} cell={side ? cell : { ...cell, line: undefined }} kit={own?.kit} frame={frame} time={() => useCompare.getState().time} />
     </Canvas>
   )
 }
@@ -139,7 +175,7 @@ function Camera({ cell, bind, onLook }: { cell: Cell; bind: (c: CameraControls |
     return () => bind(null)
   })
   useLayoutEffect(() => {
-    const { from, to } = eyeOf(cell, width / height)
+    const { from, to } = eyeOf(cell, width / height, undefined, undefined, cell.items.some((i) => isHumanoid(i.kind)))
     void ref.current?.setLookAt(...from.toArray(), ...to.toArray(), false)
     // Another arm keeps the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps

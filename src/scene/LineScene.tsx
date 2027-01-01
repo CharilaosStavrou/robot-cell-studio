@@ -9,7 +9,7 @@ import type { Kit } from '../cell/acts.ts'
 import type { Place } from '../cell/check.ts'
 import { BELT, CNC, DOOR, HOOD, itemName } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
-import { beltLength, lineBase, stopOn } from '../cell/line.ts'
+import { beltLength, laidFor, lineBase, stopOn } from '../cell/line.ts'
 import type { Line } from '../cell/line.ts'
 import type { LineFrame } from '../cell/lineFrame.ts'
 import { secs } from '../cell/secs.ts'
@@ -157,7 +157,7 @@ function Belt({ item, line, stop, source }: { item: Item; line: Line; stop: numb
     }
   })
   const { hood } = item
-  const reach = stop === null ? 0 : stop + beltLength(line.part, line.by) / 2
+  const reach = stop === null ? 0 : stop + beltLength(line.part, laidFor(line)) / 2
   const [x0, x1] = hood?.end === 'in' ? [-w / 2, -w / 2 + HOOD.length] : [w / 2 - HOOD.length, w / 2]
   const [y, tall] = [Math.min(0.05, line.part.size[2] / 2 + 0.01), hood?.height ?? 0]
   return (

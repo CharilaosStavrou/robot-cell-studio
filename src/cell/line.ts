@@ -8,9 +8,9 @@ import type { BatterySetup } from './battery.ts'
 import type { Vec3 } from '../kinematics/math.ts'
 import type { Place } from './check.ts'
 import { gripSides } from './fit.ts'
-import { HOOD, halfExtent, humanoidOf, itemName, presets, toItem } from './items.ts'
+import { HOOD, halfExtent, humanoidOf, itemName, presets, surfaces, toItem } from './items.ts'
 import type { Item, Make } from './items.ts'
-import { gridRoom, gridShape } from './job.ts'
+import { gridMoves, gridRoom, gridShape } from './job.ts'
 import { ridersOf } from './place.ts'
 import { usualPower } from './power.ts'
 import type { Power } from './power.ts'
@@ -25,6 +25,11 @@ export interface LinePart {
 export interface Line {
   /** Who does it. Without it, the arm. */
   by?: 'humanoid'
+  /**
+   * The arm does it on the places of a humanoid, with room for hands between the boxes. Only in a
+   * comparison of the two, so that both do the same. It is never part of a saved cell.
+   */
+  hands?: true
   /** A conveyor or the mobile robot. For a humanoid a conveyor, or a table where a new part comes to stand. */
   from: string
   machine: string | null
@@ -74,6 +79,8 @@ export const roles: Record<Role, readonly Item['kind'][]> = {
 const walkerRoles: typeof roles = { from: ['conveyor', 'table'], machine: [], to: ['pallet', 'conveyor', 'table'] }
 export const canBe = (role: Role, item: Item, by?: Line['by']) => (by ? walkerRoles : roles)[role].includes(item.kind)
 export const powerOf = (line: Pick<Line, 'power'>): Power => line.power ?? usualPower
+/** For whom the boxes are laid out: with room for hands, or close together for an arm. */
+export const laidFor = ({ by, hands }: Pick<Line, 'by' | 'hands'>): Line['by'] => by ?? (hands && 'humanoid')
 
 const steel: LinePart = { make: 'metal', size: [...presets.metal.size], weight: presets.metal.weight }
 const carton: LinePart = { make: 'carton', size: [...presets.carton.size], weight: presets.carton.weight }
@@ -170,9 +177,27 @@ export function beltSpot(belt: Item, part: LinePart, place: Place): Spot {
 
 /** The same for whoever does the line. A humanoid takes parts from the end of a belt, and puts them on the beginning of one. */
 export function stopOn(line: Line, belt: Item, place: Place): Spot {
-  if (!line.by) return beltSpot(belt, line.part, place)
-  const room = Math.max(0, belt.size[0] / 2 - BELT_END - beltLength(line.part, line.by) / 2)
-  return { to: belt.id, x: belt.id === line.from ? room : -room, y: 0, turn: beltTurn(line.part, line.by) }
+  const by = laidFor(line)
+  if (!by) return beltSpot(belt, line.part, place)
+  const room = Math.max(0, belt.size[0] / 2 - BELT_END - beltLength(line.part, by) / 2)
+  return { to: belt.id, x: belt.id === line.from ? room : -room, y: 0, turn: beltTurn(line.part, by) }
+}
+
+/** Metres from the start of one box on the belt to the start of the next. */
+export const pitchOf = (line: Line) => beltLength(line.part, laidFor(line)) + (laidFor(line) ? WALK_GAP : BELT_GAP)
+/**
+ * One layer of boxes with room for hands between them, in the order they come: the places farthest
+ * from the boxes first, so that nobody has to reach over what is there already.
+ */
+export function handLayer({ part, stack }: Line, from: Item, to: Item): Spot[] {
+  const room = gridRoom(part, to, 0, 'humanoid')
+  const [columns, rows] = [Math.min(room.columns, stack.columns), Math.min(room.rows, stack.rows)]
+  const parts = Array.from({ length: columns * rows }, (_, i): Item => ({ id: `box-${i}`, kind: 'box', x: 0, y: 0, z: 0, turn: 0, ...part }))
+  // One row alone would be in the middle, which is far from every edge. So it stands at the edge on the side of the boxes.
+  const { at, half } = surfaces(to)[0]
+  const side = toItem(to, from.x, from.y)[1] < 0 ? -1 : 1
+  const edge = Math.round((at[1] + side * Math.max(0, half[1] - part.size[1] / 2 - 0.03)) * 1e4) / 1e4
+  return gridMoves(parts, to, { columns, rows }, { x: from.x, y: from.y, turn: 0 }, [], 0, 'humanoid').map(({ x, y, turn }) => ({ to: to.id, x, y: rows > 1 ? y : edge, turn }))
 }
 
 /** Belts of a line get a tunnel at the end that is outside, when they are long enough to have one. */
@@ -183,7 +208,7 @@ function dressed(line: Line, items: readonly Item[], place: Place): Item[] {
     const { x } = stopOn(line, i, place)
     const end = i.id === line.from ? 'in' : 'out'
     const room = end === 'in' ? x + i.size[0] / 2 : i.size[0] / 2 - x
-    if (room < HOOD.length + beltLength(line.part, line.by) + 0.12) return i
+    if (room < HOOD.length + beltLength(line.part, laidFor(line)) + 0.12) return i
     return { ...i, hood: { end, height: line.part.size[2] + 0.1 } }
   })
 }

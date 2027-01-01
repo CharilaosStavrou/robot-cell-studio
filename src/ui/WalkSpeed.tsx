@@ -1,5 +1,5 @@
 import type { Item } from '../cell/items.ts'
-import { WALK_SPEED, humanoidCatalog } from '../robots/humanoidCatalog.ts'
+import { TURN_SPEED, WALK_SPEED, humanoidCatalog } from '../robots/humanoidCatalog.ts'
 import { useCell } from '../state/cell.ts'
 import { NumberField } from './NumberField.tsx'
 
@@ -25,7 +25,7 @@ export function WalkSpeed({ me }: { me: Item & { kind: 'apollo' | 'g1' } }) {
         />
       </div>
       <p className="note-small">
-        <strong>Assumption.</strong> {humanoidCatalog[me.kind].maker} gives no walking speed on its page. So {range[1]} m/s is also the most that can be set here.
+        <strong>Assumption.</strong> {humanoidCatalog[me.kind].maker} gives no walking speed on its page. So {range[1]} m/s is also the most that can be set here. It gives no turning speed either. Both humanoids turn on the spot at {TURN_SPEED} degrees per second here, at every walking speed.
       </p>
     </>
   )

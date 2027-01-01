@@ -8,7 +8,8 @@
  * prove that a real robot would keep its balance.
  */
 import type { Pose } from '../kinematics/fk.ts'
-import { quatFromAxisAngle, quatMul } from '../kinematics/math.ts'
+import { quatFromAxisAngle, quatMul, toRad } from '../kinematics/math.ts'
+import { TURN_SPEED } from '../robots/humanoidCatalog.ts'
 import type { Point2 } from './body.ts'
 
 /** Something flat on the floor of the cell: metres, and radians that are not wrapped. */
@@ -33,14 +34,15 @@ export interface Stride {
   /** Metres that the body moves with each step, and seconds for it. */
   length: number
   seconds: number
-  /** Radians that the body turns with each step, at most. */
+  /** Radians that the body turns with each step, at most, and the shortest time for such a step. */
   turn: number
+  quick: number
   /** Metres that a foot is lifted. */
   lift: number
 }
 
 /** Share of a step in which both feet are on the floor. */
-const BOTH = 0.22
+export const BOTH = 0.22
 /** Seconds to shift the weight before the first step and after the last one. */
 export const SHIFT = 0.32
 
@@ -58,17 +60,26 @@ export const feetAt = ({ x, y, a }: Spot, half: number): Feet =>
   [1, -1].map((side) => ({ x: x - Math.sin(a) * half * side, y: y + Math.cos(a) * half * side, a })) as Feet
 export const between = ([l, r]: Feet): Spot => mix(l, r, 0.5)
 
+/** A place for the body, and the seconds for the step that brings it there when that is not the usual time. */
+export interface Tread extends Spot {
+  seconds?: number
+}
+/** Radians per second. */
+const TURN = toRad(TURN_SPEED)
+
 /**
- * Places for the body, one for each step, along straight lines. It turns on the spot where it
- * has to, and spreads a turn over the steps before and after a corner.
+ * Places for the body, one for each step, along straight lines. It turns on the spot where it has
+ * to. All steps of a turn are alike, and together they take as long as the turning speed says. Only
+ * a turn of a few degrees takes longer, because one step has a shortest time.
  */
-export function bodySpots(way: readonly Point2[], from: Spot, end: number | null, stride: Stride): Spot[] {
-  const out: Spot[] = [from]
+export function bodySpots(way: readonly Point2[], from: Spot, end: number | null, stride: Stride): Tread[] {
+  const out: Tread[] = [from]
   let { a } = from
   const turnTo = (x: number, y: number, to: number) => {
     const by = wrapAngle(to - a)
     const n = Math.ceil(Math.abs(by) / stride.turn - 1e-6)
-    for (let i = 1; i <= n; i++) out.push({ x, y, a: a + (by * i) / n })
+    const seconds = Math.max(stride.quick, Math.abs(by) / n / TURN)
+    for (let i = 1; i <= n; i++) out.push({ x, y, a: a + (by * i) / n, seconds })
     a += by
   }
   way.slice(1).forEach(([x1, y1], i) => {
@@ -85,24 +96,26 @@ export function bodySpots(way: readonly Point2[], from: Spot, end: number | null
 }
 
 /** Footsteps that follow the body, left and right in turn. The last one brings the feet side by side. */
-export function footsteps(spots: readonly Spot[], stride: Stride, start: number): { steps: Footstep[]; end: number } {
+export function footsteps(spots: readonly Tread[], stride: Stride, start: number): { steps: Footstep[]; end: number } {
   const steps: Footstep[] = []
   if (spots.length < 2) return { steps, end: start }
   const feet = feetAt(spots[0], stride.half)
   // The foot on the side it turns to goes first, so that the feet never cross.
   const bend = spots.map((s) => s.a - spots[0].a).find((d) => Math.abs(d) > 1e-6) ?? 0
   let foot: 0 | 1 = bend > 0 ? 0 : 1
-  const swing = stride.seconds * (1 - BOTH)
   let time = start + SHIFT
   // One more at the end, for the foot that is still behind.
   for (let i = 1; i <= spots.length; i++) {
-    const to = feetAt(spots[Math.min(i, spots.length - 1)], stride.half)[foot]
-    steps.push({ foot, from: feet[foot], to, start: time, seconds: swing })
+    const spot = spots[Math.min(i, spots.length - 1)]
+    const to = feetAt(spot, stride.half)[foot]
+    const seconds = spot.seconds ?? stride.seconds
+    steps.push({ foot, from: feet[foot], to, start: time, seconds: seconds * (1 - BOTH) })
     feet[foot] = to
     foot = foot ? 0 : 1
-    time += stride.seconds
+    time += seconds
   }
-  return { steps, end: steps.at(-1)!.start + swing + SHIFT }
+  const last = steps.at(-1)!
+  return { steps, end: last.start + last.seconds + SHIFT }
 }
 
 /** Where both feet are after a number of steps. */

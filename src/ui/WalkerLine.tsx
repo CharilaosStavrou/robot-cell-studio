@@ -13,7 +13,7 @@ import type { Power } from '../cell/power.ts'
 import { batteryAt, shareOf } from '../cell/production.ts'
 import type { Run, Why } from '../cell/production.ts'
 import type { Result } from '../cell/runLine.ts'
-import { HONEST, WALK_SPEED, g1Battery, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HONEST, TURN_SPEED, WALK_SPEED, g1Battery, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
 import { useCell } from '../state/cell.ts'
 import { useLine } from '../state/line.ts'
@@ -275,7 +275,7 @@ export function WalkerMethod({ line }: { line: Line }) {
       </li>
       <li>It finishes the box in its hands before it goes to the station. {powerOf(line).way === 'swap' ? 'A spare battery can be used once it is charged again, and each has a charger of its own. ' : ''}Who or what changes the battery is not simulated.</li>
       <li>
-        Walking speed: {me.pace ?? WALK_SPEED.usual} m/s, assumed. {HONEST.walk} {HONEST.grip}
+        Walking speed: {me.pace ?? WALK_SPEED.usual} m/s. Turning on the spot: {TURN_SPEED} degrees per second, the same for Apollo and the G1. Both are assumptions, because no maker gives them. {HONEST.walk} {HONEST.grip}
       </li>
       <li>The arm in the cell stands still meanwhile.</li>
     </>

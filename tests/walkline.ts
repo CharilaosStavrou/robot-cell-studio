@@ -52,7 +52,8 @@ export function play(input: LineInput, kit: Kit, run: Run, from: number, to: num
   const found = new Set<string>()
   const out = { found, carried: 0, atStation: 0, frames: 0, slide: 0, sink: 0 }
   const { links, gripper } = armSolids(models[input.robot], input.joints, 0, input.hand)
-  const arm = [...links.flat(), ...gripper].map((s) => solid(s.points.map((p): Vec3 => [...toCell(input.place, p[0], p[1]), p[2] + STAND_HEIGHT])))
+  // In a comparison the humanoid has the cell for itself.
+  const arm = input.alone ? [] : [...links.flat(), ...gripper].map((s) => solid(s.points.map((p): Vec3 => [...toCell(input.place, p[0], p[1]), p[2] + STAND_HEIGHT])))
   const { size } = input.line.part
   const cardboard = ({ pos, quat }: Pose): Solid =>
     solid([-1, 1].flatMap((a) => [-1, 1].flatMap((b) => [-1, 1].map((c): Vec3 => add(pos, rotate(quat, [a * (size[0] / 2 - 0.001), b * (size[1] / 2 - 0.001), size[2] / 2 + c * (size[2] / 2 - 0.001)]))))))

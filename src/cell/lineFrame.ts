@@ -4,7 +4,7 @@ import { actOf, marksOf, pattern, walkOf } from './acts.ts'
 import type { Act, ActKind, Kit } from './acts.ts'
 import { toCell, wrapTurn } from './items.ts'
 import type { Item } from './items.ts'
-import { DOOR_SECONDS, beltLength, powerOf } from './line.ts'
+import { DOOR_SECONDS, beltLength, laidFor, powerOf } from './line.ts'
 import type { Line } from './line.ts'
 import { frameAt } from './planner.ts'
 import type { Frame } from './planner.ts'
@@ -20,7 +20,7 @@ import { toDeg } from '../kinematics/math.ts'
 
 /** Metres a part travels on the belts of a line: to the sensor, and from where the arm puts it to the end. */
 function ways({ line, base, pick, drop }: Kit['layout']) {
-  const half = (id: string) => base.find((i) => i.id === id)!.size[0] / 2 - beltLength(line.part, line.by) / 2
+  const half = (id: string) => base.find((i) => i.id === id)!.size[0] / 2 - beltLength(line.part, laidFor(line)) / 2
   // On a table a new part comes to stand where the one before was taken from.
   const belt = base.find((i) => i.id === line.from)!.kind === 'conveyor'
   return { inn: pick && belt ? pick.x + half(line.from) : 0, out: drop ? half(line.to) - drop.x : 0 }

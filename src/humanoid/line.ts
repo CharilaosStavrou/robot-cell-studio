@@ -5,18 +5,17 @@
  * Every walk is planned like a taught job, with everything in the way that can be there by then:
  * the boxes that wait on the belt, the ones that are on the pallet already, and the arm that stands still.
  */
-import { PART, other, partAt, pileOn, plain, rowOn, spaceOver, stackOf } from '../cell/acts.ts'
+import { PART, partAt, pileOn, plain, rowOn, spaceOver, stackOf } from '../cell/acts.ts'
 import type { Kit, Layout, LineInput, WalkAct } from '../cell/acts.ts'
 import { itemsOverlap, overlapsRobot } from '../cell/check.ts'
 import { placedPart } from '../cell/fit.ts'
-import { gridMoves, gridRoom } from '../cell/job.ts'
-import { halfExtent, humanoidOf, itemName, newItem, surfaces, toCell, toItem } from '../cell/items.ts'
+import { halfExtent, humanoidOf, itemName, newItem, surfaces, toCell, toItem, wrapTurn } from '../cell/items.ts'
 import type { Item } from '../cell/items.ts'
-import { WALK_GAP, beltLength, lineBase, lineProblem, stopOn } from '../cell/line.ts'
+import { beltLength, handLayer, lineBase, lineProblem, pitchOf, stopOn } from '../cell/line.ts'
 import type { Spot as Place2 } from '../cell/line.ts'
 import type { Failure } from '../cell/planner.ts'
 import { Stuck } from '../cell/shift.ts'
-import { toRad } from '../kinematics/math.ts'
+import { toDeg, toRad } from '../kinematics/math.ts'
 import { WALK_SPEED, humanoidCatalog } from '../robots/humanoidCatalog.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
 import type { Point2 } from './body.ts'
@@ -62,6 +61,8 @@ export function atStation(station: Item, robot: HumanoidId): Spot {
 
 function build(input: LineInput, progress?: (done: number, of: number) => void): Kit {
   const { place, line, joints } = input
+  /** The stand of the arm and the arm on it, unless the humanoid has the cell for itself. */
+  const stand = input.alone ? null : place
   const wrong = lineProblem(line, input.items, input.route)
   if (wrong) throw new Stuck('empty', wrong.why, { blocker: wrong.blocker })
   const me = humanoidOf(input.items)!
@@ -73,32 +74,23 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const find = (id: string) => base.find((i) => i.id === id)!
   const [from, to] = [find(line.from), find(line.to)]
   const home: Spot = { x: me.x, y: me.y, a: toRad(me.turn) }
-  const arm: StillArm = { model: input.robot, gripper: input.gripper, joints, ...(input.hand && { hand: input.hand }) }
+  const arm: StillArm | undefined = input.alone ? undefined : { model: input.robot, gripper: input.gripper, joints, ...(input.hand && { hand: input.hand }) }
   const long = beltLength(part, line.by)
 
   const stack: Place2[] = []
   if (to.kind !== 'conveyor') {
-    const room = gridRoom(part, to, 0, 'humanoid')
-    const [columns, rows] = [Math.min(room.columns, line.stack.columns), Math.min(room.rows, line.stack.rows)]
-    const parts = Array.from({ length: columns * rows }, (_, i): Item => ({ id: other(i), kind: 'box', x: 0, y: 0, z: 0, turn: 0, ...part }))
-    // One row alone would be in the middle, which is far from every edge. So it stands at the edge on the side of the boxes.
-    const { at, half } = surfaces(to)[0]
-    const side = toItem(to, from.x, from.y)[1] < 0 ? -1 : 1
-    const edge = Math.round((at[1] + side * Math.max(0, half[1] - part.size[1] / 2 - 0.03)) * 1e4) / 1e4
-    // The places farthest from the boxes come first, so that it does not have to reach over what is there.
-    const layer = gridMoves(parts, to, { columns, rows }, { x: from.x, y: from.y, turn: 0 }, [], 0, 'humanoid').map(({ x, y, turn }) => ({ to: to.id, x, y: rows > 1 ? y : edge, turn }))
-    stack.push(...stackOf(layer, line.stack.layers))
+    stack.push(...stackOf(handLayer(line, from, to), line.stack.layers))
   }
   const drop = to.kind === 'conveyor' ? stopOn(line, to, place) : null
   const count = stack.length || 1
-  const pitch = long + WALK_GAP
+  const pitch = pitchOf(line)
   const layoutFor = (pick: Place2): Layout => ({
     line, place, base, pick, fixture: null, inside: 0, drop, stack, piled: [], top: [], count: 1, pitch, mobile: null,
     room: from.kind === 'conveyor' ? Math.max(1, Math.floor((pick.x + from.size[0] / 2 - long / 2) / pitch + 1e-6) + 1) : 1,
   })
 
   const total = count + 1
-  const shared = { robot, speed, stand: place, arm }
+  const shared = { robot, speed, stand, arm }
   const without = (items: Item[]) => items.filter((i) => i.id !== me.id)
   const hints: Hints = new Map()
   const words = (place: number, r: Exclude<CarryResult, { ok: true }>, world: Item[]) =>
@@ -111,7 +103,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
       const layout = layoutFor(pick)
       const { world, goal, onto } = job(layout, 0)
       const box = world.find((i) => i.id === PART)!
-      const wait = waitFor(robot, box, a, groundOf(without(world).filter((i) => i !== box), place, postsOf(place, arm)))
+      const wait = waitFor(robot, box, a, groundOf(without(world).filter((i) => i !== box), stand, postsOf(stand, arm)))
       const r = carryPlan({ ...shared, start: wait, back: wait, facing: a, items: without(world), box: PART, goal, onto }, hints, (share) => progress?.(share, total))
       if (r.ok) return { layout, wait }
       failed ??= words(0, r, world)
@@ -159,7 +151,8 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   // Walks without a box, past everything that can stand there.
   const full = without(worldAt(layout, stack.length))
   const walk = (a: Spot, b: Spot, items = full) => planWalk({ ...shared, start: a, items }, b)
-  if (Math.hypot(home.x - wait.x, home.y - wait.y) > 1e-3 || Math.abs(Math.sin((home.a - wait.a) / 2)) > 1e-3) {
+  if (input.anywhere) layout.base = base.map((i) => (i.id === me.id ? { ...i, x: wait.x, y: wait.y, turn: wrapTurn(toDeg(wait.a)) } : i))
+  else if (Math.hypot(home.x - wait.x, home.y - wait.y) > 1e-3 || Math.abs(Math.sin((home.a - wait.a) / 2)) > 1e-3) {
     walker.come = walk(home, wait)
     if (!walker.come) throw new Stuck('way', `${name} finds no free way from where it stands to where it waits for the boxes.`)
   }
@@ -169,7 +162,15 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const [there, back] = [walk(wait, at), walk(at, wait)]
     if (!there || !back) throw new Stuck('way', `${name} finds no free way to the ${itemName(station)} and back. It stands in front of it to change its battery, and needs about ${Math.round((manners[robot].girth.round * 2 + 0.05) * 10) * 100} mm of free floor there.`, { blocker: station.id })
     walker.trip = { there, back }
-  } else walker.offer = freePlace(base, place, robot, wait, Math.max(...part.size.slice(0, 2)), Object.values(walker.acts), walk, full)
+  } else {
+    const ways = [...Object.values(walker.acts).map((a) => a.walk), ...(walker.come ? [walker.come] : [])]
+    const found = freePlace(base, stand, robot, wait, Math.max(...part.size.slice(0, 2)), ways, walk, full)
+    // In a comparison the cell stays as it is. There the station is simply put there.
+    if (input.alone && found) {
+      layout.base = [...layout.base, found.station]
+      walker.trip = found.trip
+    } else walker.offer = found?.station ?? null
+  }
   progress?.(total, total)
   return kit
 }
@@ -219,8 +220,8 @@ function withMarks(walk: HumanoidPlan, robot: HumanoidId, inFront: ReturnType<ty
 const NOBODY: ReadonlySet<string> = new Set()
 
 /** A free place for a battery station near where it waits, out of the way of its walks, with a free way there and back. */
-function freePlace(base: Item[], place: LineInput['place'], robot: HumanoidId, wait: Spot, wide: number, acts: WalkAct[], walk: (a: Spot, b: Spot, items: Item[]) => HumanoidPlan | null, full: Item[]): Item | null {
-  const steps = acts.flatMap((a) => a.walk.steps.map((s): Point2 => [s.to.x, s.to.y]))
+function freePlace(base: Item[], stand: LineInput['place'] | null, robot: HumanoidId, wait: Spot, wide: number, ways: HumanoidPlan[], walk: (a: Spot, b: Spot, items: Item[]) => HumanoidPlan | null, full: Item[]): { station: Item; trip: { there: HumanoidPlan; back: HumanoidPlan } } | null {
+  const steps = ways.flatMap((w) => w.steps.map((s): Point2 => [s.to.x, s.to.y]))
   const round = manners[robot].girth.round
   let tries = 0
   for (const far of [1.4, 1.8, 2.2, 2.8, 3.4]) {
@@ -231,12 +232,13 @@ function freePlace(base: Item[], place: LineInput['place'], robot: HumanoidId, w
       // Its front looks to where the humanoid waits, square to the cell.
       const turn = Math.round(((Math.atan2(wait.y - at[1], wait.x - at[0]) * 180) / Math.PI + 90) / 90) * 90
       const station: Item = { ...newItem('battery', base, at[0], at[1]), turn: turn > 180 ? turn - 360 : turn }
-      if (overlapsRobot(station, place) || full.some((i) => itemsOverlap(station, i))) continue
+      if ((stand && overlapsRobot(station, stand)) || full.some((i) => itemsOverlap(station, i))) continue
       const ground = groundOf([station], null)
       if (steps.some((p) => roomAt(ground, ...p) < round + wide)) continue
       if (++tries > 12) return null
       const spot = atStation(station, robot)
-      if (walk(wait, spot, [...full, station]) && walk(spot, wait, [...full, station])) return station
+      const [there, back] = [walk(wait, spot, [...full, station]), walk(spot, wait, [...full, station])]
+      if (there && back) return { station, trip: { there, back } }
     }
   }
   return null

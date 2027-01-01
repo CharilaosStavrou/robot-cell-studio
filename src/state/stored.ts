@@ -1,6 +1,9 @@
 /** Finds the plan that comes with an example, when the open cell is exactly that example. */
 import type { Kit, LineInput } from '../cell/acts.ts'
+import { isWalker, sideCell, sideInput } from '../cell/compare.ts'
+import type { Doer, Side } from '../cell/compare.ts'
 import { examples } from '../cell/examples.ts'
+import type { Cell } from '../cell/file.ts'
 import type { Plan, PlanInput } from '../cell/planner.ts'
 import { keyOf, lineInputOf, planInputOf } from '../cell/stored.ts'
 import type { Stored } from '../cell/stored.ts'
@@ -11,9 +14,9 @@ const files = import.meta.glob<string>('../cell/plans/*.json', { query: '?url', 
 let known: Map<string, string> | null = null
 function exampleOf(key: string): string | undefined {
   known ??= new Map(
-    examples.flatMap(({ id, cell }) => {
-      const [task, line] = [planInputOf(cell), lineInputOf(cell)]
-      return [task, line].flatMap((input): [string, string][] => (input ? [[keyOf(input), id]] : []))
+    examples.flatMap(({ id, cell, against }) => {
+      const sides = against && isWalker(against) ? [cell.robot.model, against].map((who) => sideInput(cell, who, true)) : []
+      return [planInputOf(cell), lineInputOf(cell), ...sides].flatMap((input): [string, string][] => (input ? [[keyOf(input), id]] : []))
     }),
   )
   return known.get(key)
@@ -48,4 +51,12 @@ export function storedKit(input: LineInput): Promise<Kit | null> | null {
   const key = keyOf(input)
   const id = exampleOf(key)
   return (id && load(id)?.then((s) => (s.line?.key === key ? s.line.kit : null), () => null)) || null
+}
+/** One side of a comparison with a humanoid. */
+export function storedSide(cell: Cell, who: Doer): Promise<Side | null> | null {
+  const input = sideInput(cell, who, true)
+  const key = input && keyOf(input)
+  const id = key && exampleOf(key)
+  const find = (s: Stored) => s.sides?.find((o) => o.key === key)?.side
+  return (id && load(id)?.then((s) => (find(s) ? { ...find(s)!, cell: sideCell(cell, who, true) } : null), () => null)) || null
 }

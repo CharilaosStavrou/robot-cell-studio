@@ -15,7 +15,7 @@ import { itemName, surfaces, toCell, toItem, wrapTurn } from './items.ts'
 import type { Item } from './items.ts'
 import { gridMoves, gridRoom, gridShape, itemsAfter } from './job.ts'
 import type { Move, StepKind } from './job.ts'
-import { BELT_GAP, beltLength, beltSpot, lineBase, lineProblem, stationOf } from './line.ts'
+import { beltLength, handLayer, laidFor, lineBase, lineProblem, pitchOf, stationOf, stopOn } from './line.ts'
 import type { Line, LinePart, Spot } from './line.ts'
 import type { HumanoidPlan } from '../humanoid/plan.ts'
 import type { HumanoidId } from '../robots/humanoids.ts'
@@ -38,6 +38,10 @@ export interface LineInput {
   items: Item[]
   line: Line
   route?: Route
+  /** Only whoever does the line stands in the cell: no arm and no stand when that is a humanoid. So it is in a comparison. */
+  alone?: true
+  /** The cell does not say where the humanoid stands. So it stands where it waits for the boxes. */
+  anywhere?: true
 }
 
 /** Seconds after the start of a movement. */
@@ -138,7 +142,7 @@ export function rowOn(layout: Pick<Layout, 'line' | 'base' | 'pitch'>, belt: Ite
   const out: Item[] = []
   for (let k = first; ; k++) {
     const x = spot.x + way * k * pitch
-    if (Math.abs(x) + beltLength(line.part, line.by) / 2 > belt.size[0] / 2 + 1e-6) return out
+    if (Math.abs(x) + beltLength(line.part, laidFor(line)) / 2 > belt.size[0] / 2 + 1e-6) return out
     out.push(partAt(layout, base, { ...spot, x }, other(id + k)))
   }
 }
@@ -214,7 +218,8 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const find = (id: string) => bare.find((i) => i.id === id)!
   const [from, to] = [find(line.from), find(line.to)]
   const both = from === to
-  const pitch = beltLength(part) + BELT_GAP
+  const pitch = pitchOf(line)
+  const long = beltLength(part, laidFor(line))
 
   // The mobile robot: its places, and its way in with what it brings and out with what it takes.
   const mir = [from, to].find((i) => i.kind === 'mir')
@@ -259,12 +264,11 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
     const room = gridRoom(part, to)
     const columns = Math.min(room.columns, line.stack.columns)
     const rows = Math.min(room.rows, line.stack.rows)
-    const layer = spotsOn(to, columns, rows, columns * rows)
-    stack.push(...stackOf(layer, line.stack.layers))
+    stack.push(...stackOf(line.hands ? handLayer(line, from, to) : spotsOn(to, columns, rows, columns * rows), line.stack.layers))
   }
-  const pick = from.kind === 'conveyor' ? beltSpot(from, part, place) : null
-  const drop = to.kind === 'conveyor' ? beltSpot(to, part, place) : null
-  const room = pick ? Math.max(1, Math.floor((pick.x + from.size[0] / 2 - beltLength(part) / 2) / pitch + 1e-6) + 1) : 0
+  const pick = from.kind === 'conveyor' ? stopOn(line, from, place) : null
+  const drop = to.kind === 'conveyor' ? stopOn(line, to, place) : null
+  const room = pick ? Math.max(1, Math.floor((pick.x + from.size[0] / 2 - long / 2) / pitch + 1e-6) + 1) : 0
   const layout: Layout = { line, place, base, pick, fixture: null, inside: 0, drop, stack, piled: [], top, count, pitch, room, mobile }
   const p = pattern(layout, base)
 
@@ -273,7 +277,7 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const queue = pick ? rowOn(layout, from, pick, -1, 1, 600) : []
   const gone = drop ? rowOn(layout, to, drop, 1, 1, 700) : []
 
-  const corridor = (belt: Item | null, spot: Spot | null, way: 1 | -1): Obstacle[] => (belt && spot ? obstacles(place, [spaceOver(belt, spot, way, part, beltLength(part))]) : [])
+  const corridor = (belt: Item | null, spot: Spot | null, way: 1 | -1): Obstacle[] => (belt && spot ? obstacles(place, [spaceOver(belt, spot, way, part, long)]) : [])
   const [inFront, behind] = [corridor(pick && from, pick, -1), corridor(drop && to, drop, 1)]
 
   // Everywhere the mobile robot is while it drives near the arm, with a box around its load.
@@ -297,11 +301,12 @@ function build(input: LineInput, progress?: (done: number, of: number) => void):
   const APART = 0.06
 
   // The waiting pose has to be free of everything that can move, with the door shut.
-  const waiting = obstacles(place, [...base.map((i) => (i.door === undefined ? i : { ...i, door: 0 })), ...queue, ...(pick ? [partAt(layout, base, pick, other(599))] : []), ...gone, ...placed(stack, upTo(stack.length))])
+  const then = [...base.map((i) => (i.door === undefined ? i : { ...i, door: 0 })), ...queue, ...(pick ? [partAt(layout, base, pick, other(599))] : []), ...gone, ...placed(stack, upTo(stack.length))]
+  const waiting = obstacles(place, then)
   /** What is wrong with a pose to wait in, or null. */
   const unfit = (q: readonly number[]): { why: string; blocker: string | null } | null => {
     const hits = poseHits(robot, q, 0, waiting, null, CLEARANCE, hand)
-    if (!isFree(hits)) return { why: `In the pose where the arm waits, ${armPhrases(robot, hits, base)[0]} or comes too close to it.`, blocker: hits.items[0]?.id ?? null }
+    if (!isFree(hits)) return { why: `In the pose where the arm waits, ${armPhrases(robot, hits, then)[0]} or comes too close to it.`, blocker: hits.items[0]?.id ?? null }
     if (way.length && poseHits(robot, q, 0, way, null, APART, hand).items.length) return { why: 'In the pose where the arm waits, it is in the way of the MiR250.', blocker: mir!.id }
     return null
   }

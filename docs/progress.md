@@ -8,9 +8,9 @@ Branch `phase-5b-humanoid-or-arm` from `main`. No pull request, no merge before 
 | --- | --- |
 | 1. Battery of the humanoids, calculation and tests | done |
 | 2. Vacuum gripper for the arms | done |
-| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | done, waits for the OK |
-| 4. "Humanoid or arm?" | after the OK |
-| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | after the OK |
+| 3. A humanoid in "Production", battery station, five pictures, preview. **Then stop for the OK** | done, OK on 1 January 2027 |
+| 4. "Humanoid or arm?" | done |
+| 5. Ninth example, everywhere else in the app, README, both test runs. **Then stop and report** | in work |
 
 Not in this phase: cost, payback, breakdowns and OEE (5C), URScript (5D).
 
@@ -95,6 +95,47 @@ Pictures: [`docs/review/5b`](review/5b).
 **Seen in the built app**, which has the same files as the preview: the cell of the table above opened from a link for each robot, 559 and 630 boxes, no errors in the console.
 
 **Old links and files:** the examples were written as links by the source of `main` and read by this branch. Cells and fingerprints are the same.
+
+## Step 4, "Humanoid or arm?"
+
+Three findings of the review are built in.
+
+**1. Only the robot that does the job stands in its cell.** `alone` in `LineInput` plans a humanoid without the stand and the arm, and the side of an arm gets the cell without humanoid and station (`sideCell` in `src/cell/compare.ts`). When the cell has no humanoid or no station, the comparison puts them where they are needed and says so. The cell of the user stays as it is.
+
+**Both use the same places.** An arm puts boxes 20 mm apart, a humanoid leaves 200 mm for its hands. So the two stacks were not the same. Next to a humanoid the arm now uses the places of the humanoid, and its place on the belt (`hands` in the line, never saved). That changes the arm in the test cell from 190.0 to 203.6 per hour, because it has more room at place 4.
+
+**2. Turning speed.** 45 degrees per second for both robots and for every walking speed (`TURN_SPEED`). Apollo had 40 and the G1 had 52. All steps of a turn are alike and take as long as the speed says: for half a turn Apollo takes 7 steps of 0.57 s and the G1 takes 10 of 0.4 s. A step takes at least 0.48 and 0.32 s, so a turn of a few degrees is slower. Both can do it: joint limits, joint speeds, collisions and standing feet are checked as before. The example with the humanoid is planned again, the other seven files are the same byte for byte.
+
+**3. The conveyor.** A side that waits for boxes for more than 1 % of the shift says so, with the seconds per box. One button compares both with enough boxes: the longest interval in whole seconds at which nobody waits. The cell keeps its own interval.
+
+**Test cell of the review**, per hour. Conveyor at (-1.3, 0.9), pallet at (0.9, -0.2) turned by 90 degrees, 2 x 2 x 2 cartons of 3 kg, a box every 8 s, 60 s to change the pallet, 8 h.
+
+| | Before, as in the review | Now |
+| --- | --- | --- |
+| UR10e | 190.0 | 203.6 on the places of the humanoid, 190.0 on its own closer ones |
+| Apollo | 59.5 | 64.4 |
+| G1 | 68.4 | 68.1 |
+| With the stand in the cell | both humanoids fail at place 4 | the same |
+
+**Where the time goes**, in seconds per box over the whole shift:
+
+| | UR10e | Apollo | G1 |
+| --- | --- | --- | --- |
+| Walking, or moving | 9.64 | 22.41 | 19.53 |
+| Turning | | 15.53 | 15.07 |
+| Lifting and putting down, or gripping | 0.55 | 10.16 | 10.15 |
+| Waiting for the first box | 0.01 | 0.01 | 0.01 |
+| Pallet change | 7.48 | 7.27 | 7.05 |
+| Battery | | 0.54 | 1.04 |
+| Sum | 17.68 | 55.92 | 52.84 |
+| Boxes: 28,800 s over that | 1,629 | 515 | 545 |
+
+- **The sentence at the top** comes from `src/cell/verdict.ts`: who puts down more, and the part of the time per box that makes most of the difference. The same rules for both sides, and below 1 % it says "about the same".
+- **Floor:** a grid of 50 mm, and one function for both (`src/cell/cover.ts`). UR10e 2.5 m2, Apollo 10.5 m2, G1 8.6 m2, with the ways to the station.
+- **Facts about the cell:** one row says what is fixed on the floor: the stand of the arm, or no stand but a battery station.
+- **Tests:** `tests/humanoid-or-arm.test.ts` counts the boxes of both again by hand, compares the places, goes through both sides in steps of 40 and 50 ms, and holds the turning against the angles of the feet. `tests/verdict.test.ts` has the sentences.
+- When the battery gets low while the pallet is being changed, the humanoid goes at that moment. So the two times overlap, and a sum by hand has to count them once.
+- Found on the way: when another arm could not wait in its usual pose, the comparison named that as the reason, although a free pose had been found. Now it names what really stops it.
 
 # Phase 5A: two humanoid robots
 

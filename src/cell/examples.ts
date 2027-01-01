@@ -4,16 +4,16 @@ import { models } from '../robots/models.ts'
 import type { Cell } from './file.ts'
 import { kinds, presets } from './items.ts'
 import type { Item } from './items.ts'
-import type { RobotId } from '../robots/models.ts'
+import type { Doer } from './compare.ts'
 import type { LinePart } from './line.ts'
 
 export interface Example {
   id: string
   title: string
   text: string
+  /** Opens the comparison with this arm or humanoid. */
+  against?: Doer
   /** Starts to play as soon as it is open. */
-  /** Opens the comparison with this arm. */
-  against?: RobotId
   plays?: boolean
   cell: Cell
 }
@@ -215,6 +215,26 @@ export const examples: Example[] = [
           ...[5, 6, 7].map((n) => ({ part: `box-${n}`, to: 'table-2', x: (n - 6) * 0.22, y: 0.12, turn: 0 })),
         ],
       },
+    },
+  },
+  {
+    id: 'humanoid-or-arm',
+    title: 'Humanoid or arm?',
+    text: 'The same cartons, from the same conveyor onto the same pallet. A UR10e with a vacuum gripper on one side, Apollo with its battery station on the other. See what an 8-hour shift comes to on both sides, and why.',
+    plays: true,
+    against: 'apollo',
+    cell: {
+      name: 'Humanoid or arm',
+      robot: { ...start, hand: 'vacuum', joints: [...start.joints] },
+      items: [
+        { id: 'conveyor-1', kind: 'conveyor', x: -1.3, y: 0.9, z: 0, turn: 0, size: [2.8, 0.5, 0.75] },
+        { id: 'pallet-1', kind: 'pallet', x: 0.9, y: -0.2, z: 0, turn: 90, size: [...kinds.pallet.size] },
+        { id: 'apollo-1', kind: 'apollo', x: 2.6, y: 1.8, z: 0, turn: 180, size: [...kinds.apollo.size] },
+        { id: 'battery-1', kind: 'battery', x: 3.6, y: 2.8, z: 0, turn: -90, size: [...kinds.battery.size] },
+      ],
+      job: { moves: [] },
+      // A box every 8 seconds is more than either of them takes away, so the conveyor does not decide.
+      line: { from: 'conveyor-1', machine: null, to: 'pallet-1', part: { make: 'large', size: [...presets.large.size], weight: presets.large.weight }, ...structuredClone(usual), belt: { speed: 0.2, interval: 8 }, stack: { columns: 2, rows: 2, layers: 2 } },
     },
   },
 ]

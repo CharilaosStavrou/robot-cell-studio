@@ -13,7 +13,7 @@ import { SOLE, printsOf } from '../cell/walker.ts'
 import { powerOf } from '../cell/line.ts'
 import { chargeSeconds } from '../cell/power.ts'
 import { SUCTION, catalog, mirSpecs } from '../robots/catalog.ts'
-import { HONEST, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
+import { HONEST, TURN_SPEED, WALK_SPEED, humanoidCatalog, humanoidSpecs } from '../robots/humanoidCatalog.ts'
 import { armModel } from '../robots/models.ts'
 import { PAGE, Pdf, textWidth, wrap, writable } from './pdf.ts'
 import type { Color, Photo } from './pdf.ts'
@@ -120,7 +120,7 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     row(doer ? itemName(doer) : (catalog[robot.model].short ?? name), outcome.arm)
     if (doer && line.duty) {
       fact('Stops for the battery', line.duty.stopped !== null ? 'no station in the cell' : `${line.duty.stops}, ${(line.duty.lost / 60).toFixed(1)} min in all`)
-      fact('Walking speed, assumed', `${doer.pace ?? WALK_SPEED.usual} m/s`)
+      fact('Walking and turning, assumed', `${doer.pace ?? WALK_SPEED.usual} m/s, ${TURN_SPEED}°/s`)
     }
     if (outcome.machine) row('Machine', outcome.machine)
     if (outcome.mobile) row('MiR250', outcome.mobile)
@@ -133,7 +133,7 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     if (plan.loads.length && !walker) fact('Parts per hour, if repeated', ((plan.loads.length * 3600) / plan.seconds).toFixed(0))
     if (me && walker) {
       fact(`Carried by ${itemName(me)}`, String(carried.length))
-      fact('Walking speed, assumed', `${walker.speed} m/s`)
+      fact('Walking and turning, assumed', `${walker.speed} m/s, ${TURN_SPEED}°/s`)
       if (carried.length < plan.loads.length) fact('Waiting', `arm ${walker.waits.arm.toFixed(1)} s, ${itemName(me)} ${walker.waits.walker.toFixed(1)} s`)
     } else if (plan.mir) fact('Waiting', `arm ${plan.mir.waits.arm.toFixed(1)} s, MiR250 ${plan.mir.waits.mir.toFixed(1)} s`)
   } else {
@@ -183,14 +183,14 @@ export function reportPage({ cell, picture, date, line, plan, drawText }: Report
     ...(mobile ? [`The MiR250 drives at up to ${mirSpecs.speed.value} m/s (data sheet). Its acceleration, and the speed at which it docks, are assumed.`] : []),
     ...(doer
       ? [
-          `${itemName(doer)}: the battery lasts ${humanoidSpecs[doer.kind].battery.value} h (${humanoidCatalog[doer.kind].maker}). It is assumed to go down evenly with time. The walking speed, the time for a swap (${powerOf(line!.line).swap} s) and for charging (${(chargeSeconds(doer.kind, powerOf(line!.line)) / 3600).toFixed(1)} h) are assumed too.`,
+          `${itemName(doer)}: the battery lasts ${humanoidSpecs[doer.kind].battery.value} h (${humanoidCatalog[doer.kind].maker}). It is assumed to go down evenly with time. The walking speed, the turning speed of ${TURN_SPEED} degrees per second, the time for a swap (${powerOf(line!.line).swap} s) and for charging (${(chargeSeconds(doer.kind, powerOf(line!.line)) / 3600).toFixed(1)} h) are assumed too.`,
           `The centre of mass is above the feet while it stands and lifts. ${HONEST.walk} ${HONEST.grip}`,
         ]
       : []),
     ...(robot.hand && !doer ? [`The vacuum gripper is a generic one with the numbers of the OnRobot VG10. ${SUCTION}`] : []),
     ...(me && walker
       ? [
-          `${itemName(me)}: up to ${humanoidSpecs[me.kind].payload.value} kg (${humanoidCatalog[me.kind].maker})${me.kind === 'g1' ? ', the value for the arm, not doubled for two hands' : ''}. The walking speed of ${walker.speed} m/s${walker.speed === WALK_SPEED.usual ? '' : ', set in the app,'} and the time for bending and gripping are assumed.`,
+          `${itemName(me)}: up to ${humanoidSpecs[me.kind].payload.value} kg (${humanoidCatalog[me.kind].maker})${me.kind === 'g1' ? ', the value for the arm, not doubled for two hands' : ''}. The walking speed of ${walker.speed} m/s${walker.speed === WALK_SPEED.usual ? '' : ', set in the app'}, the turning speed of ${TURN_SPEED} degrees per second and the time for bending and gripping are assumed.`,
           `The centre of mass is above the feet while it stands and lifts. ${HONEST.walk} ${HONEST.grip}`,
         ]
       : []),
