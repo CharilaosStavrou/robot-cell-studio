@@ -141,7 +141,9 @@ function capture(): Cell {
   return { name, items, robot: { model: robotId, gripper, ...(hand && { hand }), closed, joints: goal, ...place }, task, job, ...(route && { route }), ...(line && { line }) }
 }
 // The question in "Which robot fits?" is not part of an undo step, but what the arm was taught is.
-const key = ({ items, robot, job, route, line }: Cell) => JSON.stringify([items, robot, job?.moves ?? [], route ?? null, line ?? null])
+// The values of the robot count, not the order that somebody wrote them in.
+const key = ({ items, robot: { model, gripper, hand, closed, joints, x, y, turn }, job, route, line }: Cell) =>
+  JSON.stringify([items, [model, gripper, hand ?? null, closed, joints, x, y, turn], job?.moves ?? [], route ?? null, line ?? null])
 
 function restore({ name, items, robot, task: kept, job, route, line }: Cell) {
   const { selected, task, point } = useCell.getState()

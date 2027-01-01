@@ -16,7 +16,7 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
 
 ## What you can do
 
-- Six arms with real geometry, swapped with one click, each with or without the Robotiq 2F-85 gripper:
+- Six arms with real geometry, swapped with one click, each with the Robotiq 2F-85 gripper, a generic vacuum gripper or none:
 
   | Arm | Payload | Reach | Weight |
   | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
   | [Apptronik Apollo](https://apptronik.com/news-collection/apptronik-unveils-apollo), the first one of August 2023 | 25 kg (55 lb) | 72.6 kg (160 lb) | 173 cm (5 ft 8 in) | 4 h, can be swapped |
   | [Unitree G1 EDU](https://www.unitree.com/g1) | about 3 kg per arm. The app takes 3 kg for both hands together | about 35 kg | 132 cm | about 2 h |
 - Drag the tool with a mouse or finger and the arm follows. Joint sliders show the limits.
-- Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine, a MiR250 and a humanoid into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
+- Drag tables, conveyors, boxes, pallets, fences, a generic CNC machine, a MiR250, a humanoid and its battery station into the cell. Move, turn, resize, snap, duplicate and delete them, with undo and redo.
 - Every box has a weight, with three ready-made parts. A bar shows the load of gripper and part against the rated payload, and a part that cannot be picked says why.
 - "Which robot fits?" checks every arm for one part and one destination, ranks them with reasons, and swaps the arm in with one click.
 - "Teach a task": click a part, then its destination. The app plans the whole movement, checks it for collisions and plays it on a timeline with an estimated cycle time. A grid fills a pallet with many parts.
@@ -44,9 +44,11 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
 - Draw a path for the MiR250 by clicking on the floor, in 3D or 2D. Its points can be moved, added and deleted. At a point it can load, unload or wait, and each arm task can be linked to such a station.
 - One timeline plays all robots together, with a row for each and the seconds each one waits. When the path is blocked, the app names what is in the way and offers a free route if it finds one.
 - "Production": parts arrive on a conveyor or on the MiR250, the arm moves them, a CNC machine with an automatic door works on them, and they leave on a conveyor, a pallet or the MiR250. The app runs a whole shift in a moment and shows parts per hour, cycle time, how long each one works, waits and is blocked, and the bottleneck in one sentence.
-- "What if?": change the machine time, the conveyor interval or the arm speed, and see before and after side by side.
+- A humanoid can do the line instead of the arm: from a conveyor or a table onto a pallet, a conveyor or a table. It walks to a battery station when its battery is low. The app shows the battery over the shift and the time that it costs.
+- "What if?": change the machine time, the conveyor interval or the arm speed, and for a humanoid the walking speed, the swap time, the number of batteries, or charging instead of swapping. See before and after side by side.
 - "Compare robots": the same task with two arms, side by side and in step, with cycle time, parts per hour, payload margin and reach margin.
-- A guided tour of 30 seconds and eight examples that open at once, because their movements are planned in advance.
+- "Humanoid or arm?": the same boxes, from the same place to the same places, with an arm on one side and Apollo or the G1 on the other. One sentence gives the boxes of a whole shift and the main reason, and one bar for each side shows what the time for a box is made of.
+- A guided tour of 30 seconds and nine examples that open at once, because their movements are planned in advance.
 - Share a cell as a link that holds the whole cell, as a JSON file, or as a one-page PDF with picture, layout, results and assumptions.
 - A light and a dark studio, ready-made views, and a slow orbit without controls for a screen recording.
 - One button flies between 3D and a 2D plan with dimensions, reach circles, the way of the humanoid and its footsteps for one box.
@@ -55,6 +57,8 @@ It is a tool for learning and for a first plan. It is not a safety assessment, a
 - Graphics quality low, medium, high or automatic, an optional frame rate counter, and a performance test of 15 seconds with a result to copy, all in the settings. It plays the full line, or the example with the humanoid when your cell has one.
 
 ![The same task with a UR5e and an IRB 1200, side by side and in step](docs/compare-robots.gif)
+
+![Humanoid or arm: a UR10e and Apollo put the same cartons onto a pallet, with the boxes of an 8-hour shift and the time for one box](docs/review/5b/6-comparison.jpg)
 
 Everything on the page works with the keyboard. "Credits and method" in the settings lists the keys: N goes from object to object, the arrow keys move it, Space plays, 1 to 4 change the view and O starts the orbit.
 
@@ -121,6 +125,7 @@ The arm never jumps into another posture. It stops, says so, and waits until you
 
 - Load = weight of the 2F-85 (0.925 kg) + weight of the part. Up to 80 % of the rated payload is green, up to 100 % amber, above that red.
 - The gripper has limits of its own: 5 kg, and 85 mm between the fingers.
+- The vacuum gripper is a generic shape, drawn for this app, with the numbers of the [OnRobot VG10](https://onrobot.com/storage/datasheets/vg10/datasheet_vg10_v2.6_en.pdf): 1.62 kg, 10 kg rated load, 390 × 390 × 105 mm, 0.35 s to grip and 0.20 s to let go. It takes a part from above, on a flat top of at least 80 × 80 mm. That last limit comes from our shape. The rated load counts however many cups lie on the part. **Whether suction holds the real carton is not calculated.**
 - For "Which robot fits?", every arm stands where yours does and grips the part from above, across a side that fits between the fingers. The solver starts from 40 poses per grip and prefers one without a collision.
 - Order: arms that fit with load to spare, arms above 80 %, arms that touch something, arms that fail. Within a group the smaller payload comes first, then the shorter reach. Among arms that fail, the nearest miss comes first.
 
@@ -201,6 +206,7 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 | Weight that it lifts | The pages of [Apptronik](https://apptronik.com/news-collection/apptronik-unveils-apollo) and [Unitree](https://www.unitree.com/g1). Unitree gives about 3 kg for the arm and says that it varies greatly with the posture |
 | 3 kg for a box in both hands of the G1 | Our limit, from the value of the arm and not doubled. Unitree tested the [Dex3-1 hand](https://support.unitree.com/home/en/dex3-1_hand/about_dex3-1) with 500 g on a 5 cm cylinder |
 | Walking speed 0.7 m/s, can be set lower | Assumption. Neither page gives a speed, so the app does not offer a faster one |
+| Turning on the spot: 45 degrees per second, the same for both and for every walking speed | Assumption. No maker gives a value. A step has a shortest time, so a turn of a few degrees is slower |
 | Weight of the body for the balance | The model of Apollo weighs 80.9 kg, the maker says 72.6 kg. Both are checked and the worse result counts. The same for the G1 |
 | Joint speed: at most 7 rad/s | Assumption. The models give none |
 | Time to bend, grip, lift and let go | Assumption |
@@ -211,10 +217,10 @@ The manufacturer asks for a corridor of 1450 mm in the default setup, which is 4
 
 | Measured | Apollo 8 kg | Apollo 25 kg | G1 3 kg |
 | --- | --- | --- | --- |
-| Most that a foot on the floor slides | 0.38 mm | 0.38 mm | 0.43 mm |
+| Most that a foot on the floor slides | 0.25 mm | 0.23 mm | 0.32 mm |
 | Centre of mass inside the area of the feet, at least | 66 mm | 34 mm | 67 mm |
-| Joint speed at most | 4.3 rad/s | 4.3 rad/s | 6.5 rad/s |
-| Collisions found | none in 4631 poses | none in 4523 | none in 3578 |
+| Joint speed at most | 4.4 rad/s | 4.4 rad/s | 6.5 rad/s |
+| Collisions found | none in 4509 poses | none in 4392 | none in 3561 |
 | Box from its place at the end | under 0.01 mm | under 0.01 mm | under 0.01 mm |
 
 Planning takes a few seconds for each box. It runs in a worker of its own and can be stopped. Boxes of the same size start with what worked before.
@@ -242,9 +248,39 @@ The search ends after a number of looks at the body, never after a number of sec
 
 `tests/production.test.ts` and `tests/line.test.ts` compare the results with sums that can be done by hand. For machine tending, the cycle time must be loading + door + machining + door + unloading. They also go through the played run in small steps and check collisions, joint speeds, that no part jumps, and that only an arm ever moves a part in or out of the machine.
 
+### With a humanoid
+
+It waits at one spot in front of the boxes, takes one, puts it on its place and comes back. Each place on the pallet is one walk, planned once (`src/humanoid/line.ts`) with the same checks as a taught task, and the run puts these walks in order. Boxes stand 200 mm apart across its palms, so that its hands can let go. It does not work with the CNC machine or the MiR250, and says why.
+
+When the battery is down to the level that you set, it finishes the box in its hands and walks to the station. There it gets a spare battery, or it stands and charges. Without a station it stops, and the app offers a free place for one, with a planned way there and back.
+
+| Value | Where it comes from |
+| --- | --- |
+| A battery lasts 4 h (Apollo) and about 2 h (G1) | The makers. They give one number each, without test conditions. Assumption: it goes down evenly while the robot is on, whatever it does |
+| The G1 needs at least 1.8 h to charge | 9 Ah at 5 A, from the page of Unitree |
+| Swap 2 min, charging 2 h from empty to full, 3 batteries, each spare one with a charger of its own, to the station at 20 % | Assumptions. No maker gives them. All can be changed |
+| 250 mm between boxes on the belt | Our choice: it needs room for its hands and leans the box towards its chest |
+
+Who or what changes the battery is not simulated.
+
 ## How two arms are compared
 
 Both arms get the same cell and the same task, and each is planned from the start with its own joints, limits and speeds. If the usual starting pose of an arm is in the way of something, a free one is tried. Payload margin is the rated payload minus gripper and heaviest part. For the reach margin, the tool moves straight away from the base at every place of the task until the joints no longer allow it, and the smallest value counts. Prices are not compared.
+
+## Humanoid or arm?
+
+"Compare robots" can have Apollo or the G1 on one side or on both, for a production line. The rules are the same for both sides.
+
+- **Only the robot that does the job stands in its cell.** The stand of the arm is not in the way of the humanoid, and the humanoid and its station are not in the way of the arm. What is missing in your cell is put there for the comparison, and the app says so.
+- **Everything else is the same**, also the places of the boxes: with room for hands between them. An arm alone puts them closer together, so its number under "Production" can be another one.
+- **The time for one box** is the whole shift divided by the boxes put down. Each second belongs to one use: walking, turning, lifting and putting down, waiting, battery and pallet change, and for an arm moving, gripping, waiting and pallet change.
+- **The sentence at the top** is made from these numbers only (`src/cell/verdict.ts`). The reason it names is the part of the time that makes most of the difference.
+- **The conveyor.** When one side waits for boxes, the app says so at that side and offers to compare with enough boxes for both.
+- **The floor** is divided into squares of 50 mm. A square counts when body or box was above it at some moment, with the stand of the arm and the ways to the battery station.
+
+A difference between Apollo and the G1 comes from our assumptions and from their size, not from measured speeds: both walk at 0.7 m/s and turn at 45 degrees per second here. **Cost, safety, grip and balance while walking are not in the result.**
+
+`tests/humanoid-or-arm.test.ts` counts the boxes of both sides again by hand, compares the places, and goes through both sides in small steps.
 
 ## Links from strangers
 
@@ -266,13 +302,15 @@ For the humanoids, the simplified shapes found 56 of 57 real self-collisions of 
 - "No way found" means that none of the routes above works. It does not prove that there is none.
 - The cycle time leaves out delays in the controller, cameras, and the effect of the load on speed.
 - Production leaves out breakdowns, breaks, tool changes, quality checks, rejected parts and people. Every part takes exactly the same time. A real line makes fewer parts.
-- Production has one arm, at most one machine and one MiR250. The arm holds one part at a time.
+- Production has one arm or one humanoid, at most one machine and one MiR250. Whoever does it holds one part at a time.
 - The MiR250 follows the drawn path exactly. The real robot finds its own way, slows down near people and objects, and stops with an error of some centimetres, or some millimetres at a marker. Its scanners, people, traffic, tipping and sliding parts are not simulated.
 - One humanoid per cell for now. Balance while walking, motors and control are not simulated. Grip force and friction are not calculated, so a box that slips or gives way is not noticed.
-- A humanoid carries one box at a time, with a palm on each of two sides. It does not take boxes from less than 100 mm above the floor, and it reaches at most about 40 cm over an edge, less with a big box. It turns on the spot at corners.
-- It can load the MiR250 only while that has no path. It takes no part in production and in "Compare robots".
+- A humanoid carries one box at a time, with a palm on each of two sides. It does not take boxes from less than 100 mm above the floor, and it reaches at most about 40 cm over an edge, less with a big box. It turns on the spot at corners. A person would walk in a curve, so its ways take longer than they have to.
+- It can load the MiR250 only while that has no path. In production it does not work with the MiR250 or the CNC machine.
 - "No free way" and "no way to hold it" mean that none of the ways it tried works. That does not prove that there is none.
-- The battery values of the humanoids are only shown. The app does not calculate with them.
+- The battery of a humanoid goes down evenly here. A heavy box, stairs, cold or age are not in it. Who changes it is not simulated.
+- In a comparison with a humanoid, an arm takes its boxes from a conveyor only, and both are compared in production only, not for a taught task.
+- Whether a vacuum gripper holds the real carton is not calculated.
 - The battery of the MiR250 is worked out from the best values of the manufacturer ("up to"). Age, cold, slopes and many starts make it last shorter.
 - The comparison puts the other arm on the same stand, in the same place. An arm that fails there could still manage in a cell made for it.
 - Reach margin is measured straight away from the base at the farthest place of the task, in steps of 10 mm.
@@ -286,7 +324,7 @@ For the humanoids, the simplified shapes found 56 of 57 real self-collisions of 
 - The reach circles are computed from the model. The solid one is the farthest the tool can get. The dashed one is for a tool that points straight down at the height shown. Datasheet reach can be measured to another point.
 - The gripper is mounted without the adapter plate some robots need. The weight of such a plate is not counted.
 - The MiR250 model is 303 mm high, the datasheet says 300 mm. The app uses the model. The 352 mm in earlier versions was wrong: the source file sets the top of both robots to the height of the MiR100.
-- Tables, conveyor, pallet, fence and CNC machine are generic shapes, not products.
+- Tables, conveyor, pallet, fence, CNC machine, vacuum gripper and battery station are generic shapes, not products.
 
 ## Licences
 

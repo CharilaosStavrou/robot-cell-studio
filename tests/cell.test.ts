@@ -11,6 +11,7 @@ vi.stubGlobal('localStorage', {
 import { ROBOT, armHits, itemsOverlap, overlaps } from '../src/cell/check.ts'
 import { fileName, readCell, writeCell } from '../src/cell/file.ts'
 import type { Cell } from '../src/cell/file.ts'
+import { examples } from '../src/cell/examples.ts'
 import { halfExtent, kindIds, kinds, surfaces } from '../src/cell/items.ts'
 import type { Item, Kind } from '../src/cell/items.ts'
 import { moveItem, removeItem, resizeItem, restHeight, snap } from '../src/cell/place.ts'
@@ -265,6 +266,15 @@ describe('a full cell', () => {
     arm().resetPose()
     resumeCell()
     expect(writeCell(currentCell())).toBe(before)
+  })
+
+  it('opens an example in one step, whatever order its values were written in', () => {
+    const { cell: own } = examples.find((e) => e.id === 'humanoid-or-arm')!
+    const before = cell().past.length
+    cell().open(structuredClone(own))
+    cell().commit()
+    cell().commit()
+    expect(cell().past.length).toBe(before + 1)
   })
 
   it('saves by name, replaces, lists and deletes', () => {

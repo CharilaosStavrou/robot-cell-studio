@@ -728,25 +728,25 @@ a:hover { text-decoration-color: currentColor; }
 .start-own .button { height: 46px; padding: 0 18px; font-size: 15px; }
 .start-examples { position: relative; background: var(--panel); border-radius: 26px 26px 0 0; padding: 24px clamp(16px, 4.5vw, 72px) 28px; box-shadow: 0 -18px 50px -30px rgb(var(--shade) / 0.5); }
 .start-examples h3 { font-size: 20px; font-weight: 640; letter-spacing: -0.015em; margin-bottom: 14px; }
-.start-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-.example { display: flex; flex-direction: column; text-align: left; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--card); transition: border-color 0.15s, transform 0.2s; }
+.start-cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; }
+.example { grid-column: span 2; display: flex; flex-direction: column; text-align: left; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--card); transition: border-color 0.15s, transform 0.2s; }
 .example:hover { border-color: var(--ink); transform: translateY(-2px); }
 .example img { width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; display: block; background: var(--field); }
 .example span { padding: 14px 18px 17px; font-size: 14.5px; color: var(--ink-2); }
 .example strong { display: block; font-size: 18px; font-weight: 620; letter-spacing: -0.015em; color: var(--ink); margin-bottom: 4px; }
-/* The first and the last one take a whole row, so that every row is full. */
+/* The first one takes a whole row and the last two share one, so that every row is full. */
+.example:nth-last-child(-n + 2) { grid-column: span 3; }
 @media (min-width: 621px) {
-  .example:is(:first-child, :last-child) { grid-column: 1 / -1; display: grid; grid-template-columns: 1.5fr 1fr; align-items: center; }
-  .example:is(:first-child, :last-child) img { height: 340px; object-position: 50% 92%; }
-  .example:last-child img { object-position: 50% 24%; }
-  .example:is(:first-child, :last-child) span { padding: 24px 32px; font-size: 16px; }
-  .example:is(:first-child, :last-child) strong { font-size: 26px; letter-spacing: -0.02em; margin-bottom: 8px; }
+  .example:first-child { grid-column: 1 / -1; display: grid; grid-template-columns: 1.5fr 1fr; align-items: center; }
+  .example:first-child img { height: 340px; object-position: 50% 92%; }
+  .example:first-child span { padding: 24px 32px; font-size: 16px; }
+  .example:first-child strong { font-size: 26px; letter-spacing: -0.02em; margin-bottom: 8px; }
 }
 .start-examples .note-small { margin-top: 18px; }
 .start-examples .link { font-size: inherit; }
 /* Nothing of the editor shows behind it. */
 .app:has(> .start) :is(.header, .palette, .status, .stage-foot, .timeline, .panel, .fps, .loading) { visibility: hidden; }
-@media (max-width: 1000px) { .start-cards { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1000px) { .start-cards .example { grid-column: span 3; } .start-cards .example:first-child { grid-column: 1 / -1; } }
 @media (max-width: 860px) {
   .start { background: var(--panel); }
   .start-hero { min-height: 0; padding-top: 236px; padding-bottom: 26px; background: linear-gradient(transparent 170px, var(--studio) 236px), url(/examples/tending.webp) center top / auto 270px no-repeat, var(--studio); }
@@ -754,7 +754,7 @@ a:hover { text-decoration-color: currentColor; }
   .start-own { margin: 18px 0 0; }
   .start-examples { box-shadow: none; }
 }
-@media (max-width: 620px) { .start-cards { grid-template-columns: 1fr; gap: 14px; } }
+@media (max-width: 620px) { .start-cards { grid-template-columns: 1fr; gap: 14px; } .start-cards .example { grid-column: 1; } }
 
 /* Guided tour */
 .tour { inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: hidden; }

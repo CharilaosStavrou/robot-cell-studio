@@ -137,6 +137,20 @@ Three findings of the review are built in.
 - When the battery gets low while the pallet is being changed, the humanoid goes at that moment. So the two times overlap, and a sum by hand has to count them once.
 - Found on the way: when another arm could not wait in its usual pose, the comparison named that as the reason, although a free pose had been found. Now it names what really stops it.
 
+## Step 5, the ninth example and the rest
+
+Pictures 6 to 10 in [`docs/review/5b`](review/5b).
+
+- **"Humanoid or arm?"** is the test cell of the review, UR10e with the vacuum gripper against Apollo. Its file holds the production of the cell and both sides of the comparison (`sides` in `src/cell/stored.ts`). It opens without planning: no planning worker starts.
+- A box every 8 s is more than either side takes away, so the conveyor does not decide. A test holds that.
+- **Start page:** the first example takes a row and the last two share one, so nine fill every row.
+- **Saving, JSON, link:** the same fingerprint after each of them. What only the comparison knows (`hands`, `alone`) never gets into a file, and a link that has it loses it. **Undo:** one step for the example. Before, a cell whose values were written in another order left two.
+- **PDF, "Credits and method", README:** the turning speed stands next to the walking speed, as an assumption. The README has the production with a humanoid, the vacuum gripper, the comparison and the new limits.
+- **Keyboard:** open the example, change a robot, stop the planning and close, all without a mouse. **Phone:** both cells on top of each other, nothing wider than the screen.
+- **First page:** 4477.3 kB, `main` has 4487.3 kB. The styles of the comparison are loaded with it now.
+
+**Not built, only worked out: walking in a curve.** Taken from the planned steps of the test cell. Each box has 8 turns of about 85 degrees, 15 s in all. A curve of 0.9 m radius at 45 degrees per second needs a straight piece ahead before and after the corner. Where there is one, curves save 5.7 s per box for Apollo (64 to 72 per hour) and 6.8 s for the G1 (68 to 78). The turn of about 170 degrees after stepping back from the belt, and the ones right at the pallet, stay. It would change the footsteps, the lane that is kept free for the box, both stored plans with a humanoid and most of the tests, and it adds one more assumption that no maker gives.
+
 # Phase 5A: two humanoid robots
 
 Branch `phase-5a-humanoids`, merged into `main`. This file says what is done and what comes next, so that work can go on from here at any time.
